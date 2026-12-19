@@ -4242,6 +4242,7 @@ impl Clock {
             }
             let done = checked.and_then(|(c, maps)| {
                 crate::setdown::still_held(self.replica.tree(), &c)?;
+                crate::setdown::still_near(self.replica.tree(), self.bodies.as_ref(), &c)?;
                 let bodies = match &self.bodies {
                     Some(b) => buildsafe::judged(c.souls, &buildsafe::moving(b)),
                     None => c.souls,

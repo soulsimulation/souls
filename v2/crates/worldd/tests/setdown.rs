@@ -1885,6 +1885,111 @@ mod makes {
         }
     }
 
+    /// The vessel in the maker's hand, and a rack 1.5 m from it, to the micrometre.
+    fn holding() -> Here {
+        let mut h = here(&[]);
+        let header = h.copy.header().clone();
+        let hand = Frame {
+            node: maker(),
+            slot: Some(1),
+        };
+        let t = h.mint.mint().unwrap();
+        let taken = sim::slots::hands::transfer(&header, vessel(), Audience::Everyone, hand, t);
+        let next = h.copy.tree().next();
+        let part = sim::setdown::part(&header, next, 1, maker(), Cause::World, taken.to_vec())
+            .expect("the take");
+        h.copy.apply(&part).expect("in its hand");
+        let s = spot();
+        let at = Vec3::new(s.x + 900_000, 0, s.z + 1_200_000);
+        let rack = create(h.copy.tree().next(), id(22), RACK, ground(), at);
+        let part = encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(header.hash().to_bytes())),
+            (2, Value::Array(vec![rack])),
+        ])))
+        .unwrap();
+        h.copy
+            .apply(&Part::read(&part).unwrap())
+            .expect("a rack at the edge of its reach");
+        h
+    }
+
+    impl Here {
+        /// The maker's set-down of the vessel where `word` and the rack say, checked with the maker `dx` µm west.
+        fn put(
+            &mut self,
+            word: replica::kinds::place::Word,
+            dx: i64,
+        ) -> Result<worldd::setdown::Checked, Refusal> {
+            let ask = worldd::setdown::Ask {
+                id: id(99),
+                soul: ada(),
+                body: maker(),
+                thing: vessel(),
+                word,
+                anchor: Some(id(22)),
+                facing: replica::kinds::place::Facing::AsItWas,
+                planned: 0,
+                at: 1_000_000,
+            };
+            let mut who = self.who();
+            // The world names a body's Soul by the body itself (`worldd::buildsafe`).
+            who.soul = maker();
+            who.pose.position.x -= dx;
+            worldd::setdown::check(
+                &ask,
+                &self.copy,
+                Some(&mut self.town),
+                &self.rules,
+                &mut self.mint,
+                &[who],
+                &BTreeMap::new(),
+                Vec::new(),
+            )
+        }
+    }
+
+    /// #8798: the reach is asked again as a set-down is written, against where the body is then. Chosen within reach,
+    /// it stands while the body does, and one that walked 3 m off since is refused `out-of-reach` and told where it
+    /// stood.
+    #[test]
+    fn i8798_a_body_that_walked_away_since_the_check_is_refused() {
+        let mut h = holding();
+        let c = h
+            .put(replica::kinds::place::Word::Here, 0)
+            .unwrap_or_else(|r| panic!("checked: {}: {}", r.name, r.detail));
+        let tree = h.copy.tree();
+        worldd::setdown::still_near(tree, None, &c).expect("it still stands there");
+        let s = spot();
+        let off = Vec3::new(s.x + 3_000_000, 0, s.z);
+        let r = worldd::setdown::near(tree, &c, off).expect_err("it walked away");
+        println!("#8798 {}: {}", r.name, r.detail);
+        assert_eq!(r.name, "out-of-reach");
+        let back = format!("stand at ({}, {}) mm", s.x / 1000, s.z / 1000);
+        assert!(r.detail.contains(&back), "{}", r.detail);
+    }
+
+    /// #8798: one measure both times. A thing put exactly as far off as the body reaches (1.5 m) is chosen, and a body
+    /// that did not move is not refused when it is written; 10 µm further it is refused both times.
+    #[test]
+    fn i8798_at_the_very_edge_the_check_and_the_write_agree() {
+        let mut h = holding();
+        let word = replica::kinds::place::Word::In;
+        let c = h
+            .put(word, 0)
+            .unwrap_or_else(|r| panic!("at the edge: {}: {}", r.name, r.detail));
+        let tree = h.copy.tree();
+        worldd::setdown::still_near(tree, None, &c).expect("it did not move");
+        let s = spot();
+        let r = worldd::setdown::near(tree, &c, Vec3::new(s.x - 10, 0, s.z))
+            .expect_err("10 um past the edge, as it is written");
+        assert_eq!(r.name, "out-of-reach");
+        let r = h
+            .put(word, 10)
+            .err()
+            .expect("10 um past the edge, as it is chosen");
+        assert_eq!(r.name, "out-of-reach", "{}", r.detail);
+    }
+
     fn written(c: &CheckedMakes) -> Vec<Id> {
         c.entries
             .iter()
