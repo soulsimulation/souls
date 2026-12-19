@@ -24,6 +24,7 @@
 //!   reverses by its cause, `Cause::Effect(first)`, where `first` is the sequence of that batch's first effect, with a
 //!   creator acting ([`reverses`]).
 
+pub mod cells;
 pub mod claims;
 pub mod wire;
 
@@ -138,64 +139,103 @@ pub enum Op {
     },
 }
 
-/// The field `now` with `rows` merged in, as [`Op::Rows`] says; `None` when `now` is not an array of rows or a row has
-/// fewer than two values.
-pub fn merged_rows(now: Option<&Value>, rows: &[Value]) -> Option<Value> {
-    let key = |r: &Value| match r {
+/// A list of rows that does not go into the field: the field is no array of rows, a row has fewer than two values,
+/// or a row that must be there is not.
+pub const ROWS_SHAPE: &str = "rows-not-in-field";
+
+/// The encoded first two values of a whole row, the key it is found by.
+fn row_key(r: &Value) -> Option<Vec<u8>> {
+    match r {
         Value::Array(r) if r.len() >= 2 => {
             crate::encode::encode(&Value::Array(r[..2].to_vec())).ok()
         }
         _ => None,
-    };
+    }
+}
+
+/// The key of a value in a row's place, and whether it is a cells row ([`cells`]) and not a whole one.
+fn place_key(r: &Value) -> Result<(Vec<u8>, bool), &'static str> {
+    if cells::in_place(r) {
+        let [k0, k1] = cells::key(r)?;
+        let k = crate::encode::encode(&Value::Array(vec![k0.clone(), k1.clone()]))
+            .map_err(|_| cells::MALFORMED)?;
+        return Ok((k, true));
+    }
+    row_key(r).map(|k| (k, false)).ok_or(ROWS_SHAPE)
+}
+
+/// `now` with `rows` put in, in the order written, each into the field as the rows before it left it: a whole row in
+/// place of the row with its key, or after the last when `add` and none has it; a cells row ([`cells`]) applied to
+/// the row it names, which must be there. A list that holds a cells row names each key once.
+fn rows_put(now: Option<&Value>, rows: &[Value], add: bool) -> Result<Value, &'static str> {
     let Some(Value::Array(now)) = now else {
-        return None;
+        return Err(ROWS_SHAPE);
     };
     let mut out = now.clone();
     let mut at = BTreeMap::new();
     for (i, r) in out.iter().enumerate() {
-        at.insert(key(r)?, i);
+        at.insert(row_key(r).ok_or(ROWS_SHAPE)?, i);
     }
+    let once = rows.iter().any(cells::in_place);
+    let mut seen = BTreeSet::new();
     for r in rows {
-        let k = key(r)?;
+        let (k, is_cells) = place_key(r)?;
+        if once && !seen.insert(k.clone()) {
+            return Err(cells::MALFORMED);
+        }
         match at.get(&k) {
+            Some(&i) if is_cells => {
+                let Value::Array(row) = &out[i] else {
+                    return Err(ROWS_SHAPE);
+                };
+                out[i] = Value::Array(cells::apply(row, r)?);
+            }
             Some(&i) => out[i] = r.clone(),
-            None => {
+            None if add && !is_cells => {
                 at.insert(k, out.len());
                 out.push(r.clone());
             }
+            None => return Err(ROWS_SHAPE),
         }
     }
-    Some(Value::Array(out))
+    Ok(Value::Array(out))
+}
+
+/// The field `now` with `rows` merged in, as [`Op::Rows`] says, or why not by name: [`ROWS_SHAPE`] when `now` is not
+/// an array of rows or a row has fewer than two values, and a cells row's own refusals ([`cells`], #8380).
+pub fn rows_merged(now: Option<&Value>, rows: &[Value]) -> Result<Value, &'static str> {
+    rows_put(now, rows, true)
+}
+
+/// [`rows_merged`], `None` for any refusal.
+pub fn merged_rows(now: Option<&Value>, rows: &[Value]) -> Option<Value> {
+    rows_merged(now, rows).ok()
 }
 
 /// The field `now` with each of `rows` in place of the row whose first two values are its own, as
-/// [`crate::effects::Change::Rows`] applies them (#8380); `None` when `now` is not a field of rows, a row has fewer
-/// than two values, or a row names none of `now`'s (a row added is a set of the whole field, as before).
+/// [`crate::effects::Change::Rows`] applies them (#8380), a cells row ([`cells`]) applied to the row it names; or why
+/// not by name: [`ROWS_SHAPE`] when `now` is not a field of rows, a row has fewer than two values, or a row names
+/// none of `now`'s (a row added is a set of the whole field, as before), and a cells row's own refusals.
+pub fn rows_replaced(now: Option<&Value>, rows: &[Value]) -> Result<Value, &'static str> {
+    rows_put(now, rows, false)
+}
+
+/// [`rows_replaced`], `None` for any refusal.
 pub fn replaced_rows(now: Option<&Value>, rows: &[Value]) -> Option<Value> {
-    let key = |r: &Value| match r {
-        Value::Array(r) if r.len() >= 2 => {
-            crate::encode::encode(&Value::Array(r[..2].to_vec())).ok()
-        }
-        _ => None,
-    };
-    let Some(Value::Array(now)) = now else {
-        return None;
-    };
-    let mut at = BTreeMap::new();
-    for (i, r) in now.iter().enumerate() {
-        at.insert(key(r)?, i);
-    }
-    let mut out = now.clone();
-    for r in rows {
-        out[*at.get(&key(r)?)?] = r.clone();
-    }
-    Some(Value::Array(out))
+    rows_replaced(now, rows).ok()
 }
 
 /// The rows of `to` that differ from `now`'s, when `to` is `now` with only those rows replaced
 /// ([`replaced_rows`] gives `to` back from them): both fields of rows of one length, row for row the same first two
 /// values, each pair once. `None` otherwise, or when no row differs; the change is then a set of the whole field.
+/// Where this process writes cells rows ([`cells::writing`], off unless turned on), a row is its cells row when
+/// that is smaller ([`changed_rows_as`]).
 pub fn changed_rows(now: &Value, to: &Value) -> Option<Vec<Value>> {
+    changed_rows_as(now, to, cells::writing())
+}
+
+/// [`changed_rows`], with cells rows written or not as `write` says, whatever the process's switch.
+pub fn changed_rows_as(now: &Value, to: &Value, write: bool) -> Option<Vec<Value>> {
     let (Value::Array(now), Value::Array(to)) = (now, to) else {
         return None;
     };
@@ -215,7 +255,12 @@ pub fn changed_rows(now: &Value, to: &Value) -> Option<Vec<Value>> {
             return None;
         }
         if a != b {
-            out.push(Value::Array(b.clone()));
+            out.push(
+                write
+                    .then(|| cells::write(a, b))
+                    .flatten()
+                    .unwrap_or_else(|| Value::Array(b.clone())),
+            );
         }
     }
     (!out.is_empty()).then_some(out)
@@ -735,12 +780,26 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     );
                 }
                 named(*node)?;
-                let Some(to) = merged_rows(value(*node, *field).as_ref(), rows) else {
-                    return refuse(
-                        here,
-                        "edit.rows",
-                        "rows go into a field of rows, each at least two values",
-                    );
+                let to = match rows_merged(value(*node, *field).as_ref(), rows) {
+                    Ok(to) => to,
+                    // #8380: a cells row made on other bytes than the field holds was planned on an older field.
+                    Err(cells::BASIS) => {
+                        return refuse(
+                            here,
+                            "edit.stale",
+                            "a cells row was made on other bytes than its row holds now",
+                        );
+                    }
+                    Err(why) => {
+                        return refuse(
+                            here,
+                            "edit.rows",
+                            format!(
+                                "rows go into a field of rows, each at least two values, or a cells row \
+                                 on the row it names ({why})"
+                            ),
+                        );
+                    }
                 };
                 if let Err(why) = crate::tint::check(*field, &to) {
                     return refuse(here, "edit.tint-malformed", why);

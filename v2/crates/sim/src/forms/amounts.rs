@@ -164,7 +164,7 @@ pub const F_ENTRY: u64 = 27;
 
 /// `kind`'s entry in `by_kind`: by its full name, or, for a kind written without its hash, the one revision loaded of
 /// that `namespace:name`.
-fn of_kind<'m, T>(by_kind: &'m BTreeMap<String, T>, kind: &str) -> Option<&'m T> {
+pub(super) fn of_kind<'m, T>(by_kind: &'m BTreeMap<String, T>, kind: &str) -> Option<&'m T> {
     by_kind.get(kind).or_else(|| {
         let mut same = by_kind.iter().filter(|(n, _)| plain(n) == plain(kind));
         match (same.next(), same.next()) {
@@ -753,7 +753,8 @@ impl Cx<'_> {
             return refuse(
                 "slot-occupied",
                 format!(
-                    "slot {slot} of {} is a body's place: it holds bodies, not things",
+                    "slot {slot} of {} is a body's place: it holds bodies, not things; next: choose a place that \
+                     holds things",
                     show(node)
                 ),
             );
@@ -764,17 +765,8 @@ impl Cx<'_> {
             .and_then(|v| crate::ground::scene::slot_most(&v, slot))
             .map_or(1, |m| usize::try_from(m).unwrap_or(usize::MAX))
             .max(1);
-        let held = self.view.holders(node, slot);
-        if held.len() >= most {
-            let names: Vec<String> = held.iter().map(|t| show(*t)).collect();
-            return refuse(
-                "slot-occupied",
-                format!(
-                    "slot {slot} of {} holds {} (most {most})",
-                    show(node),
-                    names.join(" and ")
-                ),
-            );
+        if self.view.holders(node, slot).len() >= most {
+            return Err(crate::slots::slot_taken(node, slot, most));
         }
         Ok(Frame {
             node,
@@ -797,10 +789,7 @@ impl Cx<'_> {
             .then(|| crate::ground::scene::slot_spot(&v, slot, &taken))
             .flatten();
         let Some(spot) = spot else {
-            return refuse(
-                "slot-occupied",
-                format!("every place of slot {slot} of {} is taken", show(into)),
-            );
+            return Err(crate::slots::slot_taken(into, slot, room));
         };
         Ok((
             Frame {

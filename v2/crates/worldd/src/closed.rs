@@ -110,6 +110,20 @@ impl Closed {
         !self.kinds.is_empty() && self.container_of(tree, id).is_some()
     }
 
+    /// Whether the places of `thing` are inside a closed container, itself one or in one at any depth, whose rule's
+    /// audience leaves out `soul` (#8745). The hider and the world's creator, whom only the sync thread knows
+    /// ([`Withhold`]), are left out too: closed, never open, on a doubt.
+    pub(crate) fn keeps_places_from(&self, tree: &Tree, thing: Id, soul: Id) -> bool {
+        if self.kinds.is_empty() {
+            return false;
+        }
+        let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
+        std::iter::successors(Some(thing), up).any(|id| {
+            self.rule(tree, id)
+                .is_some_and(|r| !Closed::in_audience(tree, id, r, soul))
+        })
+    }
+
     /// Every node of `tree` in a closed container, at any depth: those [`Closed::hides`].
     pub fn hidden(&self, tree: &Tree) -> BTreeSet<Id> {
         let mut out = BTreeSet::new();
