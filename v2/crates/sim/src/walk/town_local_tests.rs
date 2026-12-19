@@ -2809,7 +2809,9 @@ fn eden_land_hill_and_pond_rebuild_times() {
             );
             let (r, ms) = rebuilt(&t, &p);
             let whole = r.whole() || !r.whole_classes().is_empty();
-            let why = r.why.or_else(|| r.whole_classes().iter().find_map(|(_, w)| *w));
+            let why = r
+                .why
+                .or_else(|| r.whole_classes().iter().find_map(|(_, w)| *w));
             println!(
                 "{what} at {at:?}: {tiles} tiles, whole {whole} ({why:?}), rebuilt in {ms:.1} ms"
             );
