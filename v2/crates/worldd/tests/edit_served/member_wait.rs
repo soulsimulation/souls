@@ -322,8 +322,8 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         (Some(Blocker::Body), Some(at)) => at,
         // Where the crew's second carrier would come to stand with the part lifted.
         (Some(Blocker::Approach), _) => point(1_020_000, -850_000),
-        // Near enough to come under the held part before the ten seconds are up.
-        _ if refused => point(4_000_000, 0),
+        // Clear of the crew's way, and near enough to come under the held part before the ten seconds are up.
+        _ if refused => point(2_400_000, 2_600_000),
         _ => point(-10_000_000, -2_000_000),
     };
     stranger_hand.walk_to(w.ground, stranger_at);
@@ -618,10 +618,12 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     return blocked_by.expect("a blocked build").1;
                 }
                 if refused {
-                    // A body not of the crew comes to stand under the part, between its carriers.
+                    // A body not of the crew comes to stand between its carriers, 250 mm to the side of the part that
+                    // the thing is not on: less than a body's radius, so the part would come down on it.
                     let (f, k) = (body_at(&w, bodies[0]), body_at(&w, bodies[1]));
-                    stranger_hand
-                        .walk_to(w.ground, Vec3::new((f.x + k.x) / 2, 0, (f.z + k.z) / 2));
+                    let (x, z) = ((f.x + k.x) / 2, (f.z + k.z) / 2);
+                    let off = 250_000 * (z - beside.expect("the thing's place").z).signum();
+                    stranger_hand.walk_to(w.ground, Vec3::new(x, 0, z + off));
                     let got = socket_end(&mut stranger_hand.s);
                     assert_eq!(got.kind, 1, "the stranger's walk: {got:?}");
                     assert!(
@@ -674,7 +676,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         assert_ne!(where_is(&w, stock).0, Some(w.ground), "the crew holds it");
                     }
                     // The body walks off by its own Soul's command.
-                    stranger_hand.walk_to(w.ground, point(4_000_000, 0));
+                    stranger_hand.walk_to(w.ground, stranger_at);
                     let from = world_tick(&w);
                     let mut decided = None;
                     while where_is(&w, stock).0 != Some(w.ground)
