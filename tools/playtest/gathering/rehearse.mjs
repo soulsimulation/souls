@@ -135,7 +135,9 @@ export const failed = (row) => !row.takes.some((t) => row.outcome === t || (t.en
 /** The record's summary: the first failed step and every failed step, each with its class. */
 export function summarise(rows) {
   const bad = rows.filter(failed).map((r) => ({ n: r.n, phase: r.phase, who: r.who, words: r.words, outcome: r.outcome, class: classify(r), checks: (r.checks ?? []).filter((c) => !c.pass) }));
-  return { steps: rows.length, failed: bad.length, first: bad[0] ?? null, byClass: bad.reduce((m, b) => ({ ...m, [b.class]: (m[b.class] ?? 0) + 1 }), {}), bad };
+  const firstOf = (c) => bad.find((b) => b.class === c) ?? null;
+  return { steps: rows.length, failed: bad.length, first: bad[0] ?? null, firstRefusal: firstOf('refusal'), firstSetup: firstOf('setup'), firstDefect: firstOf('defect'),
+    byClass: bad.reduce((m, b) => ({ ...m, [b.class]: (m[b.class] ?? 0) + 1 }), {}), bad };
 }
 
 /** The step record as a table (names, words, outcomes, checks): what goes on an issue, after `publication.mjs`. */
@@ -149,8 +151,24 @@ export function stepsMarkdown(rows) {
   return lines.join('\n') + '\n';
 }
 
-/** A thing's id in a command's words, written by its name in the public record. */
-function named(words, names) { return words.map((w) => String(w).replace(/[0-9a-f]{32}-\d+/g, (id) => names.get(id) ?? '<id>')); }
+/** A thing's id in a command's words or an answer's text, written by its name in the public record. */
+const namedText = (text, names) => String(text).replace(/[0-9a-f]{32}-\d+/g, (id) => names.get(id) ?? '<id>');
+const named = (words, names) => words.map((w) => namedText(w, names));
+
+/** Where the reading hall is, metres in the world's frame (the template's hall: its centre, width and depth). */
+export const HALL = { x: [74 - 5.2, 74 + 5.2], z: [-7 - 4.2, -7 + 4.2] };
+export const inHall = (p) => p.x > HALL.x[0] && p.x < HALL.x[1] && p.z > HALL.z[0] && p.z < HALL.z[1];
+
+/** When a body was in the hall, from its samples: [[in, out], …] in seconds after `t0` (`out` null: still there). */
+export function presence(samples, t0) {
+  const out = [];
+  for (const p of samples) {
+    const inside = inHall(p), open = out.length && out.at(-1)[1] === null;
+    if (inside && !open) out.push([Math.round((p.t - t0) / 1000), null]);
+    else if (!inside && open) out.at(-1)[1] = Math.round((p.t - t0) / 1000);
+  }
+  return out;
+}
 
 // ---- the rehearsal --------------------------------------------------------------------------------------------------
 
@@ -159,7 +177,7 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
   const [hana, idris, juno, kofi, lena] = seats;
   const bySoul = new Map(seats.map((s) => [s.soul.replace(/^s_/, ''), s]));
   const names = new Map(seats.map((s) => [s.body, s.name]));
-  const rows = [];
+  const rows = [], began = Date.now();
   const observed = { turns: [], said: 0, inspectNamesLinks: null, whatson: null };
 
   // five samples a second of where the public stream has each body
@@ -180,7 +198,8 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
     const t0 = Date.now();
     const answer = await seat.cli(...words);
     await settle();
-    const row = { n: rows.length + 1, phase, who: seat.name, words: named(words, names), outcome: outcomeOf(answer), takes, ms: Date.now() - t0, facts: factsOf(answer), note, setup, checks: [] };
+    const row = { n: rows.length + 1, phase, who: seat.name, words: named(words, names), outcome: outcomeOf(answer), takes, at: Math.round((t0 - began) / 1000), ms: Date.now() - t0,
+      facts: Object.fromEntries(Object.entries(factsOf(answer)).map(([k, v]) => [k, typeof v === 'string' ? namedText(v, names) : v])), note, setup, checks: [] };
     if (moved) {
       const j = jumps(tracks.get(seat.body).filter((p) => p.t >= t0 - 400));
       row.checks.push({ name: 'moved', contract: true, pass: j.length === 0, detail: j.length ? j.map((x) => `${x.metres} m at once, from ${x.from} to ${x.to}`).join('; ') : null });
@@ -199,6 +218,9 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
   const says = (phase, from, to, words) => step(phase, from, ['say', '--to', to.name, words], { moved: false,
     check: async () => [{ name: 'heard', pass: await heard(to, words), detail: `${to.name}'s own events hold the words` }] });
   const within = (name, a, b, metres) => { const p = where(a), q = where(b), d = p && q ? Math.hypot(p[0] - q[0], p[1] - q[1]) : null; return { name, contract: true, pass: d != null && d <= metres, detail: d == null ? 'not in the public stream' : `${round(d)} m apart (at most ${metres})` }; };
+  /** `seat` picks `thing` up: the hand takes it from where it stood, so the holder must be there. */
+  const picksUp = (phase, seat, thing, opts = {}) => { const stood = where(thing); return step(phase, seat, ['act', 'pick_up', thing, '--wait'], { ...opts,
+    check: async () => { const at = where(seat.body), d = stood && at ? Math.hypot(stood[0] - at[0], stood[1] - at[1]) : null; return [{ name: 'taken within reach', contract: true, pass: d != null && d <= 2.5, detail: d == null ? 'not in the public stream' : `the thing stood ${round(d)} m from where its taker stands (at most 2.5)` }]; } }); };
   const table = () => { const n = viewer.node(ids.table) ?? {}; const f = n.fields ?? {}; return { cards: f[28] ?? null, phase: String(f[29] ?? '').replace(/^eden:/, '') || null, pile: f[30] ?? null, links: viewer.links(ids.table).map((l) => ({ link: l.type.replace(/^eden:/, ''), who: bySoul.get(l.end)?.name ?? l.end })) }; };
   const holder = (link) => bySoul.get(viewer.links(ids.table).find((l) => l.type === `eden:${link}`)?.end) ?? null;
   const turn = async (ms = 10_000) => { for (const until = Date.now() + ms; Date.now() < until; await sleep(150)) { const s = holder('turn'); if (s) return s; } return null; };
@@ -209,20 +231,35 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
   ids.hall = ((await hana.cli('find', 'Hall', '--in', 'library')).near ?? []).find((r) => r.kind === 'eden:room')?.id;
   const chairs = ((await hana.cli('find', 'chair')).found ?? []).filter((r) => r.kind === 'eden:chair');
   [ids.chairA, ids.chairB] = chairs.map((c) => c.id);
+  const chairHouse = String(chairs[0]?.in ?? '').split(', ').at(-1);
   assert(ids.table && ids.hall && ids.chairA && ids.chairB, 'the scenario world holds the hall, the stored card table and two chairs');
   for (const [k, n] of [['table', 'the card table'], ['hall', 'the hall'], ['chairA', 'chair A'], ['chairB', 'chair B']]) names.set(ids[k], n);
   const start = { table: where(ids.table), chairA: where(ids.chairA), chairB: where(ids.chairB) };
 
   await step('A intention', hana, ['now', INTENTION.slice(0, 140)], { moved: false, note: 'the one host intention, as the host\'s public line' });
+  // a calendar item is a notice: the client walks the host to the board, takes a blank one, writes it and puts it up
   let item = null;
-  await step('A invite', hana, ['calendar', 'add', 'Cards in the library hall', '--place', ids.hall, '--in', '10', '--for', '45'], { moved: false,
-    check: async (a) => { item = a.id ?? a.item?.id ?? a.item ?? null; return [{ name: 'item', pass: !!item, detail: 'the answer names the calendar item' }]; } });
-  await says('A ask', hana, idris, 'Cards in the library hall tonight. Will you bring a chair over from the houses?');
+  const posted = async (ms = 120_000) => {
+    for (const until = Date.now() + ms; Date.now() < until; await sleep(500)) { const e = ((await hana.events()).events ?? []).find((x) => x.kind === 'calendar' && ['posted', 'failed'].includes(x.what)); if (e) return e; }
+    return null;
+  };
+  await step('A invite', hana, ['calendar', 'add', 'Cards in the library hall', '--place', ids.hall, '--in', '10', '--for', '45'],
+    { check: async () => { const e = await posted(); item = e?.what === 'posted' ? e.item : null; return [{ name: 'posted', pass: !!item, detail: !e ? 'no calendar event in two minutes' : item ? 'the notice is up on the board' : `failed at ${e.step}: ${e.detail}` }]; } });
+  // words carry a few metres: the host walks to each Soul before asking
+  const asks = async (phase, to, words) => { await step(phase, hana, ['act', `walk:${to.body}`, '--wait']); await says(phase, hana, to, words); };
+  await asks('A ask', idris, 'Cards in the library hall tonight. Will you bring a chair over from the houses?');
   await says('A ask', idris, hana, 'Yes. I will bring one.');
-  await says('A ask', hana, juno, 'Cards in the library hall tonight. Could you bring a second chair?');
+  await asks('A ask', juno, 'Cards in the library hall tonight. Could you bring a second chair?');
   await says('A decline', juno, hana, 'Sorry, I cannot carry tonight. I will come and play.');
-  await says('A ask', hana, kofi, 'Cards in the library hall tonight. Come and play.');
-  if (item) for (const s of [idris, juno, kofi]) await step('A reply', s, ['calendar', 'interest', String(item)], { moved: false });
+  await asks('A ask', kofi, 'Cards in the library hall tonight. Come and play.');
+  await says('A ask', kofi, hana, 'I will be there.');
+  if (item) {
+    names.set(item, 'the calendar item');
+    for (const s of [idris, juno, kofi]) await step('A reply', s, ['calendar', 'interest', String(item)], { moved: false });
+    // the late guest was not asked: what the calendar alone tells a Soul who was not there
+    const listed = ((await lena.cli('calendar')).items ?? []).find((i) => i.id === item);
+    observed.calendar = listed ? { title: listed.title ?? null, place: listed.place ?? listed.placeName ?? null, interested: listed.interested ?? null } : null;
+  }
 
   // ---- B. the room is prepared with what is there; the host covers the helper who declined ---------------------------
   const tableIn = async () => [{ name: 'in the hall', pass: viewer.node(ids.table)?.parent === viewer.node(ids.hall)?.parent || viewer.node(ids.table)?.parent === pageKey(ids.hall), detail: `the table at ${where(ids.table)}` }];
@@ -235,13 +272,13 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
     await step('B table', hana, ['set-down', ids.table, 'here'], { check: async () => { await settle(1500); return [...(await tableIn()), within('reach', hana.body, ids.table, 2.5)]; } });
   })();
   const helperChair = (async () => {
-    await step('B chair', idris, ['act', 'pick_up', ids.chairA, '--wait']);
+    await picksUp('B chair', idris, ids.chairA);
     await hostTable;   // the helper brings the chair to the table, so the table is put down first
     await step('B chair', idris, ['act', `walk:${ids.table}`, '--wait'], { note: 'a walk to the table, by its id', check: async () => [within('at the table', idris.body, ids.table, 2.5)] });
     await step('B chair', idris, ['set-down', ids.chairA, 'next_to', ids.table], { check: async () => { await settle(1500); return [within('by the table', ids.chairA, ids.table, 2.5), within('reach', idris.body, ids.chairA, 2.5)]; } });
   })();
   await Promise.all([hostTable, helperChair]);
-  await step('B chair', hana, ['act', 'pick_up', ids.chairB, '--wait'], { note: 'the host covers the helper who declined' });
+  await picksUp('B chair', hana, ids.chairB, { note: 'the host covers the helper who declined' });
   await step('B chair', hana, ['act', `walk:${STAGE.chairSpot.join(',')}`, '--wait']);
   await step('B chair', hana, ['set-down', ids.chairB, 'here'], { check: async () => { await settle(1500); return [within('reach', hana.body, ids.chairB, 2.5)]; } });
 
@@ -292,9 +329,9 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
   const players = seats.filter((s) => viewer.node(s.body)?.parent === pageKey(ids.table));
   if (top && players.length > 1) await says('D ending', hana, players.find((s) => s !== hana) ?? idris, 'Thank you all. The hall is free again; the table stays for whoever comes next.');
   for (const s of players) await step('D ending', s, ['leave', ids.table], { check: async () => { await settle(1200); return [within('stood up by the table', s.body, ids.table, 3)]; } });
-  const kitchen = await find(idris, ['kitchen', 'table', '--in', 'eden-house-2'], 'eden:table');
+  const kitchen = await find(idris, ['kitchen', 'table', '--in', chairHouse], 'eden:table');
   if (kitchen) names.set(kitchen.id, 'the kitchen table');
-  await step('D tidy', idris, ['act', 'pick_up', ids.chairA, '--wait'], { note: 'the borrowed chair goes back to its kitchen', check: async () => [within('reach', idris.body, ids.chairA, 2.5)] });
+  await picksUp('D tidy', idris, ids.chairA, { note: 'the borrowed chair goes back to its kitchen' });
   if (kitchen) {
     await step('D tidy', idris, ['act', `walk:${kitchen.id}`, '--wait']);
     await step('D tidy', idris, ['set-down', ids.chairA, 'next_to', kitchen.id], { check: async () => { await settle(1500); return [within('by the kitchen table', ids.chairA, kitchen.id, 3), within('reach', idris.body, ids.chairA, 2.5)]; } });
@@ -309,6 +346,8 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
   await step('D return', kofi, ['leave', ids.table], { check: async () => { await settle(1200); return [within('stood up by the table', kofi.body, ids.table, 3)]; } });
 
   sampling = false; await sampler;
+  observed.speech = viewer.said().map((x) => ({ who: names.get(x.speaker) ?? 'someone', words: x.words, private: x.private }));
+  observed.inTheHall = Object.fromEntries(seats.map((s) => [s.name, presence(tracks.get(s.body), began)]));
   const room = {
     start, end: { table: where(ids.table), chairA: where(ids.chairA), chairB: where(ids.chairB) },
     tableInHall: (await tableIn())[0].pass, tableAsFound: before, tableAtEnd: table(),
