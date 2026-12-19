@@ -309,7 +309,7 @@ fn chiba_crossings_against_chibas_solids() {
 /// over all kinds.
 fn sweep(t: &sim::walk::town::Town, what: &str) -> usize {
     use common::trace::{BODY, CENTRE};
-    let mut by: BTreeMap<String, [usize; 4]> = BTreeMap::new();
+    let mut by: BTreeMap<String, [usize; 5]> = BTreeMap::new();
     for b in &t.buildings {
         let Some(h) = t.tree.handle(b.thing) else {
             continue;
@@ -328,23 +328,30 @@ fn sweep(t: &sim::walk::town::Town, what: &str) -> usize {
             for (k, reach) in [CENTRE, BODY, ROOM].into_iter().enumerate() {
                 e[k + 1] += usize::from(!sim::links::swept::clear(&l.line, &all, reach));
             }
-            if !sim::links::swept::clear(&l.line, &all, CENTRE) {
+            e[4] += usize::from(!sim::links::swept::in_the_way(&l.line, &all, ROOM).is_empty());
+            if !sim::links::swept::in_the_way(&l.line, &all, ROOM).is_empty() {
                 println!(
-                    "  {what}: a {:?} of {} whose centre line meets a solid of its building: {:?}",
+                    "  {what}: a {:?} of {} with a solid of its building in a body's way: {:?}",
                     l.kind,
                     label(&t.tree, h),
                     l.line.iter().map(|p| mm(*p)).collect::<Vec<_>>()
                 );
-                along(&l.line, &all).print(&vec![String::new(); all.len()], &all, "samples");
+                let way: Vec<usize> = sim::links::swept::in_the_way(&l.line, &all, ROOM)
+                    .iter()
+                    .map(|m| m.solid)
+                    .collect();
+                let mut tally = along(&l.line, &all);
+                tally.by.retain(|k, _| way.contains(k));
+                tally.print(&vec![String::new(); all.len()], &all, "samples");
             }
         }
     }
     let mut met = 0;
-    for (kind, [lines, centre, body, room]) in by {
+    for (kind, [lines, centre, body, room, way]) in by {
         println!(
-            "{what}: {kind}: {lines} lines; meeting a solid of their own building: {centre} at the centre, {body} by the body, {room} within its clearance"
+            "{what}: {kind}: {lines} lines; meeting a solid of their own building: {centre} at the centre, {body} by the body, {room} within its clearance; with one in the way that does not carry the line: {way}"
         );
-        met += room;
+        met += way;
     }
     met
 }
@@ -364,4 +371,18 @@ fn the_test_worlds_crossings_against_their_buildings_solids() {
 fn the_campus_crossings_against_their_buildings_solids() {
     let (t, _) = common::town_of(mars(), b"souls/crossings-sweep/2");
     sweep(&t, "the Mars campus");
+}
+
+/// The same sweep over Eden (`eden-2026.json` exported as the campus is, to `.local/import-eden/eden-2026.facts.json`).
+#[test]
+#[ignore = "needs Eden's exported facts file"]
+fn edens_crossings_against_their_buildings_solids() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.local/import-eden/eden-2026.facts.json"
+    );
+    let text = std::fs::read_to_string(path).expect("export Eden's facts first");
+    let im = import_eden::load(&text).expect("Eden loads");
+    let (t, _) = common::town_of(im, b"souls/crossings-sweep/3");
+    sweep(&t, "Eden");
 }

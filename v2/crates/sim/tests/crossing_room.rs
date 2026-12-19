@@ -3,7 +3,8 @@
 //! soffit over its middle, a post beside its middle and a table across its middle each leave both ends standing
 //! clear, so the building read as the towns read it today ([`Building::read_sized`]) still offers the flight; read
 //! with the room check ([`Building::read_with_room`]) it is refused `link-no-room`, and so is its return, which is
-//! the same link. No town reads buildings that way yet.
+//! the same link. No town reads buildings that way yet: what carries a crossing is told from what stands in its way
+//! by one rule (`sim::links::swept::tops_out`), which Eden's coarse flight boxes do not all meet.
 
 use sim::ground::HUMAN_RADIUS;
 use sim::links::{Building, Kind};
@@ -74,6 +75,9 @@ fn an_open_flight_between_two_small_surfaces_is_crossed_either_way() {
         "[1000, 0, 200, 600, 0, 3108, 3200]",
         "[1000, 392, 50, 50, 0, 1000, 3500]",
         "[1000, 0, 20, 600, 0, 1000, 1348]",
+        // A kerb the line comes out on top of (a step below its top where the feet pass over it) is stepped onto,
+        // as a flight's own body is climbed: the rule's stated limit, a riser of up to 220 mm more than a tread.
+        "[1000, 0, 20, 600, 0, 1000, 1420]",
         "[1000, 0, 200, 600, 0, 3108, 3200], [1000, 392, 50, 50, 0, 1000, 3500], \
          [1000, -392, 50, 50, 0, 1000, 3500], [1000, 0, 20, 600, 0, 1000, 1348]",
     ] {
@@ -97,8 +101,8 @@ fn a_soffit_a_post_and_a_table_over_the_middle_refuse_the_flight_though_its_ends
         ("a post beside it", "[1000, 388, 50, 50, 0, 1000, 3500]"),
         // 750 mm high across the line.
         ("a table across it", "[1000, 0, 100, 600, 0, 1000, 1950]"),
-        // A kerb 2 mm higher than the feet step over where the body first reaches it.
-        ("a kerb too high", "[1000, 0, 20, 600, 0, 1000, 1350]"),
+        // A kerb whose top stands more than a step over the feet even where they pass over it (1204 mm there).
+        ("a kerb too high", "[1000, 0, 20, 600, 0, 1000, 1430]"),
     ] {
         let [today, room] = flight(solids);
         assert_eq!(

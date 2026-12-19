@@ -763,7 +763,8 @@ impl Building {
 
     /// As [`Building::read_sized`], then [`Building::check_room`]: each crossing a whole body has no room on is
     /// `link-no-room`. No map or town reads a building this way yet (#8412): the campus's first hall would lose
-    /// every way to its upper levels, each of which passes through a partition or a table today.
+    /// every way to its upper levels, each of which passes through a partition or a table today, and Eden would
+    /// lose 82 flights whose own body the rule does not yet tell from an obstacle ([`swept`]).
     pub fn read_with_room(
         tree: &Tree,
         thing: Id,
@@ -776,8 +777,8 @@ impl Building {
     }
 
     /// Refuses each of the building's own stairs, ramps, ladders and steps on whose line a body of `radius` mm, with
-    /// the clearance its floors are cut with, meets one of the building's solids ([`swept`]): `link-no-room`, its
-    /// line emptied as any link's that cannot be crossed. The line is the one the mover follows and the solids are
+    /// the clearance its floors are cut with, meets one of the building's solids that does not carry the line
+    /// ([`swept::in_the_way`]): `link-no-room`, its line emptied as any link's that cannot be crossed. The line is the one the mover follows and the solids are
     /// in the building's frame with it, so the route that leaves the link out and the move that is refused at it
     /// read one geometry. Only the building's own solids: what stands beside it on the open ground or on another
     /// thing is not seen here (#8498). Links joined on later ([`Building::join`]) are not checked.
@@ -790,7 +791,10 @@ impl Building {
                 l.kind,
                 Kind::Stairs | Kind::Ramp | Kind::Ladder | Kind::Step
             );
-            if walked && l.blocked.is_none() && !swept::clear(&l.line, &solids, reach) {
+            if walked
+                && l.blocked.is_none()
+                && !swept::in_the_way(&l.line, &solids, reach).is_empty()
+            {
                 l.blocked = Some("link-no-room");
                 l.line.clear();
             }

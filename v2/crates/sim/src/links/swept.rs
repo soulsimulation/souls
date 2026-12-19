@@ -13,6 +13,16 @@
 //!   that part's distance to the outline is compared with `reach` in whole numbers; nothing is sampled, so a thin
 //!   board is not stepped over between samples, and the line reversed meets the same solids.
 //!
+//! - **What carries the crossing is no obstacle on it.** A flight's own body is a box as coarse as any other (a whole
+//!   flight is one box from the floor to its top, its treads inside it), and a body on the flight's line is inside
+//!   that box all the way up. A solid the line comes out on top of ([`tops_out`]: somewhere over its outline the
+//!   feet stand no lower than a step below its top) is what the body climbs, by its geometry alone, whatever it is
+//!   and whoever owns it; [`in_the_way`] leaves it out. A table, a partition and a soffit are never that: the line
+//!   passes them below their tops. The rule is not settled (#8412): on the Mars campus it leaves in the way exactly
+//!   the five approaches of the first hall that pass through a partition or a table, but 82 of Eden's 196 flights
+//!   have a body box standing up to about 300 mm over the line where the line leaves it (the line's last rise is
+//!   on the landing beyond), and would be refused. Until that is decided nothing may read this as a refusal.
+//!
 //! Not here: which solids are near a crossing (the owning structure's, its neighbours', installed parts: #8498), and
 //! any use of the answer by a route or a move. Nothing reads this yet.
 
@@ -51,6 +61,69 @@ pub fn met(line: &[Vec3], solids: &[Solid], reach: i64) -> Vec<Met> {
 /// Whether a body of `reach` µm following `line` meets none of `solids`.
 pub fn clear(line: &[Vec3], solids: &[Solid], reach: i64) -> bool {
     met(line, solids, reach).is_empty()
+}
+
+/// The solids in a body's way on `line`: those it meets ([`met`]) that do not carry the line ([`tops_out`]).
+pub fn in_the_way(line: &[Vec3], solids: &[Solid], reach: i64) -> Vec<Met> {
+    let mut out = met(line, solids, reach);
+    out.retain(|m| !tops_out(line, &solids[m.solid]));
+    out
+}
+
+/// Whether `line` comes out on top of `s`: at some point of the line over the solid's outline the feet stand no
+/// lower than a step ([`BODY_LOW`]) below its top, so the body there stands on it or steps onto it. Such a solid
+/// carries the crossing (a flight's own body, the floor it lands on); one the line only passes beside, under, or
+/// through below its top does not.
+pub fn tops_out(line: &[Vec3], s: &Solid) -> bool {
+    let ring = s.ring.map(|c| [i128::from(c[0]), i128::from(c[1])]);
+    // Which way round the outline runs; one of no area carries nothing.
+    let turn: i128 = (0..4)
+        .map(|k| {
+            let (c, e) = (ring[k], ring[(k + 1) % 4]);
+            c[0] * e[1] - c[1] * e[0]
+        })
+        .sum::<i128>()
+        .signum();
+    if turn == 0 {
+        return false;
+    }
+    let least = i128::from(s.y1) - i128::from(BODY_LOW) * 1000;
+    let over = |a: Vec3, b: Vec3| -> bool {
+        let p: P = [i128::from(a.x), i128::from(a.z)];
+        let q: P = [i128::from(b.x), i128::from(b.z)];
+        // The part of the stretch over the outline, as fractions of it: from `t0` to `t1`, each (above, below).
+        let (mut t0, mut t1): ((i128, i128), (i128, i128)) = ((0, 1), (1, 1));
+        for k in 0..4 {
+            let (c, e) = (ring[k], ring[(k + 1) % 4]);
+            let (f0, f1) = (turn * cross(c, e, p), turn * cross(c, e, q));
+            if f0 < 0 && f1 < 0 {
+                return false;
+            }
+            if f0 < 0 {
+                let t = (-f0, f1 - f0);
+                if t.0 * t0.1 > t0.0 * t.1 {
+                    t0 = t;
+                }
+            } else if f1 < 0 {
+                let t = (f0, f0 - f1);
+                if t.0 * t1.1 < t1.0 * t.1 {
+                    t1 = t;
+                }
+            }
+        }
+        if t0.0 * t1.1 > t1.0 * t0.1 {
+            return false;
+        }
+        // The feet's highest there: at the end of that part the stretch rises to.
+        let (ay, by) = (i128::from(a.y), i128::from(b.y));
+        let (n, d) = if by >= ay { t1 } else { t0 };
+        (by - ay) * n >= (least - ay) * d
+    };
+    match line {
+        [] => false,
+        [p] => over(*p, *p),
+        _ => line.windows(2).any(|w| over(w[0], w[1])),
+    }
 }
 
 type P = [i128; 2];
@@ -247,6 +320,55 @@ mod tests {
         let low = |top| [solid([1000, 1002], [-600, 600], [0, top])];
         assert!(!both(&low(351)));
         assert!(both(&low(353)));
+    }
+
+    #[test]
+    fn what_the_line_comes_out_on_top_of_carries_it_and_is_not_in_the_way() {
+        // A flight's own body: one box under the whole rise, from the lower floor to the upper, as wide as the
+        // flight. The body is inside it all the way up and comes out on its top.
+        let flight = solid([0, 2000], [-475, 475], [0, 400]);
+        // The floor the flight lands on: a slab beyond its top.
+        let landing = solid([2000, 4000], [-1500, 1500], [250, 400]);
+        // A table across the middle, a wall across it, and a soffit over it: passed below their tops, or under.
+        let table = solid([900, 1100], [-600, 600], [0, 950]);
+        let wall = solid([999, 1001], [-600, 600], [0, 2500]);
+        let soffit = solid([800, 1200], [-400, 400], [1900, 2000]);
+        let all = [flight, landing, table, wall, soffit];
+        for line in [ascent(), back(&ascent())] {
+            assert!(tops_out(&line, &all[0]) && tops_out(&line, &all[1]));
+            assert!(!tops_out(&line, &all[2]) && !tops_out(&line, &all[3]));
+            assert!(!tops_out(&line, &all[4]));
+            // The landing's top is never more than a step over the feet: not met. The flight's own body is.
+            let meets: Vec<usize> = met(&line, &all, REACH).iter().map(|m| m.solid).collect();
+            assert_eq!(
+                meets,
+                vec![0, 2, 3, 4],
+                "the body is inside the flight's own box"
+            );
+            let way: Vec<usize> = in_the_way(&line, &all, REACH)
+                .iter()
+                .map(|m| m.solid)
+                .collect();
+            assert_eq!(
+                way,
+                vec![2, 3, 4],
+                "only what does not carry it is in its way"
+            );
+        }
+        // The same box a step and a millimetre higher than the line ever stands over it carries nothing.
+        assert!(!tops_out(
+            &ascent(),
+            &solid([0, 2000], [-475, 475], [0, 621])
+        ));
+        assert!(tops_out(
+            &ascent(),
+            &solid([0, 2000], [-475, 475], [0, 620])
+        ));
+        // A box beside the line, its top at the line's height: the line never stands over it.
+        assert!(!tops_out(
+            &ascent(),
+            &solid([0, 2000], [100, 475], [0, 400])
+        ));
     }
 
     #[test]
