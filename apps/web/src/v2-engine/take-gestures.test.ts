@@ -226,3 +226,19 @@ test('press keeps the actual hand and phase times, including cosmetic cancellati
   assert.deepEqual(at(.3).state.formPress,pressAt([g],t0+300_000));
   assert.equal(at(.6).state.formPress,null);
 });
+
+test('#8653: a reach is drawn to its end though a looped move begins in it; any other move still cuts it, and the loop\'s own point is kept apart', async () => {
+  const { reachAt, gestureNow, touchAt, otherTouchAt, pressAt, REACH } = await import('./take-gestures.ts');
+  const reach = { ...reachAt(t0, [1000, 2000, 800], 1), hand: 'left' as const }, after = t0 + 600_000;
+  const loop = { start: t0 + 150_000, end: t0 + 9_000_000, activity: 'eat', touch: [5000, 6000, 900] as [number, number, number] };
+  assert.equal(gestureNow([reach, loop], after)!.activity, REACH);
+  assert.deepEqual(touchAt([reach, loop], after), [1, .8, 2], 'the hand stays at the thing');
+  assert.deepEqual(otherTouchAt([reach, loop], after), [5, .9, 6], 'the other hand\'s place is the loop\'s');
+  assert.equal(gestureNow([reach, loop], reach.end)!.activity, 'eat', 'then the loop');
+  assert.deepEqual(touchAt([reach, loop], reach.end), [5, .9, 6]); assert.equal(otherTouchAt([reach, loop], reach.end), null);
+  const other = { start: t0 + 150_000, end: t0 + 900_000, activity: 'nod' };
+  assert.equal(gestureNow([reach, other], after)!.activity, 'nod');
+  // a press's own end is kept past the latest the take can record that it ended (five ticks) and the renderer's fade
+  const g = gestureFrom({ name: 'souls:press', start: t0, ends: [t0 + 250_000, t0 + 550_000], limbs: ['souls:hand-left'] })!;
+  assert.ok(pressAt([g], t0 + 550_000 + 249_999 + 300_000)); assert.equal(pressAt([g], t0 + 550_000 + 250_000 + 300_000), null);
+});
