@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { BEHIND_US, CHUNK, LATE_PART_MS, PLAY_DELAY, V2Bridge, doingOf, soulIdOf } from './bridge.ts';
+import { handOver, type HandedTo } from './hand-over.ts';
 import { DT, TICK_US } from './takes.ts';
 import { defaultLookOf, entityWithLook, seededLookOf, seededLooksReady } from './take-bodies.ts';
 await seededLooksReady();
@@ -397,7 +398,7 @@ test('B3-4: a walker\'s chunks are made 0.3 s behind the newest part and played 
  *  (tools/smooth/holds.mjs: the live clock and its target rule, 60 frames a second) `delay` ticks behind, each chunk
  *  handed over as it is made; the first 5 s are left out. */
 const heldFrames = (arrivals: { at: number; m: Parameters<V2Bridge['receive']>[0] }[], delay: number): number =>
-  play(arrivals, { handoff: 0, delay }).filter((f) => f.held && f.at > arrivals[0].at + 5000).length;
+  play(arrivals, { delay }).filter((f) => f.held && f.at > arrivals[0].at + 5000).length;
 
 test('#5566: a part more than 0.6 s after the one before it, and a sample inside a chunk already made, are counted', () => {
   const b = new V2Bridge({ rulesVersion: 'test/1' }), now = performance.now;
@@ -464,6 +465,56 @@ test('#5566: a chunk made before its samples came is made again before it plays,
     const big = steps.filter((x) => x > speed * DT * 1.5);
     assert.ok(steps.length > 100 && big.length <= 1 && Math.max(...steps) <= speed * DT * 3.5, `steps over a walking step ${speed * DT} m: ${big.map((x) => x.toFixed(2))}`);
   } finally { performance.now = now; }
+});
+
+test('#8088: each time the takes are replaced they are handed on once, inside the receive that did it; never after a stop', () => {
+  const now = performance.now;
+  let clock = 0;
+  performance.now = () => clock;
+  try {
+    const got: { takes: unknown; chunks: number; inside: boolean; bodies: number }[] = [];
+    const b = new V2Bridge({ rulesVersion: 'test/1' });
+    let inside = false, worker: { onmessage?: (e: { data: unknown }) => void } = {};
+    b.onTakes = (takes) => got.push({ takes, chunks: takes.chunks.length, inside, bodies: b.nativeBodies.size });
+    const post = (m: unknown) => { const before = got.length; inside = true; worker.onmessage!({ data: m }); inside = false; return got.length - before; };
+    const walk = (from: number, to: number) => { const s: [string, string, number | null, number, number, number, number][] = []; for (let at = from; at < to; at += 100_000) s.push(['b.7', 'w.2', null, at, 1_000_000 + Math.round((at - T0) * 1.4), 0, 0]); return s; };
+    const at = (n: number) => T0 + n * 500_000;
+    // a reader started before the page has two parts in hand, given the moment the bridge starts: their chunk is handed on
+    b.start('/s/w/', () => (worker = { postMessage() { inside = true; for (const m of [{ t: 'snapshot', s: { nodes: [world, building, floor, body], removed: [] } }, part(0, walk(at(0), at(1))), part(1, walk(at(1), at(2)))]) worker.onmessage!({ data: m }); inside = false; }, terminate() {} } as typeof worker) as unknown as Worker);
+    assert.deepEqual(got.map((g) => g.chunks), [0, 1], 'the world\'s tick, then the reader\'s first chunk');
+    for (let n = 2; n < 6; n++) { clock = n * 500; assert.equal(post(part(n, walk(at(n), at(n + 1)))), 1, `part ${n} completes a chunk`); }
+    // a part with the half second's first samples completes the chunk before it; the pointer's quiet time makes its own;
+    // the rest of its samples then have that one made again, not yet played
+    clock = 3000;
+    assert.equal(post(part(6, walk(at(6), at(6) + 200_000))), 1);
+    assert.equal(post({ t: 'pointer', p: { newest: 6, newestTo: at(7), period: 500_000, anchorWorld: at(7), anchorWallMs: 0, quietUntil: at(7) + 350_000 } }), 1);
+    const made = b.view.takes;
+    clock += 20;
+    assert.equal(post({ t: 'part', p: { ...part(6, walk(at(6) + 200_000, at(7))).p, number: 7 } }), 1, 'the chunk made again');
+    assert.equal(b.view.takes.serverTick, made.serverTick);
+    assert.notEqual(b.view.takes, made);
+    assert.equal(b.view.takes.receivedAt, made.receivedAt, 'the page\'s clock is left as it was');
+    // a quiet time that completes no chunk replaces nothing
+    assert.equal(post({ t: 'pointer', p: { newest: 7, newestTo: at(7), period: 500_000, anchorWorld: at(7), anchorWallMs: 0, quietUntil: at(7) + 400_000 } }), 0);
+    assert.equal(got.at(-1)!.takes, b.view.takes);
+    assert.ok(got.every((g) => g.inside && g.bodies === 1));
+    // the page gone, or on to another world: a chunk the reader still had on its way is not handed to it
+    b.stop();
+    assert.equal(post(part(8, walk(at(8), at(9)))), 0);
+  } finally { performance.now = now; }
+});
+
+test('#8088: the page gets a chunk with its tick and the time it was made', () => {
+  const now = performance.now, date = Date.now;
+  performance.now = () => 700; Date.now = () => 50_000;
+  try {
+    const b = new V2Bridge({ rulesVersion: 'test/1' }), page: HandedTo = { takes: null, conn: { replica: { tick: 0 }, anchor: null } }, order: string[] = [];
+    b.view.takes = { serverTick: 40, chunks: [], receivedAt: 450, playDelay: PLAY_DELAY };
+    handOver(b, page, (bodies) => order.push(bodies === b.nativeBodies && page.takes === null ? 'bodies first' : 'late'));
+    assert.deepEqual(order, ['bodies first']);
+    assert.equal(page.takes, b.view.takes);
+    assert.deepEqual(page.conn, { replica: { tick: 40 }, anchor: { tick: 40, at: 49_750 } });
+  } finally { performance.now = now; Date.now = date; }
 });
 
 test('PL: on the stream\'s own cadence the page never plays up to the newest chunk; two ticks less play delay would', () => {
