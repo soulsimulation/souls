@@ -4969,12 +4969,7 @@ mod tests {
     fn a_place_passed_over_is_tried_again_when_its_thing_moves_or_a_member_joins() {
         let world = |x| {
             let at = Vec3::new(x, 0, 3_000_000);
-            PutWorld::resting(
-                sim::ground::scene::GROUND,
-                at,
-                [1_000_000, 0],
-                Rests::Floor,
-            )
+            PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor)
         };
         let (mut w, moved) = (world(8_000_000), world(8_100_000));
         let thing = w.holders[0];
@@ -4990,9 +4985,7 @@ mod tests {
             }),
         };
         let pass = |w: &mut PutWorld, thing| {
-            let said = w
-                .asm
-                .skip(&w.tree, (plan, slot), reason(thing), [a].into());
+            let said = w.asm.skip(&w.tree, (plan, slot), reason(thing), [a].into());
             assert_eq!(w.asm.skipped(plan, slot).map(|s| &s.refusal), Some(&said));
             assert_eq!(w.asm.skipped_fact(&said), reason(thing).tested);
         };
