@@ -2,7 +2,7 @@
 // tick. The stream's records reach the page 0.6 s or more before the picture does, a burst of them all at once: kept as one
 // pending change (#8364), a set-down that the next take followed at once was lost, and the thing was in neither place.
 // What is drawn is a function of the picture's time, so a picture that goes back shows the thing where it was then.
-import { TICK_US } from './takes.ts';
+import { TICK_US } from './tick.ts';
 
 /** The changes of a part in which some thing changes hands more than once, in order; null for every other part, whose
  *  records (one a thing, as at its end) say it all. */
@@ -10,6 +10,9 @@ export function quickTransfers<T extends { at: number; node: string; pose?: unkn
   const posed = (changes ?? []).filter((c) => c.pose), seen = new Set<string>();
   return posed.some((c) => seen.size === seen.add(c.node).size) ? posed.sort((a, b) => a.at - b.at) : null;
 }
+
+/** Puts `x` into a list in order of time, after those of the same time. */
+export const inTime = <T extends { at: number }>(list: T[], x: T): void => { let i = list.length; while (i > 0 && list[i - 1].at > x.at) i--; list.splice(i, 0, x); };
 
 /** How long a change is kept once the picture is past it, µs: as long as a chunk the page can still draw (bridge.ts). */
 export const KEPT_US = 12_000_000;

@@ -4,7 +4,7 @@
 import type { LiveTakes } from '../WorldGeometry.ts';
 import { liveDelay } from '../live-target.ts';
 import type { V2Bridge } from './bridge.ts';
-import { TICK_US } from './takes.ts';
+import { TICK_US } from './tick.ts';
 
 /** The page's side: the Souls object the frame loop reads through a ref (useSouls.ts), or the yardstick's stand-in. */
 export type HandedTo = { takes?: LiveTakes | null; conn: { replica: { tick: number }; anchor: { tick: number; at: number } | null } };

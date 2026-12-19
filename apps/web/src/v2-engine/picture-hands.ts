@@ -4,7 +4,7 @@
 import type { CarriedParts } from './take-parts.ts';
 import type { CreatorKinds } from './creator-kinds.ts';
 import type { LayerLike, WorldDiff, WorldState } from './world-state.ts';
-import { TICK_US } from './takes.ts';
+import { TICK_US } from './tick.ts';
 
 /** The tick the bodies are drawn at when the picture is at `tick`: the same, but a picture that stands at the end of the
  *  newest chunk (the next is late) draws them as they are just before it, so a change dated on that end is still to come. */
