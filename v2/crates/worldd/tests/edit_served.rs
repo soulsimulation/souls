@@ -5768,7 +5768,11 @@ fn i8380_rows_that_change_nothing_are_answered_undone_alone_streamed_and_kept_ac
     let again = put(&mut world, &bytes);
     println!("i8380 served: the same edit sent again after the restart: {again:?}");
     assert_eq!((again.kind, again.entries.len()), (1, 0), "{again:?}");
-    assert_eq!(wrote(), 0, "neither it nor the restart wrote for the creator");
+    assert_eq!(
+        wrote(),
+        0,
+        "neither it nor the restart wrote for the creator"
+    );
     let (got, _) = go(&mut world, "a row after the restart", rows(vec![row(1, 3)]));
     assert_eq!((got.kind, got.entries.len()), (1, 1), "{got:?}");
     assert_eq!(wrote(), 1);

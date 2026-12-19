@@ -4308,11 +4308,7 @@ mod field_rows_tests {
         // Node 3's one row is half its field whole, and far under half of it as its cells.
         let writing = crate::edit::cells::writing();
         let sent = |n: u64, rows: Vec<Value>| {
-            Value::Array(vec![
-                id(n).to_value(),
-                Value::Uint(25),
-                Value::Array(rows),
-            ])
+            Value::Array(vec![id(n).to_value(), Value::Uint(25), Value::Array(rows)])
         };
         let moved = if writing {
             let cells = |was: &[u8], now: &[u8]| {
