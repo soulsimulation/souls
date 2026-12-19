@@ -377,6 +377,11 @@ impl Engine {
             if child.is_some_and(|a| self.working(c, a, now)) {
                 continue;
             }
+            // #8717 part 1b: a passed-over place is tried again when its thing is moved or a member has joined.
+            if let Some(asm) = self.asm.as_mut() {
+                let joins = members.iter().map(|m| m.intent).collect();
+                asm.retry_skipped(&tree, plan, &joins);
+            }
             let work = match child {
                 Some(a) => self
                     .member_landing_clearance(&tree, b, a, &mut free, now)
@@ -967,6 +972,7 @@ impl Engine {
                 .into_iter()
                 .filter(|&a| a == activity || member_parent(tree, a) == Some(activity))
                 .find_map(|a| asm.tested(a, &r))
+                .or_else(|| asm.skipped_fact(&r))
         });
         BuildWait::Refused(r, tested)
     }
@@ -1076,6 +1082,10 @@ impl Engine {
             .filter_map(|a| named_load(tree, a))
             .collect();
         Self::select_candidate(&ready, |slot| {
+            // #8717 part 1b: a place passed over is not served; its reason is the build's when no other place is.
+            if let Some(said) = asm.skipped(plan, slot) {
+                return Err(said.refusal.clone());
+            }
             let allowed = self
                 .rules
                 .kinds
@@ -3093,11 +3103,26 @@ impl Engine {
         let stale = || refusal("member.work-changed", show(crew));
         let parent = member_parent(tree, crew).ok_or_else(stale)?;
         if self.working(c, crew, now) || self.raise_parked(crew) || self.kept.contains_key(&crew) {
+            // #8717: nothing is asked of this crew on this pass, so nothing is said of its settling either. A crew
+            // whose carry is broken off and kept is not counted either: that break-off sets the part down (part 1b).
+            let broken_off = self.kept.contains_key(&crew);
+            if let Some(asm) = self.asm.as_mut() {
+                asm.settled(crew);
+                if broken_off {
+                    asm.unstalled(crew);
+                }
+            }
             return Ok(None);
         }
         let (plan, _) = self.scope(tree, parent).ok_or_else(stale)?;
         let hands = self.activities.members(crew).ok_or_else(stale)?;
         let (goal, slot) = goal_of(tree, crew).ok_or_else(stale)?;
+        // #8717 part 1b: the world has asked this crew's part set down and its place is passed over. Nothing more is
+        // asked of the crew for that place while it is: no put, no second set-down as the part goes down, and the part
+        // is not taken up again. The build says why.
+        if let Some(said) = self.asm.as_ref().and_then(|a| a.skipped(plan, slot)) {
+            return Err(said.refusal.clone());
+        }
         let m = hands.first().ok_or_else(stale)?.clone();
         let (ground, front) = stands(c, m.body)?;
         let carry = self.carries.get(&crew);
@@ -3265,8 +3290,48 @@ impl Engine {
             asm.unstate(crew);
             let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
             let Err(r) = act(self, Verb::Put, put) else {
+                if let Some(asm) = self.asm.as_mut() {
+                    asm.unstalled(crew);
+                }
                 return Ok(None);
             };
+            // #8717 part 1b: a put refused for what is at rest and cannot be carried away is counted from its first
+            // refusal, and again only when the part is nearer its place than it has been. When its time is up the
+            // world asks the ordinary set-down, and the place is passed over once the part is on its way down. A
+            // set-down that is refused leaves the crew holding: that refusal is then the build's wait, asked again
+            // each pass.
+            let off = tree
+                .handle(plan)
+                .zip(tree.handle(ground))
+                .and_then(|(th, gh)| sim::ground::scene::slot_points(tree, th, gh).ok())
+                .and_then(|v| v.into_iter().find(|(k, _)| *k == slot))
+                .map_or(i64::MAX, |(_, p)| apart(actual.0, p));
+            let asm = self.asm.as_mut().ok_or_else(stale)?;
+            let tested = asm.tested(crew, &r);
+            let fixed = matches!(
+                tested,
+                Some(sim::activity::Tested::AtRest { loose: false, .. })
+            );
+            let cause = fixed.then_some((
+                crate::assembly::Stall::AtRest,
+                Some(crate::assembly::STALLED_AT_REST),
+            ));
+            if asm.stalls(crew, now, cause, off, skills::route::AT_SPOT) {
+                act(self, Verb::SetDown, BTreeMap::new())?;
+                // Taken is not yet going down: where the part would rest is judged off the clock first, and a member's
+                // join is no open request, so nothing runs that set-down again but this pass, which asks it again.
+                if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
+                    return Err(r);
+                }
+                let joins = self
+                    .activities
+                    .members(parent)
+                    .map(|ms| ms.iter().map(|m| m.intent).collect())
+                    .unwrap_or_default();
+                let asm = self.asm.as_mut().ok_or_else(stale)?;
+                let reason = crate::assembly::Stated { refusal: r, tested };
+                return Err(asm.skip(tree, (plan, slot), reason, joins));
+            }
             let Some(hint) = self
                 .asm
                 .as_ref()

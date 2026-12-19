@@ -499,7 +499,7 @@ fn member_frame_restarts_after_the_lay_without_another_join() {
 /// world time is real time from the epoch; on the machine's clock as it is, the world would find itself decades
 /// behind and run its ticks back to back, which a world's off-clock work (a part's maps) does not keep up with
 /// (#8305). A debug build's world reads the step (`WORLDD_TEST_CLOCK_STEP`).
-fn restart_on_time(w: &Seeded, tick: i64) -> Served {
+pub(crate) fn restart_on_time(w: &Seeded, tick: i64) -> Served {
     let step = w.dir.with_file_name("clock-step");
     let real = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
