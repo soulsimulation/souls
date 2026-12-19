@@ -12,7 +12,7 @@ import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { legTestFiles, webTestFiles } from './test-legs.mjs';
 import { BROWSER, MEDIA, playtestSet } from './playtest-tests.mjs';
-import { BY_HAND, GOING } from './tests-not-run.mjs';
+import { BY_HAND } from './tests-not-run.mjs';
 
 /** The folders whose test files, at any depth, the soul-tools job runs. A change to one picks the job (ci-scope.mjs). */
 export const TOOL_DIRS = ['scripts', 'tools/bench', 'tools/camera-reel', 'tools/cdn', 'tools/coordinator', 'tools/docs', 'tools/launch-video', 'tools/lib',
@@ -27,7 +27,7 @@ export const SLOW = ['tools/test-harness/release-gate.test.mjs',
   'mars/viewer/app/engine-view/humans-gesture-ground.test.ts', 'mars/viewer/app/engine-view/humans-gesture-jump.test.ts'];
 
 export const toolTests = tracked => tracked.filter(f => /\.test\.mjs$/.test(f) && (TOOL_FILES.includes(f) || TOOL_DIRS.some(d => f.startsWith(`${d}/`)))
-  && !BUILT.test(f) && !GOING.includes(f) && ![...SLOW, ...MEDIA, ...BROWSER].includes(f));
+  && !BUILT.test(f) && ![...SLOW, ...MEDIA, ...BROWSER].includes(f));
 /** They import the page's modules as the browser build reads them: `node --import=./tools/test-harness/web-loader.mjs`. */
 export const rendererTests = tracked => tracked.filter(f => /^mars\/viewer\/(?:app|cinematography|lib)\/.*\.test\.ts$/.test(f) && !SLOW.includes(f));
 
@@ -59,7 +59,7 @@ export function unrun(root, tracked) {
     ...readdirSync(join(root, 'packages')).flatMap(p => named(script(`packages/${p}`, 'test'), [`packages/${p}`])),
     'v2/web/src/**/*.test.{ts,mjs}', // ci.sh web_tests
   ].map(glob);
-  const listed = new Set([...webTestFiles(root), ...legTestFiles('launcher', root), ...playtestSet('ci', root), ...playtestSet('nightly', root), ...toolTests(tracked), ...rendererTests(tracked), ...SLOW, ...GOING, ...Object.keys(BY_HAND)]);
+  const listed = new Set([...webTestFiles(root), ...legTestFiles('launcher', root), ...playtestSet('ci', root), ...playtestSet('nightly', root), ...toolTests(tracked), ...rendererTests(tracked), ...SLOW, ...Object.keys(BY_HAND)]);
   return tracked.filter(f => TEST.test(f) && !listed.has(f) && !globs.some(g => g.test(f)));
 }
 

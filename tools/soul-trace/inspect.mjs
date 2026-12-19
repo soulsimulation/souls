@@ -3,7 +3,7 @@
 // same reconstruction as `readout.mjs --json` to a small page. It only reads the
 // trace file: it never contacts the world, never starts, stops or owns a runner or
 // listener, and has no write or control endpoint. Access follows the local-dashboard
-// pattern (tools/edge-skill/client-dashboard.mjs): loopback bind, exact Host check,
+// pattern (tools/edge-skill/client-dashboard.mjs, deleted, see git history): loopback bind, exact Host check,
 // cross-site refusal, a per-run token exchanged for a SameSite=Strict cookie and a
 // nonce CSP. Every trace string reaches the page as JSON and is rendered as text.
 import { isMain } from '../lib/is-main.mjs';

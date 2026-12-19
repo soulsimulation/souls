@@ -14,7 +14,7 @@ import { readFileSync, statSync } from 'node:fs';
 
 export const LEGACY_KEYS = Object.freeze(['eden', 'mars', 'littlemartians']);
 
-/** The world the laptop proxy (tools/core/multiworld/proxy.mjs worldForPath) sent a root path to. */
+/** The world the laptop proxy (tools/core/multiworld/proxy.mjs worldForPath, deleted, see git history) sent a root path to. */
 export function legacyWorldFor(path = '/') {
   if (/^\/w\/mars\/202[0-7](?:\/|$)/.test(path)) return 'eden';
   const asset = path.match(/^\/world-assets\/([^/]+)(?:\/|$)/)?.[1];

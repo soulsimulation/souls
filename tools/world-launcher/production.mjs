@@ -13,7 +13,7 @@ import { isAbsolute } from 'node:path';
 
 /**
  * World keys the existing release answers under /w/<key> on sim.eden.art (the laptop proxy
- * `tools/core/multiworld/proxy.mjs` KEYS, and the server's KNOWN_WORLD_KEYS). Caddy keeps
+ * `tools/core/multiworld/proxy.mjs` KEYS, deleted, see git history, and the server's KNOWN_WORLD_KEYS). Caddy keeps
  * `/w/<key>*` for that release, so a launcher slug may neither equal nor start with one of them.
  */
 export const EXISTING_WORLDS = Object.freeze(['eden', 'mars', 'littlemartians', 'toy']);

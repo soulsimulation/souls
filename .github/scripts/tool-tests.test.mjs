@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { BY_HAND, GOING } from './tests-not-run.mjs';
+import { BY_HAND } from './tests-not-run.mjs';
 import { SLOW, commands, glob, named, rendererTests, startsItself, toolTests, unrun } from './tool-tests.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -16,7 +16,7 @@ test('every test file is run by a job', () => {
 
 test('a new test file that no job runs is named; one in a folder a job runs whole is not', () => {
   const planted = ['tools/new-tool/new.test.mjs', 'v2/tools/ops/new.test.mjs', 'apps/web/new.test.ts', 'packages/new/src/new.test.ts',
-    'tools/new-tool/new.e2e.mjs', 'apps/web/new.spec.ts', 'tools/new-tool/new.test.sh', 'tools/new-tool/new_test.py', 'tools/edge-skill/new.test.mjs', 'tools/context-views/new.test.mjs'];
+    'tools/new-tool/new.e2e.mjs', 'apps/web/new.spec.ts', 'tools/new-tool/new.test.sh', 'tools/new-tool/new_test.py', 'tools/context-views/new.test.mjs'];
   assert.deepEqual(unrun(root, [...tracked, ...planted]), planted);
   assert.deepEqual(unrun(root, [...tracked, 'tools/lib/new.test.mjs', 'mars/viewer/app/new.test.ts', 'v2/web/src/new.test.ts']), []);
 });
@@ -35,7 +35,7 @@ test('a glob is read as the shell reads it', () => {
 });
 
 test('the lists hold files that exist, each once: a file that is gone leaves its list, and what a person runs has its reason', () => {
-  const all = [...toolTests(tracked), ...rendererTests(tracked), ...SLOW, ...GOING, ...Object.keys(BY_HAND)];
+  const all = [...toolTests(tracked), ...rendererTests(tracked), ...SLOW, ...Object.keys(BY_HAND)];
   for (const why of Object.values(BY_HAND)) assert.ok(why.length > 20, why);
   assert.equal(new Set(all).size, all.length);
   for (const f of all) assert.ok(existsSync(`${root}/${f}`), `${f} is listed but does not exist: take it off its list`);

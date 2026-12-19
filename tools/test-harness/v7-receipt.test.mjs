@@ -1,7 +1,6 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {judge as judgeAll,GOD_CHECKS,APPROVE_SCENARIOS,WINDOW_CHECKS} from './v7-receipt.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {judge as judgeAll,GOD_CHECKS,APPROVE_SCENARIOS} from './v7-receipt.mjs';
 const approve={scenarios:APPROVE_SCENARIOS.map(name=>({name,ok:true,firstAt:300,lapses:0,end:{onTop:true,status:'pending'}}))};
-const win={steps:WINDOW_CHECKS.map(id=>({name:`${id} a check`,ok:true}))};
-const judge=(a)=>judgeAll({approve,window:win,...a});
+const judge=(a)=>judgeAll({approve,...a});
 const run=(w,dpr,over={})=>({world:w,dpr,geometry:{canvasCss:[1352,780],buffer:[1352*dpr,780*dpr]},ui:{simEntity:true,revealed:'true',arrival:false},errors:[],input:{drag:true,wheel:true,wasd:false,doubleClick:false},...over});
 const old=[1,2].flatMap(d=>['eden','mars','littlemartians'].map(w=>run(w,d)));
 const fresh={runs:[1,2].map(d=>({dpr:d,created:'http://x/worlds/w/a',geometry:{canvasCss:[1352,780]},errors:[],input:{drag:true,wheel:true},joinLine:'ok'}))};
@@ -26,11 +25,4 @@ test('lane HF: the approval-link walk must be there and pass, every scenario',()
   assert.equal(judge({old,fresh,god,approve:{scenarios:approve.scenarios.slice(1)}}).status,'fail');
   assert.equal(judge({old,fresh,god,approve:{scenarios:approve.scenarios.map((x,i)=>i===0?{...x,ok:false,lapses:33}:x)}}).status,'fail');
   assert.equal(judge({old,fresh,god,rcApprove:1}).status,'fail');
-});
-test('lane PUX: the in-window walk must be there and pass, every check',()=>{
-  assert.equal(judge({old,fresh,god}).status,'pass');
-  assert.equal(judge({old,fresh,god,window:null}).status,'fail');
-  assert.equal(judge({old,fresh,god,window:{steps:win.steps.slice(1)}}).status,'fail');
-  assert.equal(judge({old,fresh,god,window:{steps:win.steps.map((x,i)=>i===3?{...x,ok:false}:x)}}).status,'fail');
-  assert.equal(judge({old,fresh,god,rcWindow:1}).status,'fail');
 });

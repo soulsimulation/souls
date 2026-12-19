@@ -277,7 +277,7 @@ test('all package TAP documents and explicit package exits are mandatory', t => 
   assert.match(r.errors.join('\n'), /missing package exit/);
 });
 test('package output: the EF4 package counts as conformance under its old name catalog (runs before 2026-10-16), never twice', t => {
-  const all = (last) => ['music', 'world-compiler', 'generators', 'ground', 'kernel', 'engine-contract', 'protocol', 'engine-native', last]
+  const all = (last) => ['music', 'world-compiler', 'generators', 'ground', 'kernel', 'engine-contract', 'protocol', last]
     .map(p => tap([{ name: 'ok' }], { prefix: `## ${p}` }) + `## ${p} exit=0\n`).join('');
   for (const last of ['conformance', 'catalog']) {
     const r = readRun(fixture(t, { step: 'V3-packages', log: all(last) }), expected, manifest(), ['V3-packages']);
@@ -608,7 +608,6 @@ test('scope: steps follow the changed areas; docs/tools never gate; anything unn
   assert.deepEqual(scopeFor(['tools/world-launcher/launcher.mjs']).steps, ['V3-launcher-unit']);
   assert.deepEqual(scopeFor(['tools/god-skill/a.mjs']).steps, ['V1-types', 'V3-packages', 'V4-web']);
   assert.deepEqual(scopeFor(['tools/client-eval/b.mjs']).steps, ['V3-client-cli']);
-  assert.equal(scopeFor(['tools/edge-skill/a.mjs']).resolved, 'none', '#1754: the gate runs no legacy client test');
   assert.deepEqual(scopeFor(['tools/body-authoring/pip/robot.mjs']), { resolved: 'scoped', steps: ['V3-packages'], diff: { files: 1, byArea: { 'tools/body-authoring/': 1 }, unmapped: [], unmappedCount: 0 } });
   const none = scopeFor(['docs/a.md', 'tools/test-harness/x.mjs', 'tools/ops/y.sh', 'README.md', '']);
   assert.equal(none.resolved, 'none'); assert.deepEqual(none.steps, []); assert.deepEqual(none.diff.byArea, { 'docs/': 2, 'tools/': 2 });

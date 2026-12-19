@@ -23,9 +23,9 @@ import { fileURLToPath } from 'node:url';
 // naming them are #2838's, so they leave this list rather than fail every run (#2839, How 4).
 export const DELETE_LIST = [
   'mars', 'apps/web',
-  'packages/engine-contract', 'packages/engine-native',
+  'packages/engine-contract',
   'packages/kernel', 'packages/protocol', 'packages/client', 'packages/conformance',
-  'tools/world-launcher', 'tools/edge-skill', 'tools/god-skill',
+  'tools/world-launcher', 'tools/god-skill',
 ];
 /** Under a listed path, but kept (X8's keep list): today's shape code, which V8's and V17's tools run. */
 export const KEEP = ['apps/web/src/gen-mesh'];

@@ -8,7 +8,7 @@
 // Gaps between the ranges are saddles, not spikes. Crests 45-100 m (old Eden: 60-140 m at the same places, partly beyond
 // Eden 2026's 500 m extent). The crests sit 30-80 m inside the extent so the ground ends at most ~30 m up (from far out
 // the cut face at the world's edge stays small); measured with team/scratch/t4/e2c/ring.ts.
-// Edits worlds/templates/eden-2026.json in place (idempotent); the live upgrade spec is the template diff:
+// Edits worlds/templates/eden-2026.json in place (idempotent); the live upgrade spec is the template diff (upgrade.mjs: deleted, see git history):
 //   node worlds/patches/eden-2026-hills-ring-20261020/build.mjs
 //   node tools/template-upgrade/upgrade.mjs spec --old <template before> --new worlds/templates/eden-2026.json \
 //     --id eden-2026-hills-ring-20261020 --world eden-2026 --from <rev> --to <rev> --out worlds/patches/eden-2026-hills-ring-20261020/spec.json

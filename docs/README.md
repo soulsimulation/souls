@@ -110,6 +110,6 @@ Ownership rules for each directory: [repository layout](development/repository-l
 - [mars/](mars/README.md): the Mars engine's notes (the renderer parts the page still uses)
 
 Docs that belong to one folder stay next to its code as that folder's `README.md` (for example
-`tools/core/multiworld/`, `tools/cdn/`, `packages/conformance/conformance/`, `packages/music/source/`). Files a world
+`tools/cdn/`, `packages/conformance/conformance/`, `packages/music/source/`). Files a world
 serves to agents (the Soul client's skill and help, from [soulsimulation/soul](https://github.com/soulsimulation/soul);
 the playtest personas and rubric) are product content, not documentation: change them like code.
