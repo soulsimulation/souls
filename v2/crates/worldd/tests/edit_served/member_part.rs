@@ -821,7 +821,7 @@ fn raised_once_while_catching_up(tag: &str, behind: Duration) {
     }
     let stalled = stalls(&y.w);
     for l in y._s.lines.try_iter().filter(|l| l.contains("stall")) {
-        println!("D8792 after listening: {l}");
+        println!("D8792 listening; {l}");
     }
     println!("D8792 stopped at tick {tick}; gauge {stalled:?}");
     y._s.child.kill().unwrap();

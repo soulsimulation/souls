@@ -115,10 +115,20 @@ pub fn watch_to(beat: Arc<Heartbeat>, mut real: Real, limit_ms: i64, hard_ms: i6
         let mut w = Watch::new(limit_ms, hard_ms);
         let ahead_ms = &worldd::measures::CLOCK_AHEAD_MS;
         let mut said = ahead_ms.load(std::sync::atomic::Ordering::Relaxed);
+        let mut d8792 = (40, real.now(), beat.read());
         for k in 1u64.. {
             std::thread::sleep(Duration::from_millis(10));
             let (tick, at) = beat.read();
             let quiet = (real.now() - at) / 1000;
+            if quiet > d8792.0 || (d8792.2.0 < 0 && tick >= 0) {
+                worldd::said::err(format!(
+                    "D8792 stall-watch: quiet {quiet} ms after tick {tick}; watching for {} ms; first seen quiet {} ms",
+                    (real.now() - d8792.1) / 1000,
+                    (d8792.1 - d8792.2.1) / 1000
+                ));
+                d8792.0 = d8792.0.max(quiet);
+                d8792.2.0 = tick;
+            }
             // #5634: its lines never hold it up (`worldd::said`), so no print keeps it from the exit.
             match w.look(quiet) {
                 Verdict::Wedged => {
