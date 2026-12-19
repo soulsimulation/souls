@@ -669,8 +669,8 @@ fn i8745_a_thing_somebody_uses_still_takes_what_is_put_on_it() {
     }
 }
 
-/// A place whose kinds do not take the thing is passed over: the put would refuse it (`child-not-admitted`) and, asked
-/// again, be given it again for ever. The nearer place of one tray takes cups alone; the rail, nearer still, has no
+/// A place whose kinds do not take the thing is passed over. Before, the world chose it: a thing with solids was refused
+/// (`child-not-admitted`) at each ask, and one without, as this tag, was put into it and the act done. The nearer place of one tray takes cups alone; the rail, nearer still, has no
 /// other. Left out, by the tag's own act or the tray's, the tag goes into the tray's second place. With nothing that
 /// takes it, and with the one place that does taken, the refusal says which of the two it is, and the tag stays in the
 /// hand. Each world reads back from its log by its hash.
