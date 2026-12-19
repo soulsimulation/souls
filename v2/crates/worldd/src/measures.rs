@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -299,6 +299,8 @@ pub struct Measures {
     pub log_waiting: LogWaiting,
     /// How late each tick began ([`Measures::ticked`]).
     pub tick_lag: TickLag,
+    /// The checkpoints' writer, in a world that takes them (#8770).
+    pub checkpoints: OnceLock<sim::checkpoint::Progress>,
 }
 
 impl Measures {
@@ -439,6 +441,14 @@ impl Measures {
         o.push_str("},\"stalled\":");
         STALLS.json(&mut o);
         self.log_waiting.json(&mut o);
+        // `held_busy` rising: the disk takes longer to write a checkpoint than the world to owe the next (#8770).
+        if let Some(c) = self.checkpoints.get().map(sim::checkpoint::Progress::stats) {
+            let _ = write!(
+                o,
+                ",\"checkpoints\":{{\"taken\":{},\"written\":{},\"held_busy\":{}}}",
+                c.taken, c.written, c.held_busy
+            );
+        }
         clock_json(&mut o);
         DISK.json(&mut o);
         o.push_str(",\"sync\":");
