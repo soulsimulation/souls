@@ -1,7 +1,11 @@
 //! #8772: where a spiral flight ends short of the next, nobody steps off the side. Eden's tower house and harbour
 //! lighthouse, for each size of body their stairs take: one walks up from the ground floor to the top and one down at
 //! the same time, so they meet on the stair, while a third stands on the first landing as near the opening between the
-//! two flights as its ground lets it, where both come past.
+//! two flights as its ground lets it, where both come past. The one coming down starts at ten moments, so that they meet
+//! all along the stair and on the landings; nobody comes inside another's room, and both arrive.
+//!
+//! **It fails until #8875.** Two bodies that meet head-on on a landing, each on its way to a flight taken in turns, find no
+//! way round each other though there is ground for one, and the walk lets one pass at one radius.
 //!
 //! What holds a body there is the floor's own ground: a floor is cut a body's radius and `ground::MARGIN` inside its
 //! outline (`sim::ground`), open rail or not, and the mover never leaves that ground; on a flight a body is carried
@@ -25,12 +29,16 @@ use sim::links::Kind;
 use sim::unstick::{Ladder, Rung};
 use sim::walk::town::Town;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const SPEED: i64 = 1_400_000; // µm a second
 const TICK: i64 = 50_000; // µs
 /// The seam between a flight's treads and the round floor inside them, and the edges of both being straight, leave the
 /// centre over neither for up to 134 mm: less than any body's radius.
 const SEAM: f64 = 150_000.0;
+/// What the walk's guard keeps between two walking bodies, a millimetre off for its rounding: both personal radii and the
+/// slack (`skills::route`).
+const ROOM: i64 = 2 * skills::route::ROOM + skills::route::SLACK - 1_000;
 
 /// How far `p` lies from `ring`'s edge, µm, and whether it is inside.
 fn edge(ring: &[[i64; 2]], p: Vec3) -> (f64, bool) {
@@ -97,16 +105,58 @@ fn rows(text: &str, from: &str, key: &str, to: impl Fn(&mut Vec<i64>)) -> String
     format!("{}[{}]{}", &text[..start], changed.join(","), &text[end..])
 }
 
-const TOWER: (&str, &str, i64, i64) = ("the tower", "core-tower@", 69_000, 20_000);
-const LIGHTHOUSE: (&str, &str, i64, i64) = ("the lighthouse", "core-lighthouse@", 96_000, 188_000);
+/// How many ticks after the one going up the one coming down starts, so that they meet all along a flight and at a
+/// landing: every 2 s.
+const STARTS: [i64; 10] = [0, 40, 80, 120, 160, 200, 240, 280, 320, 360];
 
-/// Walks every one of `places` with every one of `sizes` in the world `text` tells of, and returns what goes wrong,
-/// each once. A floor is where `drawn` draws it: the same facts, unless the world's walking floor is made wrong.
+const TOWER: Place = ("the tower", "core-tower@", 69_000, 20_000);
+const LIGHTHOUSE: Place = ("the lighthouse", "core-lighthouse@", 96_000, 188_000);
+
+type Place = (&'static str, &'static str, i64, i64);
+
+/// Walks every one of `places` with every one of `sizes` in the world `text` tells of, the one coming down starting each
+/// of `starts` ticks after the one going up, and returns what goes wrong, each once. A floor is where `drawn` draws it:
+/// the same facts, unless the world's walking floor is made wrong. Every walk has a town of its own.
 fn faults(
     text: &str,
     drawn: &str,
-    places: &[(&str, &str, i64, i64)],
+    places: &[Place],
     sizes: &[Size],
+    starts: &[i64],
+) -> BTreeSet<String> {
+    let jobs: Vec<(Place, Size, i64)> = (places.iter())
+        .flat_map(|&p| {
+            (sizes.iter()).flat_map(move |&s| starts.iter().map(move |&start| (p, s, start)))
+        })
+        .collect();
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..jobs.len().min(8))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut out = BTreeSet::new();
+                    while let Some(&(place, size, start)) =
+                        jobs.get(next.fetch_add(1, Ordering::Relaxed))
+                    {
+                        out.extend(faults_of(text, drawn, &[place], &[size], start));
+                    }
+                    out
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap())
+            .collect()
+    })
+}
+
+fn faults_of(
+    text: &str,
+    drawn: &str,
+    places: &[Place],
+    sizes: &[Size],
+    start: i64,
 ) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let drawn = import_eden::load(drawn).expect("Eden loads");
@@ -246,15 +296,17 @@ fn faults(
                 r.controller.add_built(humanoid(), body, build).unwrap();
                 body
             });
-            for (body, f, goal) in [(up, top, high), (down, f0, low)] {
-                let legs = walk(&mut r, &mut t, body, SPEED, f, goal).unwrap_or_else(|e| {
-                    panic!("{what} {size:?}: no way: {}: {}", e.name, e.detail)
-                });
-                ladder.add(body.id, body.id, SPEED, f, goal, legs);
-            }
+            let mut asks = vec![(0, up, top, high), (start, down, f0, low)];
             let (mut ticks, mut on_stair, mut moved, mut closest) = (0i64, 0i64, 0i64, f64::MAX);
-            let mut met = i64::MAX;
-            while !ladder.done(&r) && ticks < 12_000 {
+            let (mut met, mut inside) = (i64::MAX, 0i64);
+            while (!asks.is_empty() || !ladder.done(&r)) && ticks < 12_000 {
+                while let Some(k) = asks.iter().position(|a| a.0 <= ticks) {
+                    let (_, body, f, goal) = asks.remove(k);
+                    let legs = walk(&mut r, &mut t, body, SPEED, f, goal).unwrap_or_else(|e| {
+                        panic!("{what} {size:?}: no way: {}: {}", e.name, e.detail)
+                    });
+                    ladder.add(body.id, body.id, SPEED, f, goal, legs);
+                }
                 ladder
                     .step(&mut r, &mut t)
                     .unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail));
@@ -289,7 +341,21 @@ fn faults(
                 }
                 let at = |b: Id| r.controller.body(b).unwrap().pose.position;
                 moved = moved.max(dist(at(still.id), still.pose.position));
-                met = met.min(dist(at(up.id), at(down.id)));
+                // On the same storey, on a floor or on a flight: one on the next turn of the stair is overhead.
+                let (p, q) = (at(up.id), at(down.id));
+                if (p.y - q.y).abs() < 1_500_000 {
+                    let apart = dist(Vec3::new(p.x, 0, p.z), Vec3::new(q.x, 0, q.z));
+                    met = met.min(apart);
+                    inside += i64::from(apart < ROOM);
+                }
+            }
+            if met < ROOM {
+                out.insert(format!(
+                    "{what}, {size:?}, {} s after: two walkers {} mm apart, inside each other's room for {} ms",
+                    start * TICK / 1_000_000,
+                    met / 1000,
+                    inside * TICK / 1000
+                ));
             }
             if closest < -2_000.0 {
                 out.insert(format!("{what}, {size:?}: a body over the edge"));
@@ -320,7 +386,7 @@ fn faults(
 }
 
 #[test]
-#[ignore = "needs Eden's exported facts file"]
+#[ignore = "fails: #8875, two bodies meeting on a landing pass at one radius"]
 fn i8772_nobody_steps_off_the_side_between_two_spiral_flights() {
     let text = facts();
     let out = faults(
@@ -328,6 +394,7 @@ fn i8772_nobody_steps_off_the_side_between_two_spiral_flights() {
         &text,
         &[TOWER, LIGHTHOUSE],
         &[Size::Small, Size::Standard, Size::Medium],
+        &STARTS,
     );
     assert!(out.is_empty(), "{out:#?}");
 }
@@ -343,7 +410,7 @@ fn i8772_a_flight_without_its_top_treads_is_found() {
             (s[2], s[3]) = (10, 10);
         }
     });
-    let out = faults(&broken, &broken, &[TOWER], &[Size::Standard]);
+    let out = faults(&broken, &broken, &[TOWER], &[Size::Standard], &[0]);
     println!("{out:#?}");
     assert!(
         out.iter().any(|f| f.contains("nothing under the feet")),
@@ -363,7 +430,7 @@ fn i8772_a_landing_that_reaches_over_the_opening_is_found() {
         "\"level\":1,\"y\":2900,\"polygon\":",
         |p| p.iter_mut().for_each(|v| *v = *v * 3 / 2),
     );
-    let out = faults(&broken, &text, &[TOWER], &[Size::Standard]);
+    let out = faults(&broken, &text, &[TOWER], &[Size::Standard], &[0]);
     println!("{out:#?}");
     for what in ["ground off floor 1", "a body stands off the floor"] {
         assert!(out.iter().any(|f| f.contains(what)), "{what}: {out:#?}");

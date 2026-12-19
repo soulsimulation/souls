@@ -55,7 +55,7 @@
     {"def": "core/armchair@1", "placed": 72, "entry": "eden:armchair", "forms": "own", "pr": 3039, "state": {"reclined": "default"}},
     {"def": "core/footpath@1", "placed": 64, "entry": "eden:footpath", "forms": "base", "pr": 3072},
     {"def": "core/hall@4", "placed": 64, "entry": "eden:hall", "forms": "own", "pr": 3072, "dropped": {"paint": "a god's repaint of the walls, not a Soul's act; the colour is the look's (palette wall)"}},
-    {"def": "core/cottage@3", "placed": 60, "entry": "eden:cottage", "forms": "own", "pr": 3072, "dropped": {"paint": "a god's repaint of the walls, not a Soul's act; the colour is the look's (palette wall)"}},
+    {"def": "core/cottage@4", "placed": 60, "entry": "eden:cottage", "forms": "own", "pr": 3072, "dropped": {"paint": "a god's repaint of the walls, not a Soul's act; the colour is the look's (palette wall)"}},
     {"def": "eden-pendant@1", "placed": 60, "entry": "eden:pendant", "forms": "own", "pr": 3034, "state": {"on": {"from": "on"}}},
     {"def": "core/planter-box@1", "placed": 46, "entry": "eden:planter", "forms": "own", "state": {"stage": "default", "water": "default"}, "note": "a raised planter box borrows the planter's forms (sow, plant, weed, feed, water, pick): its soil point (0.37 m up, the middle) is in the box and its stand point (0.6 m out) clear of the box's 0.68 m depth; no seat or bed. Today's shrubs are the look; the entry starts bare"},
     {"def": "core/school-desk@1", "placed": 41, "entry": "eden:school_desk", "forms": "own", "pr": 3039, "issue": 6232, "state": {"pages": "default"}},

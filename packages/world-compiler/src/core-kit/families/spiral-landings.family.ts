@@ -11,8 +11,9 @@ type Def = DefInput & { name: string; version: number; make: { kind: string; gen
 /** The landing revision of each core building with more than one spiral flight: its every-doorway revision plus one. */
 export const SPIRAL_LANDING_VERSIONS: Readonly<Record<string, number>> = { 'core-tower': 4, 'core-lighthouse': 4 };
 /** Metres between one flight's end and the next one's start: a body's 0.34 m (its radius and clearance), the 0.1 m a step's
- *  solid reaches past its own edge, and room to turn. From 0.6 m no flight of Eden's towers meets the next. */
-export const STAIR_GAP = 0.65;
+ *  solid reaches past its own edge, and room to turn. From 0.6 m no flight of Eden's towers meets the next; at 1 m two bodies
+ *  that meet on a landing both arrive. */
+export const STAIR_GAP = 1.0;
 
 export const SPIRAL_LANDING_BUILDINGS: DefInput[] = Object.entries(SPIRAL_LANDING_VERSIONS).map(([name, v]) => {
   const d = (ALL_DOORS_BUILDINGS as Def[]).find((x) => x.name === name && x.version === ALL_DOORS_VERSIONS[name]);

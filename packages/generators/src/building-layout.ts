@@ -7,7 +7,7 @@ import { reachableFromOutside } from './reachability.ts';
 import type { Vec2 } from './types.ts';
 import { FLOOR0, SLAB, floorY, ngon, type PExt, type Plan, type Rect, type Side } from './building-plan.ts';
 
-/** How far a stair's line keeps from a wall it turns before, metres: a standard body's 0.28 m and its 0.06 m clearance,
+/** How far a way on or off a spiral flight keeps from a rail, metres: a standard body's 0.28 m and its 0.06 m clearance,
  *  and a little over for the rounding of a turned building. */
 const TURN_CLEAR = 0.4;
 
@@ -32,7 +32,7 @@ export type LStair = {
   id: string; kind: 'straight' | 'spiral'; from: number; to: number; room: string; width: number; risers: number; y0: number; y1: number;
   /** Straight: footprint rect, rise axis and direction. Spiral: centre, mid radius, start angle and sweep. */
   rect?: Rect; axis?: 'x' | 'z'; dir?: 1 | -1;
-  c?: Vec2; r?: number; a0?: number; sweep?: number;
+  c?: Vec2; r?: number; a0?: number; sweep?: number; /** The next flight starts past this one's end (PSpiral.gap). */ gap?: true;
   /** Walk line: approach on `from`, arrival on `to`. */
   path: Vec2[];
   /** Region removed from floor `to` (the stairwell). */
@@ -235,9 +235,9 @@ export function realize(p: Plan): Layout {
     const corridorMid = (s.width / 2 + 0.03 + wallOff) / 2;
     const sideTop = upIr && corridorMid > s.width / 2 + 0.3 && corridorMid < s.width / 2 + 0.9 ? corridorMid * s.away : side;
     const arrive = roomTop >= 0.8 ? pt(top + dir * beyond) : pt(top - dir * Math.max(0.3, 0.55 - roomTop), sideTop);
-    // a sideways end turns on the flight itself, its line TURN_CLEAR short of the wall beyond: at the flight's very end the
-    // line lay on the wall's face, half the body in the wall (#8772)
-    const turn = (room: number) => (room < 0.8 ? Math.max(0, TURN_CLEAR - room) : 0);
+    // with make.args.stairTurn a sideways end turns on the flight itself, its line that far short of the wall beyond: at the
+    // flight's very end the line lay on the wall's face, half the body in the wall (#8772). A revision without it keeps that line
+    const turn = (room: number) => (room < 0.8 ? Math.max(0, (p.stairTurn ?? 0) - room) : 0);
     const path = [approach, pt(bottom + dir * turn(room0)), pt(top - dir * turn(roomTop)), arrive];
     const sideways = roomTop < 0.8;
     L.stairs.push({ id: s.id, kind: 'straight', from: s.from, to: s.to, room: s.room, width: s.width, risers: s.risers, y0, y1, rect: s.rect, axis, dir, path, hole: rectPolyOf([x0 - 0.02, z0 - 0.02, x1 + 0.02, z1 + 0.02]) });
@@ -263,7 +263,7 @@ export function realize(p: Plan): Layout {
     const at = (a: number, r: number): Vec2 => [s.c[0] + r * Math.sin(a), s.c[1] + r * Math.cos(a)];
     const path: Vec2[] = [at(s.a0, s.r - s.width / 2 - 0.35), ...Array.from({ length: n + 1 }, (_, i) => at(s.a0 + (s.sweep * i) / n, s.r)), at(s.a0 + s.sweep, s.r - s.width / 2 - 0.35)];
     const rIn = s.r - s.width / 2 - 0.02;
-    L.stairs.push({ id: s.id, kind: 'spiral', from: s.from, to: s.to, room: p.rooms.find((r) => r.floor === s.from)?.id ?? '', width: s.width, risers: s.risers, y0, y1, c: s.c, r: s.r, a0: s.a0, sweep: s.sweep, path, hole: annulus(s.c, rIn, s.r + s.width / 2 + 0.05, 24) });
+    L.stairs.push({ id: s.id, kind: 'spiral', from: s.from, to: s.to, room: p.rooms.find((r) => r.floor === s.from)?.id ?? '', width: s.width, risers: s.risers, y0, y1, c: s.c, r: s.r, a0: s.a0, sweep: s.sweep, ...(s.gap ? { gap: s.gap } : {}), path, hole: annulus(s.c, rIn, s.r + s.width / 2 + 0.05, 24) });
     // the inner disc of the upper floor gets a rail round its edge, open where the helix arrives. Each flight turns
     // 320°, so the arrival moves round the hexagon by -40° a floor and for the flight into floor 3 it falls between two
     // edges, further than 0.45 rad from both midpoints: no edge was left open and the landing sat inside six rails.

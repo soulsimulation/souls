@@ -85,6 +85,7 @@ export function buildingLayout(params: Record<string, unknown>, args: Record<str
   if (!args.bareDoors) for (const e of plan.ext) delete e.leaf;
   // #2434 (doorThings 2): every doorway takes a real door, so inside doorways are made as wide as an outside one
   if (args.doorThings === 2) plan.minDoorW = FITTED_MIN_W;
+  if (Number(args.stairTurn) > 0) plan.stairTurn = Math.min(0.6, Number(args.stairTurn));
   const L = realize(plan);
   // #2383 a door-fitted revision (make.args.doorThings): every ground-floor doorway is bare, and a real door thing set in
   // it (buildingDoorFits) is the door. A doorway narrower than FITTED_MIN_W is widened to it, so the door's frame stands
@@ -128,9 +129,10 @@ export function buildingPhysics(params: Record<string, unknown>, args: Record<st
       const [x0, z0, x1, z1] = st.rect, cc = R([(x0 + x1) / 2, (z0 + z1) / 2]);
       colliders.push({ c: cc, half: [(x1 - x0) / 2, (z1 - z0) / 2], yaw: L.yaw, y0: st.y0 - FLOOR0, y1: st.y1 - 0.05, tag: `stairs:${st.id}` });
     } else if (st.c && st.r !== undefined) {
-      // one block to a riser, as the stair is drawn: the first block of a flight then stands no more than a step over the
-      // floor the last flight arrives on, beside its way off the stair (8 blocks a flight stood 0.33 m over it, #8772)
-      const segs = st.risers;
+      // with a gap between the flights, one block to a riser, as the stair is drawn: the first block of a flight then stands
+      // no more than a step over the floor the last flight arrives on, beside its way off the stair (8 blocks a flight stood
+      // 0.33 m over it, #8772). A revision without the gap keeps its 8
+      const segs = st.gap ? st.risers : 8;
       for (let i = 0; i < segs; i++) {
         const a0 = st.a0! + (st.sweep! * i) / segs, a1 = st.a0! + (st.sweep! * (i + 1)) / segs, am = (a0 + a1) / 2;
         const chord = 2 * st.r * Math.sin((a1 - a0) / 2) + 0.1;

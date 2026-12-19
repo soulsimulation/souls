@@ -4796,7 +4796,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "eden-a-frame",
           "p": [
             76.5,
@@ -5079,7 +5079,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "region-farm-hamlet-farmhouse",
           "p": [
             -54,
@@ -5286,7 +5286,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "region-vineyard-villa",
           "p": [
             71,
@@ -5535,7 +5535,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "region-west-lake-inn",
           "p": [
             -140,
@@ -5685,7 +5685,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "region-campsite-lodge",
           "p": [
             -122,
@@ -6124,7 +6124,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "region-west-river-watermill",
           "p": [
             -222,
@@ -6613,7 +6613,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "region-alpine-mountain-restaurant",
           "p": [
             6,
@@ -7061,7 +7061,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "campus-residence-1",
           "p": [
             -36,
@@ -7172,7 +7172,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "campus-residence-2",
           "p": [
             12,
@@ -14770,7 +14770,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "alpine-chalet-1",
           "p": [
             -40,
@@ -14878,7 +14878,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "alpine-chalet-2",
           "p": [
             -28,
@@ -14986,7 +14986,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "alpine-chalet-3",
           "p": [
             -46,
@@ -15094,7 +15094,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "alpine-chalet-4",
           "p": [
             -20,
@@ -15202,7 +15202,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "alpine-chalet-5",
           "p": [
             -34,
@@ -15310,7 +15310,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "alpine-chalet-6",
           "p": [
             20,
@@ -15418,7 +15418,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "alpine-chalet-7",
           "p": [
             30,
@@ -15526,7 +15526,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "artists-studio-1",
           "p": [
             -53.419,
@@ -15596,7 +15596,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "artists-studio-2",
           "p": [
             -60.915,
@@ -15660,7 +15660,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "artists-studio-3",
           "p": [
             -74.535,
@@ -15703,7 +15703,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "artists-studio-4",
           "p": [
             -87.904,
@@ -15767,7 +15767,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "artists-studio-5",
           "p": [
             -94.767,
@@ -15831,7 +15831,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "artists-studio-8",
           "p": [
             -66.317,
@@ -15895,7 +15895,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "artists-studio-9",
           "p": [
             -55.552,
@@ -15959,7 +15959,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-2",
           "p": [
             256.662,
@@ -16002,7 +16002,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-3",
           "p": [
             255.083,
@@ -16072,7 +16072,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-4",
           "p": [
             255.782,
@@ -16093,7 +16093,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-5",
           "p": [
             262.869,
@@ -16114,7 +16114,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-6",
           "p": [
             263.948,
@@ -16135,7 +16135,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-7",
           "p": [
             263.188,
@@ -16201,7 +16201,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-8",
           "p": [
             263.118,
@@ -16245,7 +16245,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-9",
           "p": [
             262.275,
@@ -16309,7 +16309,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-11",
           "p": [
             270.69,
@@ -16353,7 +16353,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-12",
           "p": [
             270.589,
@@ -16381,7 +16381,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-13",
           "p": [
             269.069,
@@ -16445,7 +16445,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-14",
           "p": [
             276.833,
@@ -16489,7 +16489,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-15",
           "p": [
             277.211,
@@ -16553,7 +16553,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-17",
           "p": [
             276.373,
@@ -16596,7 +16596,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-18",
           "p": [
             283.459,
@@ -16618,7 +16618,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-19",
           "p": [
             283.304,
@@ -16662,7 +16662,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-20",
           "p": [
             283.669,
@@ -16684,7 +16684,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-21",
           "p": [
             291.267,
@@ -16776,7 +16776,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-23",
           "p": [
             291.74,
@@ -16841,7 +16841,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-24",
           "p": [
             297.918,
@@ -16905,7 +16905,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-25",
           "p": [
             298.582,
@@ -16991,7 +16991,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "cliff-house-27",
           "p": [
             297.03,
@@ -17012,7 +17012,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "hillside-home-1",
           "p": [
             181.517,
@@ -17096,7 +17096,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "hillside-home-2",
           "p": [
             180.313,
@@ -17202,7 +17202,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "hillside-home-3",
           "p": [
             178.111,
@@ -17292,7 +17292,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "hillside-home-4",
           "p": [
             200.693,
@@ -17355,7 +17355,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "hillside-home-5",
           "p": [
             200.51,
@@ -17460,7 +17460,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "hillside-home-7",
           "p": [
             219.41,
@@ -17523,7 +17523,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "hillside-home-8",
           "p": [
             230.455,
@@ -17629,7 +17629,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "hillside-home-9",
           "p": [
             231.049,
@@ -17692,7 +17692,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "hillside-home-10",
           "p": [
             231.411,
@@ -17755,7 +17755,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "hillside-home-11",
           "p": [
             240.212,
@@ -17818,7 +17818,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "hillside-home-12",
           "p": [
             249.907,
@@ -17866,7 +17866,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "hillside-home-13",
           "p": [
             251.872,
@@ -17929,7 +17929,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "hillside-home-14",
           "p": [
             248.232,
@@ -18034,7 +18034,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "hillside-home-15",
           "p": [
             251.929,
@@ -18140,7 +18140,7 @@
         },
         {
           "op": "place",
-          "def": "core/cottage@3",
+          "def": "core/cottage@4",
           "name": "hillside-home-16",
           "p": [
             248.984,

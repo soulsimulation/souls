@@ -5,8 +5,8 @@ import { coreLibrary } from '../../library.ts';
 import { STAIR_GAP } from './spiral-landings.family.ts';
 
 const PINNED: [string, string, string][] = [
-  ['core/tower@3', 'core/tower@4', 'e91cd2cd3a191718a0cc852ab29734152ed53b58efaa577c9b86429e73309ae4'],
-  ['core/lighthouse@3', 'core/lighthouse@4', '2f0b0946b8bdc31dcd67e6ab39b2cde52404ca37ce1173469cca626ff4a27255'],
+  ['core/tower@3', 'core/tower@4', '29d350d0c991c4bf5386d1935c5a96ce6759cf7797b9d4263976f4c4d3eda829'],
+  ['core/lighthouse@3', 'core/lighthouse@4', '05bdde4efdfbb75513d123449151f18ac65315ee3ce37c4703ceac7789efa0f2'],
 ];
 type Made = { make: { args: Record<string, unknown> } };
 const bare = (d: unknown) => { const { stairGap: _, ...args } = (d as Made).make.args; return JSON.stringify({ ...(d as object), version: 0, ref: 0, hash: 0, description: 0, make: { ...(d as Made).make, args } }); };

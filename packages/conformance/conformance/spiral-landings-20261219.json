@@ -1,10 +1,10 @@
 {
   "schema": "catalog-conformance-supplement/1",
-  "note": "2026-12-19 #8772 spiral flights with a landing between them. Two new immutable revisions, core-tower@4 and core-lighthouse@4 (families/spiral-landings.family.ts), each its every-doorway revision (every-doorway-20261115) with make.args.stairGap 0.65: a flight ends 0.65 m short of the next one's start and the rail is open at both. Walls, doors and rooms are the revision before's; the hash and the K=2 random samples change with the revision. The tower has no finding. The lighthouse's two are of the kinds pinned for core-lighthouse@3: the glass building's gallery triangles (6106, 6154 before) and no entrance at the thickest wall on the smallest footprint.",
+  "note": "2026-12-19 #8772 spiral flights with a landing between them. Two new immutable revisions, core-tower@4 and core-lighthouse@4 (families/spiral-landings.family.ts), each its every-doorway revision (every-doorway-20261115) with make.args.stairGap 1: a flight ends 1 m short of the next one's start and the rail is open at both. Walls, doors and rooms are the revision before's; the hash and the K=2 random samples change with the revision. The tower has no finding. The lighthouse's two are of the kinds pinned for core-lighthouse@3: the glass building's gallery triangles (6106, 6154 before) and no entrance at the thickest wall on the smallest footprint.",
   "findings": [
     {
       "def": "core-lighthouse@4",
-      "hash": "2f0b0946b8bdc31dcd67e6ab39b2cde52404ca37ce1173469cca626ff4a27255",
+      "hash": "05bdde4efdfbb75513d123449151f18ac65315ee3ce37c4703ceac7789efa0f2",
       "stage": "gallery-budget",
       "code": "triangles",
       "detail": "6106 > 6000",
@@ -14,7 +14,7 @@
     },
     {
       "def": "core-lighthouse@4",
-      "hash": "2f0b0946b8bdc31dcd67e6ab39b2cde52404ca37ce1173469cca626ff4a27255",
+      "hash": "05bdde4efdfbb75513d123449151f18ac65315ee3ce37c4703ceac7789efa0f2",
       "stage": "place",
       "code": "architecture",
       "detail": " building.no-entrance: no door to the outside; room.unreachable: entrance (floor 0) cannot be reached from a door to the outside; room.unreachable: room (floor 1) cannot be reached from a door to the outside; room.unreachable: room-2 (floor 2) cannot be reached from a door to the outside; room.unreachable: room-3 (floor 3) cannot be reached from a door to the outside; room.unreachable: lantern (floor 4) cannot be reached from a door to the outside",

@@ -33,6 +33,8 @@ export type Plan = {
   /** #2434: inside doorways are made at least this wide where their shared wall has room (a door-fitted revision's real
    *  door needs more than the 0.9 m drawn doorway). Absent: as before. */
   minDoorW?: number;
+  /** make.args.stairTurn: how far short of a wall a straight stair's line turns off sideways, metres; none: at the flight's end. */
+  stairTurn?: number;
   warnings: string[];
 };
 
