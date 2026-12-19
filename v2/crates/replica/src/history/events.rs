@@ -138,6 +138,7 @@ pub fn rows(e: &Effect, redactions: &Redactions) -> Vec<Row> {
 }
 
 /// The plain kinds (`namespace:name`) whose contents are kept from the public: nothing is said of what goes into one.
+/// They are the world's kinds of now, for an index made again too: the log does not say which were closed then.
 pub type ClosedKinds = Arc<BTreeSet<String>>;
 
 /// The event a form's effect carries its key in: on a thing's own change of holder it says no more than the change.

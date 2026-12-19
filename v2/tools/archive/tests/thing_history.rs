@@ -592,3 +592,32 @@ fn each_event_of_a_part_is_judged_as_the_world_stands_at_it() {
     }
     assert_eq!(told(&indexed(&l, closed())), shown);
 }
+
+/// An activity a Soul starts is no thing made: its own event tells it. What a form of the Soul's makes is.
+#[test]
+fn an_activity_that_starts_is_not_told_as_a_thing_made() {
+    let mut l = Log::new();
+    let (ground, ada) = (l.ground, Actor::Soul(soul(1)));
+    let mut made = |what| {
+        let node = l.id();
+        let create = Change::Create {
+            node,
+            kind: l.kinds["souls:cup"].clone(),
+            pose: pose(ground, None),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        l.part(vec![entry(ground, ada, what, vec![create])]);
+        node
+    };
+    made("souls:activity-proposed");
+    let cup = made("souls:effect");
+    assert_eq!(
+        told(&indexed(&l, closed())),
+        [
+            ("souls:activity-proposed", ground, ada),
+            ("souls:effect", ground, ada),
+            ("souls:made", cup, ada),
+        ]
+    );
+}

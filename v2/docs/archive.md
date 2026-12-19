@@ -158,6 +158,10 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    when all that its event changed is (a thing placed in a closed container, whose row would name the container). What
    the container itself does is told. The entry that moves a thing is judged where it puts it, and one that removes a
    thing where it was. The counts (rule 10) are made of the same rows, so they leave out the same.
+   Where a thing was is read from the log; which kinds are closed containers is not. The log pins a kind by its hash,
+   not its entry's words, so an index made again (a fork's at each open) goes by the world's kinds as they are now: a
+   kind that has stopped being a closed container has its old hidden moves told, and one that has become one has its
+   old open moves left out.
 10. **The coarse levels** count those events by kind: per ten minutes for a day (144 slots) and per day for a year of
     365 world days. A day's timeline is drawn from its counts; scrubbing reads them while the handle moves and seeks
     on release (V9).
