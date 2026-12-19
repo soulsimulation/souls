@@ -165,7 +165,7 @@ fn a_thing_moved_since_the_map_heard_of_it_is_walked_to_where_the_world_has_it()
         "{to:?}"
     );
     assert_eq!(
-        b.thing_spot(Some(&world), moved),
+        b.thing_spot(Some(&world), walker, moved),
         Some((ground, to.point()))
     );
     let far = level(Vec3::new(0, 0, 26 * M), now) / 1000;
@@ -248,7 +248,10 @@ fn a_thing_made_after_the_map_was_built_is_walked_to_where_the_world_has_it() {
     let to = b.goal(Some(&world), walker, made, None).expect("a goal");
     assert!(to.node == ground && level(to.point(), at) < 1_000, "{to:?}");
     assert!(b.seen(Some(&world), walker, &ask).has);
-    assert_eq!(b.thing_spot(Some(&world), made), Some((ground, to.point())));
+    assert_eq!(
+        b.thing_spot(Some(&world), walker, made),
+        Some((ground, to.point()))
+    );
     let far = level(Vec3::new(0, 0, 26 * M), at) / 1000;
     assert_eq!(
         b.gap_of(Some(&world), made, walker),
@@ -278,7 +281,7 @@ fn a_thing_in_a_closed_container_is_never_placed_told_or_named_by_a_walk() {
     assert_eq!(hidden.detail, replica::world_model::show(inside));
     assert_eq!(unknown.detail, replica::world_model::show(never));
     assert!(!hidden.detail.contains(&replica::world_model::show(boxed)));
-    assert_eq!(b.thing_spot(Some(&world), inside), None);
+    assert_eq!(b.thing_spot(Some(&world), walker, inside), None);
     assert_eq!(b.gap_of(Some(&world), inside, walker), None);
     let ask = Ask::Walk {
         node: inside,
@@ -328,7 +331,7 @@ fn a_thing_in_a_hand_is_walked_to_as_its_holder_is() {
         b.goal(Some(&world), walker, held, None).ok(),
         Some(to_holder)
     );
-    assert_eq!(b.thing_spot(Some(&world), held), b.pose(holder));
+    assert_eq!(b.thing_spot(Some(&world), walker, held), b.pose(holder));
     assert_eq!(
         b.gap_of(Some(&world), held, walker),
         b.gap_of(Some(&world), holder, walker)
@@ -359,13 +362,316 @@ fn a_walk_to_a_body_a_thing_at_rest_or_a_place_is_sent_where_it_was_before() {
         );
     }
     assert_eq!(
-        b.thing_spot(Some(&world), n("holder")),
+        b.thing_spot(Some(&world), walker, n("holder")),
         None,
         "a body is not re-aimed"
     );
     assert_eq!(
-        b.thing_spot(Some(&world), n("square")),
+        b.thing_spot(Some(&world), walker, n("square")),
         None,
         "a place is not re-aimed"
     );
+}
+
+/// The world `live` after `entries`, each by the node whose entry it is.
+fn after(
+    live: import_eden::Import,
+    entries: impl FnOnce(&replica::effects::Header) -> Vec<(Id, replica::effects::Body)>,
+) -> replica::apply::Replica {
+    use replica::effects::{Cause, Effect, Envelope, Rest};
+    let header = import_eden::header(live.nodes["world"], &live.rules).unwrap();
+    let entries = entries(&header);
+    let version = live.tree.next();
+    let mut now = replica::apply::Replica::restored(header, live.tree, version);
+    let effects: Vec<Effect> = (now.version()..)
+        .zip(entries)
+        .map(|(sequence, (node, body))| Effect {
+            envelope: Envelope {
+                sequence,
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node,
+            },
+            body,
+            events: None,
+            rest: Rest::new(),
+        })
+        .collect();
+    sim::commit::write(&mut now, &effects).expect("written");
+    now
+}
+
+/// Steps `b` beside `world` until a move ends: each ended move and how. `None` after `ticks`.
+fn until_ended(b: &mut Bodies, world: &Tree, ticks: i64) -> Option<(Id, Result<(), String>)> {
+    for _ in 0..ticks {
+        let now = b.runner.now + 50_000;
+        let ended = b.step_jointly_in(world, now, &mut sim::controller::Alone);
+        if let Some(e) = ended.into_iter().next() {
+            return Some(e);
+        }
+    }
+    None
+}
+
+/// #8812: the thing a walk goes to is put into a closed container in the middle of the walk. The walk ends
+/// `node-missing`, as a walk to a node that is not there is refused, with no distance told and no turn toward the
+/// container; the same walk with the thing left where it was ends done, with a distance.
+#[test]
+fn a_thing_put_into_a_closed_container_in_the_middle_of_a_walk_ends_it_without_a_word_of_where() {
+    use replica::effects::{Body, TransferRec};
+    let facing = |b: &Bodies, who: Id| b.runner.controller.body(who).unwrap().pose.orientation;
+    for hidden in [false, true] {
+        let (mut b, live, closed) = bench();
+        b.closed = Arc::new(closed);
+        let n = |name: &str| live.nodes[name];
+        let (walker, moved, boxed) = (n("walker"), n("moved"), n("box"));
+        let before = import_eden::load(&facts(true)).unwrap().tree;
+        let transfer = Id::new(Scope([0x88; 16]), 13).unwrap();
+        let now = after(live, |header| {
+            let leave = TransferRec::Leave {
+                transfer,
+                node: moved,
+                lineage: header.lineage,
+                zone: header.zone,
+                pose: Pose {
+                    frame: Frame {
+                        node: boxed,
+                        slot: None,
+                    },
+                    position: Vec3::ZERO,
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: boxed,
+                        height: 0,
+                    },
+                },
+            };
+            let arrive = TransferRec::Arrive {
+                transfer,
+                carried: Vec::new(),
+            };
+            vec![
+                (moved, Body::Transfer(leave)),
+                (boxed, Body::Transfer(arrive)),
+            ]
+        });
+        let id = Id::new(Scope([0x88; 16]), 12).unwrap();
+        let asked = Asked {
+            body: walker,
+            actor: Actor::Soul(walker),
+            ask: Ask::Walk {
+                node: moved,
+                point: None,
+                gait: None,
+            },
+            fallbacks: Vec::new(),
+        };
+        let started = b.start_committed_in(&before, vec![(id, asked)]);
+        assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+        // Two seconds on its way, then the thing is put away (or not).
+        assert_eq!(until_ended(&mut b, &before, 40), None, "still on its way");
+        let world = if hidden { now.tree() } else { &before };
+        let (ended, how) = until_ended(&mut b, world, 2_000).expect("the walk ends");
+        let stood = facing(&b, walker);
+        println!(
+            "hidden {hidden}: {how:?}, told {:?}, {:?}",
+            b.away_of.get(&id),
+            b.no_spot.get(&id)
+        );
+        assert_eq!(ended, id);
+        if !hidden {
+            assert_eq!(how, Ok(()));
+            assert!(b.away_of.contains_key(&id), "a distance is told");
+            continue;
+        }
+        assert_eq!(how, Err("node-missing".to_owned()));
+        assert!(!b.away_of.contains_key(&id), "no distance");
+        assert!(!b.thing_moved.contains_key(&id) && !b.stopped_short.contains_key(&id));
+        let said = b.no_spot.get(&id).expect("its words").clone();
+        assert_eq!(
+            (said.name, said.detail),
+            ("node-missing", replica::world_model::show(moved))
+        );
+        for _ in 0..40 {
+            let now = b.runner.now + 50_000;
+            b.step_jointly_in(world, now, &mut sim::controller::Alone);
+        }
+        assert_eq!(facing(&b, walker), stood, "no turn after its end");
+    }
+}
+
+/// #8812: the owner of a closed container that its owner sees into walks to a thing in it and is told how far it is;
+/// another Soul's walk is refused in the words of a node that is not there. One whose rule
+/// leaves the owner out hides it from the owner too.
+#[test]
+fn the_owner_of_a_closed_container_walks_to_what_is_in_it_and_nobody_else_does() {
+    use replica::effects::{Body, Change, ChangeRec, Rest};
+    use replica::world_model::End;
+    let (mut b, live, _) = bench();
+    let n = |name: &str| live.nodes[name];
+    let (walker, holder, inside) = (n("walker"), n("holder"), n("inside"));
+    let boxed = n("box");
+    let (soul, link) = (
+        Id::new(Scope([0xc1; 16]), 1).unwrap(),
+        Id::new(live.nodes["world"].scope(), 3_000_000_001).unwrap(),
+    );
+    let to_soul = |link, ty: &str, from: Id| {
+        let change = Change::Link {
+            link,
+            ty: Name::new(ty).unwrap(),
+            ends: [from, soul],
+            owner: End::First,
+            audience: Audience::Everyone,
+        };
+        let rest = Rest::new();
+        (from, Body::Changes(vec![ChangeRec { change, rest }]))
+    };
+    let body_of = Id::new(link.scope(), 3_000_000_002).unwrap();
+    let now = after(live, |_| {
+        vec![
+            to_soul(link, "souls:owns", boxed),
+            to_soul(body_of, "souls:body-of", walker),
+        ]
+    });
+    let of = |rule: &str| {
+        let entry = format!(r#"{{"closed": {{"audience": {{"rule": "{rule}"}}, "fields": []}}}}"#);
+        crate::closed::Closed::of(&[("eden:box".to_owned(), json::parse(&entry).unwrap())])
+    };
+    let closed = of("owner");
+    let world = World {
+        tree: now.tree(),
+        closed: &closed,
+    };
+    let to = b
+        .goal(Some(&world), walker, inside, None)
+        .expect("the owner walks to it");
+    assert!(
+        level(to.point(), Vec3::new(-8 * M, 0, 31 * M)) < 1_000,
+        "{to:?}"
+    );
+    assert!(b.gap_of(Some(&world), inside, walker).is_some());
+    let refused = b.goal(Some(&world), holder, inside, None).unwrap_err();
+    assert_eq!(
+        (refused.name, refused.detail),
+        ("node-missing", replica::world_model::show(inside))
+    );
+    assert_eq!(b.gap_of(Some(&world), inside, holder), None);
+    assert_eq!(b.thing_spot(Some(&world), holder, inside), None);
+    // A rule that leaves the owner out: the owner is told what everybody is.
+    let closed = of("creator");
+    let world = World {
+        tree: now.tree(),
+        closed: &closed,
+    };
+    let refused = b.goal(Some(&world), walker, inside, None).unwrap_err();
+    assert_eq!(refused.name, "node-missing");
+    assert_eq!(b.gap_of(Some(&world), inside, walker), None);
+}
+
+/// #8812 point 3, by hand: why a walk to a thing on the Mars hall's projector table ended 1.42 m from the table. Prints
+/// each place the spot table tries round the table's middle (the fine ones out to 400 mm, then rings 700 mm apart),
+/// and the nearest clear ground on a 50 mm grid. With the table at the foot of the tiers' stair (before #8413) no place
+/// nearer than the third ring was clear, and the nearest ground joined to where the walk ended was 1,336 mm from the
+/// table: the walk was within 87 mm of the best there.
+#[test]
+#[ignore = "by hand: needs the Mars template's facts file (MARS_FACTS; tests/mars.rs)"]
+fn i8812_the_places_round_the_projector_table() {
+    let facts = std::env::var("MARS_FACTS").expect("MARS_FACTS");
+    let text = std::fs::read_to_string(facts).expect("the facts");
+    let (im, seeded) = (
+        import_eden::load(&text).expect("Mars"),
+        import_eden::load(&text).expect("Mars"),
+    );
+    let (ground, table) = (im.nodes["ground"], im.nodes["e_d79f8ab5"]);
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let mut town = Town::new(
+        im.tree,
+        ground,
+        sim::links::Doors::new(header, im.rules, next),
+    )
+    .expect("the map");
+    let tree = &seeded.tree;
+    let r = select::resolve(tree, &Spot::Middle(table), None, &|_, _| false).expect("its middle");
+    let spot::Spot::Stand(t) = spot::once(&r) else {
+        panic!("a point")
+    };
+    let (on, middle) = (t.node, t.point());
+    let view = town.view();
+    // A place to stand with no passage over it: asked from the place itself, so nothing else can refuse it.
+    let clear = |p: Vec3| view.stand_reached(on, p, (on, p)).is_some();
+    let shape = |p: Vec3| select::gap(tree, table, on, p).expect("the gap to its shape") / 1000;
+    println!("the table's middle {middle:?} on {on:?}");
+    let at = |p: Vec3, r: i64, k: i64, n: i64| {
+        let off = Quat::from_yaw_mdeg(k * 360_000 / n)
+            .and_then(|q| q.rotate(Vec3::new(0, 0, r)))
+            .unwrap();
+        Vec3::new(p.x + off.x, p.y, p.z + off.z)
+    };
+    let fine = (1..=4).map(|i| (i * sim::spots::NEAR_PITCH, sim::spots::NEAR_EACH));
+    let rings = (1..=4).map(|i| (i * sim::spots::PITCH, 6_283 * i / 1_000));
+    let mut tried: Vec<(i64, i64, Vec3)> = Vec::new();
+    for (r, n) in fine.chain(rings) {
+        for k in 0..n {
+            let p = at(middle, r, k, n);
+            let why = match (view.on_map(on, p), clear(p)) {
+                (false, _) => "no ground to stand on",
+                (true, false) => "in a passage",
+                (true, true) => "clear",
+            };
+            if clear(p) {
+                tried.push((r / 1000, shape(p), p));
+            }
+            println!(
+                "ring {} mm, {k} of {n}: {} mm from its shape: {why}",
+                r / 1000,
+                shape(p)
+            );
+        }
+    }
+    // Which of the places tried are joined to which: a walk reaches only those on its own side.
+    for (r, gap, p) in &tried {
+        let joined: Vec<i64> = tried
+            .iter()
+            .filter(|(_, _, q)| view.stand_reached(on, *p, (on, *q)).is_some())
+            .map(|(r, _, _)| *r)
+            .collect();
+        println!(
+            "clear at ring {r} mm, {gap} mm from its shape, {p:?}: joined to rings {joined:?}"
+        );
+    }
+    let mut free: Vec<(i64, i64, Vec3)> = Vec::new();
+    for x in -60..=60 {
+        for z in -60..=60 {
+            let p = Vec3::new(middle.x + x * 50_000, middle.y, middle.z + z * 50_000);
+            if clear(p) {
+                free.push((shape(p), level(p, middle) / 1000, p));
+            }
+        }
+    }
+    free.sort_unstable_by_key(|(s, m, _)| (*s, *m));
+    println!(
+        "on the grid, {} clear; nearest its shape: {:?}",
+        free.len(),
+        &free[..free.len().min(5)]
+    );
+    // The same, only of those joined to a place tried past the second ring, where the walk of #8795 ended.
+    let far: Vec<Vec3> = tried
+        .iter()
+        .filter(|(r, _, _)| *r > 1_400)
+        .map(|(_, _, p)| *p)
+        .collect();
+    let joined = free.iter().filter(|(_, _, p)| {
+        far.iter()
+            .any(|q| view.stand_reached(on, *p, (on, *q)).is_some())
+    });
+    println!(
+        "nearest its shape, joined to where the walk ended: {:?}",
+        joined.take(5).collect::<Vec<_>>()
+    );
+    free.sort_unstable_by_key(|(_, m, _)| *m);
+    println!("nearest its middle: {:?}", &free[..free.len().min(5)]);
+    assert!(!free.is_empty());
 }

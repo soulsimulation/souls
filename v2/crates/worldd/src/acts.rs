@@ -1050,6 +1050,14 @@ const NO_BODY: &str = "the body is not where the world sees bodies now; try agai
 const MOVED_OFF: &str =
     "the body moved off where its things were planned; try again standing still";
 
+/// What a point of a thing is on, up the world's tree ([`Sight::host`]).
+enum Host {
+    /// A floor a body stands on, and the point in its frame.
+    Floor(Id, Vec3),
+    /// The body that holds it.
+    Holder(Id),
+}
+
 /// What the runner sees: the bodies as the controller had them at the call, the town's corners and the tree.
 struct Sight<'a> {
     bodies: Arc<BTreeMap<Id, Moved>>,
@@ -1650,9 +1658,26 @@ impl Sight<'_> {
             }
             None => reach,
         };
-        let place = n.place()?;
+        // #8812: carried up the world's tree, each slot's point included, as every other point of an act's walk is: the
+        // thing it stands on may have been moved since the walking map last heard of it.
         let (floor, ring, middle) = self.with_view(body, |v| {
-            v.footprint_on_floor(node, place.position, place.orientation, &corners)
+            let on_floor = |p: Vec3| {
+                let (parent, p) = up_one(self.tree, &n, p)?;
+                match self.host(v, parent, p)? {
+                    Host::Floor(floor, p) => Some((floor, p)),
+                    Host::Holder(_) => None,
+                }
+            };
+            let (floor, middle) = on_floor(Vec3::ZERO)?;
+            let mut ring = [Vec3::ZERO; 4];
+            for (r, c) in ring.iter_mut().zip(corners) {
+                let (f, p) = on_floor(c)?;
+                if f != floor {
+                    return None;
+                }
+                *r = p;
+            }
+            Some((floor, ring, middle))
         })??;
         Some((floor, ring, middle, on, reach))
     }
@@ -2065,13 +2090,17 @@ impl Geometry for Sight<'_> {
             .flatten();
         let (node, at, aim) = if self.approaches.contains(&body) {
             let (node, at) = self.floor_of(node, at).unwrap_or((node, at));
+            // #8812: up the world's tree, as any other walk's point ([`Sight::host`]): the map's may have the thing it
+            // is on where it stood before it was moved. One in a hand is left as it is.
             self.with_view(body, |v| {
-                let (floor, p, _) = v.on_floor(node, at)?;
-                (floor == sim::walk::node_of(me)).then(|| {
+                let Host::Floor(floor, p) = self.host(v, node, at)? else {
+                    return None;
+                };
+                let aim = (floor == sim::walk::node_of(me)).then(|| {
                     let short = skills::form_runner::APPROACH_SHORT;
-                    let aim = skills::form_runner::short_of(p, me.pose.position, short);
-                    (floor, p, Some(aim))
-                })
+                    skills::form_runner::short_of(p, me.pose.position, short)
+                });
+                Some((floor, p, aim))
             })
             .flatten()
             .unwrap_or((node, at, None))
@@ -2250,7 +2279,7 @@ impl Sight<'_> {
                     // #8563: through the tree's root only to a point in a doorway or stair joined to the body's
                     // floor (a door in the building's wall), never through a shut wall to a thing past it.
                     let q = self.through_root(target, p, floor)?;
-                    let (on, at, _) = view.on_floor(target, p)?;
+                    let (on, at) = self.on_floor(view, target, p)?;
                     view.in_passage_joined(on, at, floor).then_some(q)
                 })
         };
@@ -2330,32 +2359,35 @@ impl Sight<'_> {
     /// `None` when `node` is itself such a floor or is not in the world's tree (nothing to resolve), or no floor is
     /// found above it (the planner says so, as before).
     fn through_host(&self, body: Id, node: Id, at: Vec3) -> Option<(Id, Vec3)> {
-        enum Host {
-            Floor(Id, Vec3),
-            Holder(Id),
-        }
         let found = self.with_view(body, |view| {
-            let surfaces = view.surfaces();
-            if surfaces.contains_key(&node) {
+            if view.surfaces().contains_key(&node) {
                 return None;
             }
-            let (mut on, mut p) = (node, at);
-            for _ in 0..64 {
-                if self.bodies.contains_key(&on) {
-                    return Some(Host::Holder(on));
-                }
-                if surfaces.contains_key(&on) {
-                    return Some(Host::Floor(on, p));
-                }
-                let n = self.tree.node(self.tree.handle(on)?)?;
-                (on, p) = up_one(self.tree, &n, p)?;
-            }
-            None
+            self.host(view, node, at)
         })??;
         match found {
             Host::Floor(floor, p) => Some((floor, p)),
             Host::Holder(holder) => Some(self.body_on_floor(body, self.bodies.get(&holder)?)),
         }
+    }
+
+    /// #8812: what point `at` of node `node`'s frame is on, up the world's own tree (each slot's point included,
+    /// [`up_one`]): the first floor the view has a surface for, with the point there, or the body that holds it. The one
+    /// reader of where an act's walk goes, whatever it walks to; `None` with neither above it.
+    fn host(&self, view: &View<'_>, node: Id, at: Vec3) -> Option<Host> {
+        let surfaces = view.surfaces();
+        let (mut on, mut p) = (node, at);
+        for _ in 0..64 {
+            if self.bodies.contains_key(&on) {
+                return Some(Host::Holder(on));
+            }
+            if surfaces.contains_key(&on) {
+                return Some(Host::Floor(on, p));
+            }
+            let n = self.tree.node(self.tree.handle(on)?)?;
+            (on, p) = up_one(self.tree, &n, p)?;
+        }
+        None
     }
 
     /// The entry of the thing `node` is.
