@@ -14,9 +14,8 @@ import { juggleBallsOut } from '../../../../mars/viewer/engine/items/juggle-patt
 import { markOf, type Talk } from './take-speech.ts';
 import { holdLineAt, onLineAt, type HoldClimb } from './take-holds.ts';
 
-/** Seconds a tick, as the old engine's takes. */
-export const DT = 0.05;
-export const TICK_US = DT * 1_000_000;
+import { DT, TICK_US } from './tick.ts';
+export { DT, TICK_US };
 /** Ticks a chunk: one second, as the old server streams them. */
 export const TICKS = 20;
 /** The take's quanta (mars/viewer/engine/take/types.ts): mm, mrad, cm/s. */
