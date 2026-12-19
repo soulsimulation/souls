@@ -170,6 +170,12 @@ export function sampleTake(take: Take, t: number): TakeFrame {
   return { t, tick, entities };
 }
 
+/** #8653: one body of `sampleTake` at `t`, the same to the last digit, without reading (and copying the state of) every other. */
+export function sampleOne(take: Take, id: string, t: number): SampledEntity | undefined {
+  const track = Object.hasOwn(take.tracks, id) ? take.tracks[id] : undefined;
+  return track && sampleTake({ ...take, tracks: { [id]: track } }, t).entities[id]; // (the index is the changes array's: kept)
+}
+
 export const takeDuration = (take: Take) => take.ticks * take.dt;
 
 /**

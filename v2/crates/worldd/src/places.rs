@@ -276,6 +276,52 @@ pub fn stand_clear(
     true
 }
 
+/// What there is to stand on where a place is taken from ([`ground_at`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ground {
+    /// Somebody can stand there.
+    Found,
+    /// Nobody can: no body the world has a walk map for has ground there that a walk reaches.
+    Nothing,
+    /// It could not be looked at: no walk map holds the place's floor, or its stand point cannot be read. Never taken
+    /// for [`Ground::Nothing`].
+    Unknown,
+}
+
+/// Whether somebody can stand where `place` is taken from, as it is registered ([`stand_clear`] or a boarding has moved
+/// its stand point where it could, #8794): for one of the sizes `town` has a walk map for, the walk before a sit ends
+/// within that step's reach of it ([`sim::walk::town::View::walk_end`], the act's own rule). Ground sealed off from the
+/// world's entry is ground: a body already in there can use a place there, so such a place stays offered, and whether
+/// there is a way to it is the walk's to answer. Map lookups only, no route search; the first that can ends it, the
+/// standard body first. The one rule for every place of every thing, at a start, after a move and after an edit.
+pub fn ground_at(town: &mut Town, place: &PlaceAt) -> Ground {
+    use sim::controller::Stance;
+    let ends: Vec<Vec3> = (0..place.most())
+        .filter_map(|k| place.walk_end_of(k, Stance::Stand).ok())
+        .collect();
+    if ends.is_empty() || !town.surfaces.contains_key(&place.floor) {
+        return Ground::Unknown;
+    }
+    let standard = replica::kinds::sizes::Size::Standard;
+    let rest = replica::kinds::sizes::Size::ALL
+        .into_iter()
+        .filter(|s| *s != standard);
+    for size in std::iter::once(standard).chain(rest) {
+        let Ok(view) = town.view_for_size(size) else {
+            continue;
+        };
+        let reach = skills::form_runner::SIT_REACH + size.reach_more_mm() * 1000;
+        let stands = |end: &Vec3| {
+            view.walk_end(place.floor, *end, reach, None, None, None, None)
+                .is_ok()
+        };
+        if ends.iter().any(stands) {
+            return Ground::Found;
+        }
+    }
+    Ground::Nothing
+}
+
 /// The doorways round a place, and which side of each it is on (#8754): the side of the doorway's middle, along the way
 /// through it, where its slot stands on the floor. Not where its thing's own middle is: a long thing (a pitch, a table
 /// astride a doorway) has slots on both sides, each used from its own. Read from poses and links alone, never from a
@@ -415,7 +461,9 @@ impl<'a> OwnSide<'a> {
     }
 
     /// The clear ground nearest the slot within a form's reach of it on its own side, from which the straight
-    /// step onto the slot crosses nothing but the thing ([`board_from`]), that a walk reaches; `None` when none is.
+    /// step onto the slot crosses nothing but the thing ([`board_from`]), that a walk reaches, and no nearer the slot
+    /// than `stand` is (#8794, as [`out_of_passage`]: a bed's mattress is not a solid, and nobody stands in it); `None`
+    /// when none is.
     fn clear(
         &self,
         view: &sim::walk::town::View<'_>,
@@ -431,7 +479,13 @@ impl<'a> OwnSide<'a> {
                 near.extend_from_slice(d.solids(self.tree));
             }
         }
-        let shut = |p: Vec3| passage(p) || self.across(p) || view.sealed(floor, p);
+        let least = sim::spots::flat(stand, self.slot);
+        let shut = |p: Vec3| {
+            sim::spots::flat(p, self.slot) < least
+                || passage(p)
+                || self.across(p)
+                || view.sealed(floor, p)
+        };
         board_from(
             view,
             floor,

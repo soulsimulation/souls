@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { registerHooks } from 'node:module';
 import { WorldModel, coreLibrary, applyBatch, type Entity } from '@souls/world-compiler';
+import { setHandStep } from './v2-engine/hand-step.ts';
 
 type Drawn = { inst?: string; shown?: boolean; removing?: boolean; t0: number; dur: number; obj: THREE.Object3D; from: { p: THREE.Vector3; s: number }; to: { p: THREE.Vector3; s: number } };
 type Inner = { model: WorldModel; drawn: Map<string, Drawn>; now: number; seq: number; signal: AbortSignal };
@@ -23,17 +24,22 @@ async function fixture() {
   let now = 1000, seq = 10;
   const frame = (ms = 16) => { now += ms; layer.update(ms / 1000, now); scene.updateMatrixWorld(); };
   /** `n` things placed by `by` in one edit (the records, in the edit's order), then sent to the layer as one diff. */
-  const place = (n: number, by: 'god' | 'engine', def = 'core/chair@2', handed = false) => {
+  const place = (n: number, by: 'god' | 'engine', def = 'core/chair@2', handed = false, inPlace = false) => {
     const r = applyBatch(model, { ops: Array.from({ length: n }, (_, i) => ({ op: 'place', def, name: `t${seq}-${i}`, p: [(i % 10) * 2 - 10, 4 + Math.floor(i / 10) * 2] })) }, by, seq);
     assert.equal(r.result.accepted, true, JSON.stringify(r.result));
     const made = Array.from({ length: n }, (_, i) => structuredClone(model.get(`t${seq}-${i}`)!));
     for (const e of made) model.delete(e.id);
-    layer.applyEdge([{ type: 'edge', kind: 'world-diff', seq: ++seq, by, ...(handed ? { handed: made.map((e) => e.id) } : {}), diff: { upserts: made, removes: [], defs: [], tiles: [] } } as never]);
+    layer.applyEdge([{ type: 'edge', kind: 'world-diff', seq: ++seq, by, ...(handed ? { handed: made.map((e) => e.id) } : {}), ...(inPlace ? { inPlace: made.map((e) => e.id) } : {}), diff: { upserts: made, removes: [], defs: [], tiles: [] } } as never]);
     return made;
   };
   const remove = (ids: string[], handed: string[] = []) => layer.applyEdge([{ type: 'edge', kind: 'world-diff', seq: ++seq, by: 'god', ...(handed.length ? { handed } : {}), diff: { upserts: [], removes: ids, defs: [], tiles: [] } } as never]);
-  /** A hand's diff from take tick `handTick`, as the page's log holds it: given again with each picture's tick. */
-  const handOver = (ids: string[], handTick: number) => { const m = { type: 'edge', kind: 'world-diff', seq: ++seq, by: 'engine', handed: ids, handTick, diff: { upserts: [], removes: ids, defs: [], tiles: [] } }; return (depicted: number) => layer.applyEdge([m as never], depicted); };
+  /** A thing taken into a hand on `tick`, as the stream's side answers on each frame (v2-engine/hand-step.ts); `log`: the
+   *  page's log of diffs, given again with each picture's tick. */
+  const handOver = (ids: string[], tick: number, log: object[] = []) => {
+    let gone = false;
+    setHandStep((_, at) => { if (gone || at < tick) return []; gone = true; return [{ type: 'edge', kind: 'world-diff', seq: 0, at: 0, by: 'engine', handed: ids, diff: { upserts: [], removes: ids, defs: [], tiles: [] } }]; });
+    return (depicted: number) => layer.applyEdge(log as never, depicted);
+  };
   const d = (id: string) => inner.drawn.get(id);
   const shown = (x: Drawn) => (x.inst ? x.shown !== false : x.obj.visible);
   return { layer, model, frame, place, remove, handOver, d, shown, spread: ARRIVAL_SPREAD_S, now: () => now };
@@ -108,11 +114,19 @@ test('a thing a hand takes is gone the next frame, and one a hand sets down is o
 });
 
 test('a hand\'s diff waits for the tick the world hands the thing over on, as the bodies draw the hand then', async (t) => {
-  const f = await fixture(); t.after(() => f.layer.dispose());
+  const f = await fixture(); t.after(() => { setHandStep(null); f.layer.dispose(); });
   const [e] = f.place(1, 'god');
   for (let i = 0; i < 170; i++) f.frame();
   const show = f.handOver([e.id], 500);
   for (const tick of [480, 499.5]) { show(tick); f.frame(); assert.ok(f.d(e.id) && !f.d(e.id)!.removing, `still drawn where it rests at tick ${tick}`); }
   show(500); f.frame();
   assert.equal(f.d(e.id), undefined, 'gone on the take\'s own tick');
+  assert.equal((f.layer as unknown as Inner).seq, 11, 'outside the log of diffs: its place in that is kept');
+});
+
+test('#8653: a thing made in a place of a thing already there (`inPlace`) is on its place from its first frame, with no drop', async (t) => {
+  const f = await fixture(); t.after(() => f.layer.dispose());
+  const [e] = f.place(1, 'engine', 'core/chair@2', false, true), d = f.d(e.id)!, at = f.model.worldPose(e);
+  f.frame();
+  assert.ok(f.shown(d)); assert.deepEqual(d.obj.position.toArray(), [at.x, at.y, at.z]); assert.equal(d.obj.scale.x, at.s);
 });

@@ -4209,6 +4209,11 @@ struct TableHeld {
 }
 
 fn table_held(cloak_ticket: bool) -> TableHeld {
+    table_of(37, cloak_ticket)
+}
+
+/// [`table_held`], with `pack` cards in the table's pack.
+fn table_of(pack: u64, cloak_ticket: bool) -> TableHeld {
     use replica::encode::Value;
     use replica::ids::{FIXTURE_SCOPE_A, Hash, Purpose};
     use replica::world_model::{FIXTURE_SCOPE_SOULS, parse_kinds, parse_world};
@@ -4234,8 +4239,8 @@ fn table_held(cloak_ticket: bool) -> TableHeld {
     };
     let world = format!(
         "{{1: [51, 52, 53], 2: {{}}, 3: [{{1: 1, 2: \"t28:ground\"}}, {{1: 2, 2: \"t28:walker\", 3: 1}}, \
-         {{1: 3, 2: \"t28:walker\", 3: 1}}, {{1: 4, 2: \"t28:walker\", 3: 1}}, {{1: 100, 2: \"eden:card_table\", 3: 1}}, \
-         {{1: 101, 2: \"test:cloakroom\", 3: 1}}, {{1: 10, 2: \"eden:table_hand\", 3: 2, 4: {hand}}}, \
+         {{1: 3, 2: \"t28:walker\", 3: 1}}, {{1: 4, 2: \"t28:walker\", 3: 1}}, {{1: 100, 2: \"eden:card_table\", 3: 1, 6: {{28: {pack}, 30: 1}}}}, \
+         {{1: 101, 2: \"test:cloakroom\", 3: 1}}, {{1: 10, 2: \"eden:table_hand\", 3: 2, 4: {hand}, 6: {{28: 4}}}}, \
          {{1: 11, 2: \"test:plank\", 3: 2, 4: 2}}, {{1: 12, 2: \"eden:table_hand\", 3: 3, 4: 1}}{ticket}], \
          4: [{}, {}, {}, {}, {}, {}]}}",
         link(300, "eden:player", 51, 100),
@@ -4270,7 +4275,11 @@ fn table_held(cloak_ticket: bool) -> TableHeld {
     let a = |n| Id::new(FIXTURE_SCOPE_A, n).unwrap();
     let soul = |n| Id::new(FIXTURE_SCOPE_SOULS, n).unwrap();
     let acts = Acts::new(
-        Json::object([("eden:card_table", table), ("test:cloakroom", cloak)]),
+        Json::object([
+            ("eden:card_table", table),
+            ("eden:table_hand", content_entry("games/table_hand")),
+            ("test:cloakroom", cloak),
+        ]),
         Vec::new(),
         header,
         Scope([0x28; 16]),
@@ -4312,6 +4321,7 @@ fn left_the_table_as_its_own_leave(
     also_down: &[&str],
 ) {
     use replica::effects::Change;
+    use replica::encode::Value;
     let a = |n| Id::new(replica::ids::FIXTURE_SCOPE_A, n).unwrap();
     assert!(
         changes.contains(&Change::Remove { node: a(10) }),
@@ -4324,6 +4334,21 @@ fn left_the_table_as_its_own_leave(
     assert!(
         !changes.contains(&Change::Remove { node: a(12) }),
         "another player's hand is kept"
+    );
+    // #8854: the four cards it still held go back to the pack (37) with it, and into nothing else.
+    let counts: Vec<(Id, u64, Value)> = changes
+        .iter()
+        .filter_map(|c| match c {
+            Change::Set {
+                node, field, to, ..
+            } => Some((*node, *field, to.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        counts,
+        vec![(a(10), 28, Value::Uint(0)), (w.table, 28, Value::Uint(41))],
+        "its cards are back in the pack"
     );
     for gone in ["top51", "player51"] {
         assert!(
@@ -4426,6 +4451,8 @@ fn links_after(w: &TableHeld, changes: &[replica::effects::Change]) -> Vec<(Stri
                 );
             }
             Change::Remove { node } => assert!(removed.insert(*node), "removed twice: {changes:?}"),
+            // #8854: its cards put back in the pack.
+            Change::Set { field: 28, .. } => {}
             other => panic!("an unexpected change: {other:?}"),
         }
     }
@@ -4493,6 +4520,43 @@ fn i8297_a_retired_player_leaves_the_table_as_its_own_leave() {
     left_the_table_as_its_own_leave(&w, &changes_of(&out), &["guest51"]);
 }
 
+/// #8854: a pack with room for two of the four cards a retired or away player holds takes the two; the hand keeps the
+/// rest and is not removed, and the player is out of the table all the same.
+#[test]
+fn i8854_what_does_not_fit_stays_in_the_hand_of_a_player_who_is_gone() {
+    use replica::effects::Change;
+    use replica::encode::Value;
+    let hand = Id::new(replica::ids::FIXTURE_SCOPE_A, 10).unwrap();
+    for away in [false, true] {
+        let mut w = table_of(50, false);
+        let (soul, body) = (w.souls[0], w.bodies[0]);
+        let changes = changes_of(&if away {
+            w.acts.away_leaves(&w.tree, soul, body, 0, 1_000)
+        } else {
+            w.acts.retire_leaves(&w.tree, soul, body, 1_000)
+        });
+        let counts: Vec<(Id, Value)> = changes
+            .iter()
+            .filter_map(|c| match c {
+                Change::Set { node, to, .. } => Some((*node, to.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            counts,
+            vec![(hand, Value::Uint(2)), (w.table, Value::Uint(52))],
+            "away {away}"
+        );
+        assert!(
+            !changes.contains(&Change::Remove { node: hand }),
+            "the hand is kept, away {away}: {changes:?}"
+        );
+        assert!(changes.contains(&Change::Unlink {
+            link: w.links["player51"]
+        }));
+    }
+}
+
 /// #8297 on a thing that is not a game: a guest of a cloakroom whose Soul retires, or goes away, gives its ticket back as
 /// the cloakroom's own `collect` would, and keeps what else it holds (the plank).
 #[test]
@@ -4543,6 +4607,7 @@ fn i8297_a_leave_takes_nothing_back_that_is_in_use_or_once_its_write_was_refused
             soul,
             body,
             &effects,
+            w.acts.forms.amounts(),
             if refused {
                 &[]
             } else {

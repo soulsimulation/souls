@@ -34,7 +34,7 @@ use miniz_oxide::inflate::decompress_to_vec_with_limit;
 use replica::audience::{REFERENCE, WORDS};
 use replica::effects::{Header, Part, Refusal, State, read_id};
 use replica::encode::{Name, Value, decode, encode};
-use replica::history::events::Indexer;
+use replica::history::events::{ClosedKinds, Indexer};
 use replica::history::{Bundle, DayIndex, WINDOW_LEAST, day_of, public_snapshot};
 use replica::ids::{Id, sha256};
 use replica::stream::public::{Projection, project, touched};
@@ -1463,6 +1463,8 @@ pub struct Archiver<S: Store> {
     pub shelf: Shelf<S>,
     bundler: Bundler,
     indexer: Indexer,
+    /// The kinds whose contents the public event index says nothing of (#8801).
+    closed: ClosedKinds,
     header: Header,
     /// A based archive's canonical tree and base. Its records are not kept here (M20, #5554): the store and the
     /// packer's open object hold them.
@@ -1476,22 +1478,37 @@ impl<S: Store + Clone> Archiver<S> {
             shelf: Shelf::new(store, prefix),
             bundler: Bundler::new(root, kind),
             indexer: Indexer::default(),
+            closed: ClosedKinds::default(),
             header: header.clone(),
             based: None,
         })
+    }
+    /// An unbased archive just opened, its event index to say nothing of what goes into a thing of a `closed` kind
+    /// (#8801). A based one is given them as it opens, where it derives its index.
+    pub fn keeping(mut self, closed: ClosedKinds) -> Archiver<S> {
+        self.indexer = Indexer::new(Redactions::default(), closed.clone());
+        self.closed = closed;
+        self
     }
 }
 
 impl<S: Store + Clone> Archiver<S> {
     /// The original durable base wins on reopen; a newer ordinary checkpoint never replaces it.
     pub fn open_based(store: S, prefix: &str, candidate: &Base) -> R<Self> {
-        Self::open_based_with_redactions(store, prefix, candidate, Redactions::default())
+        Self::open_based_with_redactions(
+            store,
+            prefix,
+            candidate,
+            Redactions::default(),
+            ClosedKinds::default(),
+        )
     }
     pub fn open_based_with_redactions(
         store: S,
         prefix: &str,
         candidate: &Base,
         redactions: Redactions,
+        closed: ClosedKinds,
     ) -> R<Self> {
         let checked = Base::read(&candidate.header, &candidate.checkpoint)?;
         if checked.record != candidate.record {
@@ -1521,7 +1538,8 @@ impl<S: Store + Clone> Archiver<S> {
             packer: Packer::open_based(store.clone(), prefix, &base)?,
             shelf: Shelf::new_based(store, prefix),
             bundler: Bundler::from_base_with_redactions(&base, redactions.clone())?,
-            indexer: Indexer::new(redactions.clone()),
+            indexer: Indexer::new(redactions.clone(), closed.clone()),
+            closed,
             header,
             based: Some((canonical, base)),
         };
@@ -1576,7 +1594,7 @@ impl<S: Store> Archiver<S> {
             return Ok(());
         };
         let mut bundler = Bundler::from_base_with_redactions(base, redactions.clone())?;
-        let mut indexer = Indexer::new(redactions);
+        let mut indexer = Indexer::new(redactions, self.closed.clone());
         // #7722: each bundle is written as it is made, under its content hash, and only its row is kept; no index names
         // it until every bundle is made. Held whole until the last (each with its decoded snapshot), a live fork's
         // 1,150 minutes of history passed its 2 GB limit before the open finished, at every restart.
@@ -1601,13 +1619,13 @@ impl<S: Store> Archiver<S> {
                     sim::recorder::read(raw)?;
                     continue;
                 }
+                let part = Part::read(raw)?;
+                let unseen = indexer.unseen(&part.effects, &bundler.after);
                 keep(
                     &self.shelf,
                     bundler.feed_based(&self.header, first + offset as u64, raw)?,
                 )?;
-                for effect in &Part::read(raw)?.effects {
-                    views.extend(indexer.feed(effect)?);
-                }
+                views.extend(indexer.feed(&part.effects, &unseen, &bundler.after)?);
             }
         }
         keep(&self.shelf, bundler.finish()?.into_iter().collect())?;
@@ -1722,6 +1740,9 @@ impl<S: Store> Archiver<S> {
         self.shelf.flush()
     }
     fn feed_public(&mut self, n: u64, bytes: &[u8]) -> R<()> {
+        // The bundler applies the part: its state is the world before it here, and as the part leaves it below.
+        let part = Part::read(bytes)?;
+        let unseen = self.indexer.unseen(&part.effects, &self.bundler.after);
         let bundles = if self.bundler.based.is_some() {
             self.bundler.feed_based(&self.header, n, bytes)?
         } else {
@@ -1730,10 +1751,9 @@ impl<S: Store> Archiver<S> {
         for bundle in bundles {
             self.shelf.put(&bundle)?;
         }
-        for e in &Part::read(bytes)?.effects {
-            for (k, v) in self.indexer.feed(e)? {
-                self.shelf.put_view(&k, &v)?;
-            }
+        let after = &self.bundler.after;
+        for (k, v) in self.indexer.feed(&part.effects, &unseen, after)? {
+            self.shelf.put_view(&k, &v)?;
         }
         Ok(())
     }
@@ -2067,23 +2087,32 @@ pub fn words_in_bundle(bytes: &[u8], known: &[&str]) -> R<Vec<String>> {
 /// The event index and the coarse levels made again from what was fetched, as the archiver made them live: each
 /// view's key (under the prefix) and its last bytes.
 pub fn rebuild_views(f: &Fetched) -> R<BTreeMap<String, Vec<u8>>> {
-    rebuild_views_with_redactions(f, Redactions::default())
+    rebuild_views_with_redactions(f, Redactions::default(), ClosedKinds::default())
 }
 pub fn rebuild_views_with_redactions(
     f: &Fetched,
     redactions: Redactions,
+    closed: ClosedKinds,
 ) -> R<BTreeMap<String, Vec<u8>>> {
-    let mut ix = Indexer::new(redactions);
+    let mut ix = Indexer::new(redactions, closed);
     let mut out = BTreeMap::new();
+    let mut state = match &f.base {
+        Some(base) => base.tree()?.to_state(),
+        None => State::start(f.head.root, f.head.kind.clone()),
+    };
     for s in &f.segments {
+        let header = Header::read(&s.header)?;
         for r in &s.records {
             if f.base.is_some() && sim::recorder::is_input(r) {
                 sim::recorder::read(r)?;
                 continue;
             }
-            for e in &Part::read(r)?.effects {
-                out.extend(ix.feed(e)?);
+            let part = Part::read(r)?;
+            let unseen = ix.unseen(&part.effects, &state);
+            for e in &part.effects {
+                state.apply_entry(&header, e)?;
             }
+            out.extend(ix.feed(&part.effects, &unseen, &state)?);
         }
     }
     out.extend(ix.finish()?);

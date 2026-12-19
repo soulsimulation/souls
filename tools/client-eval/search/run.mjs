@@ -2,8 +2,10 @@
 // The search runner (Soul client tranche, K06, #6056): every query of the test set (`queries.json`, K02) asked of a
 // Soul's own background process in a local world, scored as the README here defines it.
 //
-//   node tools/client-eval/search/run.mjs [--world eden|mars|hamlet[,...]] [--write <results.json>] [--show-held] [--keep]
+//   node tools/client-eval/search/run.mjs [--world eden|mars|hamlet[,...]] [--write <results.json>] [--show-held] [--keep] [--add <addition.json>]
+//   node tools/client-eval/search/run.mjs --read <file.json> --world <name>    a changed world's rows and what `find` gives, unscored
 //
+// `--add`: the world's creator first adds those kinds and things (../library-growth/addition.mjs, #8645; with --world eden).
 // Each world is built from its template the way the README says (the exporter, `worldd seed`), checked to be the
 // world the set was written for (the facts file's hash, and every accepted id naming the row the set says), served
 // with a gateway and a directory as the client's served-world test starts them (`v2/client/served/e2e/world.test.mjs`),
@@ -23,7 +25,7 @@
 // Failures print for the tuning set; the held-out third prints its measures only (`--show-held` prints its failures).
 import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer as netServer } from 'node:net';
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -179,17 +181,41 @@ function request(socket, req, ms) {
   });
 }
 
-/** Builds, checks, serves and pairs one world; → `{ask(req), rows: Map id → {id, name, kind, root}, stop()}`. */
-async function served(name, world, dir, { bin, pkg }) {
+/** One world's facts file, as the README builds it: `world`'s template through the repository's exporter, into `out`. */
+export async function exportFacts(world, out) {
+  const exported = await run(process.execPath, [join(v2, 'tools/import-eden/export/export.ts'), '--template', world.template, '--map', world.map, '--out', out], null, { cwd: repo });
+  if (exported.code !== 0) throw new Error(`the export of ${world.template} failed: ${exported.out.slice(-1000)}`);
+}
+
+/** What to do when `facts` (the exported file's bytes) are not those `world`'s answers were read from; null when they are. */
+export function outdated(name, world, facts) {
+  const sha = createHash('sha256').update(facts).digest('hex');
+  return sha === world.factsSha256 ? null : `${name}: its exported facts changed (now ${sha}, the set's answers were read from ${world.factsSha256}), so an answer may be missing or wrong. `
+    + `Read ${name}'s answers again before moving the hash: tools/client-eval/search/README.md, "When a world changed".`;
+}
+
+/** #8645: the addition of `file` made by the creator of `godHome`, through the creator's own command. */
+async function added(file, { dir, w, godHome, pkg }) {
+  const { addTo } = await import('../library-growth/addition.mjs'), { god } = await seatClient();
+  mkdirSync(join(godHome, 'kinds'), { recursive: true });
+  copyFileSync(join(w, 'world.kinds'), join(godHome, 'kinds', 'local.kinds'));
+  await addTo(async (...words) => {
+    const r = await run(process.execPath, [god, ...words], null, { env: { SOULS_HOME: godHome, SOULS_REPLICA_PKG: pkg, HOME: dir } });
+    return JSON.parse(r.out.trim().split('\n').at(-1) || '{}');
+  }, file, { dir });
+}
+
+/** Builds, checks, serves and pairs one world; → `{ask(req), rows: Map id → {id, name, kind, root}, stop()}`.
+ *  `reading`: the world is not the one the set was written for, so neither its hash nor its row count is held to the set's. */
+async function served(name, world, dir, { bin, pkg }, { reading = false, add = null } = {}) {
   mkdirSync(dir, { recursive: true });
   const facts = join(dir, 'facts.json');
-  const exported = await run(process.execPath, [join(v2, 'tools/import-eden/export/export.ts'), '--template', world.template, '--map', world.map, '--out', facts], null, { cwd: repo });
-  if (exported.code !== 0) throw new Error(`${name}: the export failed: ${exported.out.slice(-1000)}`);
-  const sha = createHash('sha256').update(readFileSync(facts)).digest('hex');
-  if (sha !== world.factsSha256) throw new Error(`${name}: not the world the set was written for (facts ${sha.slice(0, 12)}, the set's ${world.factsSha256.slice(0, 12)}): update the set in its own change`);
+  await exportFacts(world, facts);
+  const stale = outdated(name, world, readFileSync(facts));
+  if (stale && !reading) throw new Error(stale);
   const w = join(dir, 'world');
   // A world with a labels script (`labels.script`) gets a creator, who runs it before the Soul is paired.
-  const creator = world.labels ? `${randomBytes(16).toString('hex')}-1` : null, godToken = creator && `creator-${creator}.${randomBytes(32).toString('hex')}`;
+  const creator = world.labels || add ? `${randomBytes(16).toString('hex')}-1` : null, godToken = creator && `creator-${creator}.${randomBytes(32).toString('hex')}`;
   const seeded = await run(join(bin, 'worldd'), ['seed', '--facts', facts, '--dir', w, '--souls', '0', '--at', '0,0', '--entries', join(repo, 'content/kinds'), ...(creator ? ['--creator', creator] : [])]);
   if (seeded.code !== 0) throw new Error(`${name}: worldd seed failed: ${seeded.out.slice(-1000)}`);
   if (creator) appendFileSync(join(w, 'tokens'), `creator-${creator} ${createHash('sha256').update(godToken).digest('hex')}\n`);
@@ -202,7 +228,8 @@ async function served(name, world, dir, { bin, pkg }) {
     mkdirSync(godHome, { recursive: true });
     writeFileSync(join(godHome, 'config.json'), JSON.stringify({ worlds: { local: { url: 'http://127.0.0.1/', gateway: `ws://127.0.0.1:${gw}/v2/ws` } } }));
     writeFileSync(join(godHome, 'credentials.json'), JSON.stringify({ souls: { [`c_${creator}`]: { local: { token: godToken } } } }), { mode: 0o600 });
-    const labelled = await run(process.execPath, [join(repo, world.labels.script)], null, { cwd: repo, env: { SOULS_HOME: godHome, SOULS_REPLICA_PKG: pkg } });
+    if (add) await added(add, { dir, w, godHome, pkg });
+    const labelled = !world.labels ? { code: 0 } : await run(process.execPath, [join(repo, world.labels.script)], null, { cwd: repo, env: { SOULS_HOME: godHome, SOULS_REPLICA_PKG: pkg } });
     await request(join(godHome, 'souls', `c_${creator}`, 'runtime', 'daemon.sock'), { op: 'stop' }, 5000).catch(() => {});
     if (labelled.code !== 0) throw new Error(`${name}: the labels script failed: ${labelled.out.slice(-1500)}`);
   }
@@ -233,7 +260,7 @@ async function served(name, world, dir, { bin, pkg }) {
     const s = await ask({ op: 'status' });
     if (!s.connected || s.syncing || !s.syncs?.length) return false;
     const c = await ask({ op: 'context', words: '', kinds: true });
-    return c.total >= world.rows;
+    return c.total >= (reading ? 1 : world.rows);
   }, 90_000);
   // Every row the copy names, as the client's own `context` read gives them (the read the set's answers were taken by).
   for (let cursor = 0; cursor !== undefined;) {
@@ -273,13 +300,19 @@ async function main(argv) {
   for (const [k, f] of [['bin', 'worldd'], ['pkg', 'replica.js']]) if (!existsSync(join(eng[k], f))) throw new Error(`${join(eng[k], f)}: not built`);
   // Under the OS temp folder, as the client's own tests put their worlds: a world's sockets need a short path.
   const dir = mkdtempSync(join(tmpdir(), 'souls-search-'));
-  const results = [], worlds = {};
+  const results = [], worlds = {}, reading = opt('--read'), read = {};
   let cold = null;
   try {
     for (const name of names) {
       const world = SET.worlds[name], queries = SET.queries.filter((q) => q.world === name), t = performance.now();
-      const w = await served(name, world, join(dir, name), eng);
+      const w = await served(name, world, join(dir, name), eng, { reading: Boolean(reading), add: opt('--add') ? resolve(opt('--add')) : null });
       try {
+        if (reading) {
+          const found = {};
+          for (const q of queries) found[q.id] = (await w.ask({ op: 'find', words: q.q })).found;
+          read[name] = { rows: [...w.rows.values()], found, mismatched: mismatched(queries, w.rows) };
+          continue;
+        }
         const bad = mismatched(queries, w.rows);
         if (bad.length) throw new Error(`${name}: not the world the set was written for:\n  ${bad.slice(0, 10).join('\n  ')}`);
         const ready = performance.now() - t;
@@ -291,7 +324,7 @@ async function main(argv) {
           const times = [];
           for (let k = 0; k < 5; k++) { const a = performance.now(); await w.ask(req); times.push(performance.now() - a); }
           const found = answer.found.map((f) => ({ ...f, scale: scaleOf(w.rows.get(f.id) ?? f, world) }));
-          results.push({ q, found, ms: median(times), waiting: waits(q, world), outcome: judge(q, found.map((f) => f.id), world, (id) => w.rows.get(id)) });
+          results.push({ q, found, bytes: Buffer.byteLength(JSON.stringify(answer)), ms: median(times), waiting: waits(q, world), outcome: judge(q, found.map((f) => f.id), world, (id) => w.rows.get(id)) });
         }
         worlds[name] = { rows: w.rows.size, factsSha256: world.factsSha256, readyS: round(ready / 1000) };
         // #6190: born, the Soul asks every query again and "somewhere to sit" (not scored): no answer may hold its body.
@@ -308,6 +341,11 @@ async function main(argv) {
     if (!argv.includes('--keep')) rmSync(dir, { recursive: true, force: true }); // this run's own new folder
     if (argv.includes('--keep')) console.log(`kept: ${dir}`);
   }
+  if (reading) {
+    writeFileSync(resolve(reading), JSON.stringify(read, null, 1) + '\n');
+    for (const [name, r] of Object.entries(read)) console.log(`${name}: ${r.rows.length} rows; ${r.mismatched.length} accepted ids no longer name their row\n  ${r.mismatched.join('\n  ')}`);
+    return console.log(`wrote ${reading}; nothing was scored`);
+  }
   const rep = report(results);
   load.end = round(loadavg()[0]);
   console.log(`search test set ${SET.schema}, frozen ${SET.frozen}: ${results.length} queries over ${names.join(', ')} in ${round((performance.now() - t0) / 1000)} s; cold first find ${cold?.ms} ms; load ${load.start} to ${load.end} on ${load.cores} cores`);
@@ -320,7 +358,7 @@ async function main(argv) {
     // The client scored, by its tree (the same on any branch or merge that carries that client) and the commit run.
     const client = { tree: await git('rev-parse', 'HEAD:v2/client'), commit: await git('rev-parse', 'HEAD'), clean: (await git('status', '--porcelain', '--', 'v2/client')) === '' };
     // The held-out third's per-query answers are not kept: it is read by its measures alone.
-    const perQuery = results.filter((r) => r.q.set === 'tune').map((r) => ({ id: r.q.id, top1: r.outcome.top1, top3: r.outcome.top3, first: r.found[0]?.id ?? null, ms: round(r.ms) }));
+    const perQuery = results.filter((r) => r.q.set === 'tune').map((r) => ({ id: r.q.id, top1: r.outcome.top1, top3: r.outcome.top3, first: r.found[0]?.id ?? null, firstKind: r.found[0]?.kind ?? null, shown: r.found.length, bytes: r.bytes, ms: round(r.ms) }));
     writeFileSync(resolve(out), JSON.stringify({ schema: 'souls-search-results/1', testset: SET.schema, frozen: SET.frozen, client, at: new Date().toISOString().slice(0, 10),
       time: 'round trip of the find request to the Soul\'s daemon, median of five after the scored ask', load, cold, worlds, score: rep, tune: perQuery }, null, 1) + '\n');
     console.log(`\nwrote ${out}`);

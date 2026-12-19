@@ -17,7 +17,7 @@
   "points": {"grip": {"role": "grip", "at_mm": [0, 8, 0]}},
   "forms": {},
   "motion": {"how": "one_hand"},
-  "loose": {"us": 60000000},
+  "loose": {"ever": true},
   "looks": {
     "model": "look:table_hand",
     "table": [{"part": "fill", "field": "cards", "do": "scale", "axis": "y", "range": [0, 1], "to": [0, 1000]}],
@@ -35,7 +35,7 @@
     }
   },
   "text": {
-    "card": "Five cards a card table deals a player who sits in; given back as it leaves.",
+    "card": "Cards dealt from a card table's pack; what is left goes back to the pack.",
     "cards": "cards",
     "hand": "hand"
   },

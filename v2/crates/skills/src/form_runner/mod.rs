@@ -928,6 +928,16 @@ pub enum Effect {
         into_field: Option<Name>,
         amount: Amount,
     },
+    /// An amount of field `field` moved to the node itself out of what the body holds of kind `kind`
+    /// (`"from": {"held": <kind>}`, #8854): every thing of that kind in its hands counts as one amount, drawn in order
+    /// of their ids. In a leave (`leave`: the form takes the actor out of one role) holding none moves nothing, and what
+    /// there is no room for stays behind, so a leave is always accepted; any other form is refused for either.
+    TransferHeld {
+        field: Name,
+        kind: Name,
+        amount: Amount,
+        leave: bool,
+    },
     /// A thing of kind `kind` made into `into`, refused when that is not free (F4), with the fields `set` gives it
     /// (#4104): each by name, read against the made kind's own field when the world makes it.
     Make {
@@ -940,7 +950,9 @@ pub enum Effect {
     /// Every thing of kind `kind` the body holds removed (`"what": {"held": <kind>}`, #8219): what the actor holds of a
     /// kind, if it holds any. Holding none changes nothing and is never refused, as an `unlink` of the actor's own link
     /// that it does not hold: a leave that takes a held thing away stays always accepted.
-    RemoveHeld { kind: Name },
+    /// A thing that still holds some of a field in `moved` is kept (#8854): the fields this form moves out of what the
+    /// body holds of the kind ([`Effect::TransferHeld`]), so what did not fit is never removed with it.
+    RemoveHeld { kind: Name, moved: Vec<Name> },
     /// A `take` step's transfer (B4's, at its contact): `what` into a free hand of the body.
     Take { what: Of },
     /// A `put` step's transfer (B4's, at its contact): `what`, held by the body, into slot `slot` of the node, or of
@@ -1033,6 +1045,33 @@ pub enum Init {
 /// Binds form `form`'s effects with no thing arguments ([`bind_effects_with`]).
 pub fn bind_effects(entry: &Value, form: &str) -> Result<Vec<Effect>, Refusal> {
     bind_effects_args(entry, form, &Args::new())
+}
+
+/// Whether a form of `effects` is a leave: it takes the actor out of exactly one of the kind's roles (the form rules'
+/// `rolesLeft`).
+fn leaves_one_role(entry: &Value, effects: &[Value]) -> bool {
+    let out = effects.iter().filter(|e| {
+        e.get("change").and_then(Value::str) == Some("unlink")
+            && e.get("from").is_none_or(|f| f.str() == Some("actor"))
+            && e.get("link")
+                .and_then(Value::str)
+                .is_some_and(|l| entry.get("roles").and_then(|r| r.get(l)).is_some())
+    });
+    out.count() == 1
+}
+
+/// The fields a form of `effects` moves out of what the actor holds of `kind` (#8854).
+fn moved_out_of_held(effects: &[Value], kind: &Value) -> Result<Vec<Name>, Refusal> {
+    let plain = |k: &Value| k.str().and_then(|s| s.split('@').next().map(str::to_owned));
+    effects
+        .iter()
+        .filter(|e| e.get("change").and_then(Value::str) == Some("transfer"))
+        .filter(|e| {
+            let held = e.get("from").and_then(|f| f.get("held"));
+            held.is_some_and(|h| plain(h) == plain(kind))
+        })
+        .map(|e| a_name(text(e.get("field"), "transfer.field")?))
+        .collect()
 }
 
 /// The number of field `field` in the kind's `state`.
@@ -1421,6 +1460,21 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
                     detail: "set.by: a whole number".into(),
                 })?,
             },
+            ("transfer", _) if e.get("from").and_then(|f| f.get("held")).is_some() => {
+                if e.get("into").and_then(Value::str) != Some("this") || e.get("into_field").is_some() {
+                    return refuse(
+                        "effect-malformed",
+                        "transfer.into: \"this\", the same field, out of what the actor holds",
+                    );
+                }
+                let kind = e.get("from").and_then(|f| f.get("held"));
+                Effect::TransferHeld {
+                    field: a_name(text(e.get("field"), "transfer.field")?)?,
+                    kind: a_name(text(kind, "transfer.from.held")?)?,
+                    amount: transfer_amount(e.get("amount"), args)?,
+                    leave: leaves_one_role(entry, effects),
+                }
+            }
             ("transfer", _) => {
                 let field = text(e.get("field"), "transfer.field")?;
                 let (from, into) = (of(e.get("from"), args)?, of(e.get("into"), args)?);
@@ -1458,6 +1512,7 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
             ("remove", _) => match e.get("what").and_then(|w| w.get("held")) {
                 Some(k) => Effect::RemoveHeld {
                     kind: a_name(text(Some(k), "remove.what.held")?)?,
+                    moved: moved_out_of_held(effects, k)?,
                 },
                 None => Effect::Remove {
                     what: of(e.get("what"), args)?,

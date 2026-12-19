@@ -1758,6 +1758,29 @@ fn kept_of(tree: &Tree, activity: Id) -> u64 {
         .unwrap_or(0)
 }
 
+/// Each of `carriers` with the hands its grip takes (#8800).
+fn needs(carriers: &[crate::assembly::Carrier]) -> impl Iterator<Item = (Id, usize)> + '_ {
+    carriers.iter().map(|h| (h.body, h.needs()))
+}
+
+/// `hands-full` for the first of `carriers` without the hands free that its grip of `load` takes
+/// ([`sim::slots::hands::free_for_grip`], #8800).
+fn hands_free(
+    c: &Controller,
+    tree: &Tree,
+    rules: &Rules,
+    load: Id,
+    carriers: impl Iterator<Item = (Id, usize)>,
+) -> R<()> {
+    for (body, need) in carriers {
+        if let Some(claims) = c.claims(body) {
+            let all = sim::slots::hands::hands(claims.family());
+            sim::slots::hands::free_for_grip(tree, rules, body, &all, need, load)?;
+        }
+    }
+    Ok(())
+}
+
 /// Whether crew `activity` carries a load: lifted, or its lift or landing being written (#7128).
 fn carrying<V, W, X>(
     carries: &BTreeMap<Id, V>,
@@ -3770,6 +3793,19 @@ impl Engine {
                         _ => (f, k),
                     };
                     let crew = crew_at(f, k);
+                    // #8800: as a lift's carriers, each with the hands its grip takes, before anything is written.
+                    let (check, _) = asm.take_check(
+                        &tree,
+                        &self.activities,
+                        activity,
+                        part,
+                        (f, k),
+                        ground,
+                        a.verb == Verb::Unseat,
+                        reach,
+                        crew.as_ref(),
+                    )?;
+                    hands_free(c, &tree, &self.rules, part, needs(&check.carriers))?;
                     let taken = asm.take(
                         &mut tree,
                         &self.activities,
@@ -4382,8 +4418,11 @@ impl Engine {
         // The places beside are judged for burying and contact as their landing will be (`landing_blockers`: a body's
         // contact and the walkers' ground cut round the load where it rests); unjudged, a place is not clear.
         let t: &Tree = tree;
+        let entries = Arc::clone(&self.entries);
+        let with = (&*entries, by.0);
         let rests = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
-            crate::setdown::landing_blockers(t, c, ground, q, band).is_ok_and(|v| v.is_empty())
+            crate::setdown::landing_blockers(t, with, c, ground, q, band)
+                .is_ok_and(|v| v.is_empty())
         };
         // #7353: straight down when no body outside the crew is there, then the nearest places beside: each judged in
         // turn by its landing's own guard, off the clock, before the load goes down (a Soul it would cut off too). The
@@ -4691,20 +4730,11 @@ impl Engine {
                 .handle(load)
                 .and_then(|h| tree.node(h))
                 .ok_or_else(|| refusal("carry-grips", show(load)))?;
-            let kind = n.kind().as_str();
             let at = n
                 .place()
                 .ok_or_else(|| refusal("carry-grips", show(load)))?;
-            let (front, back) = match self.activities.members(activity) {
-                Some([f, b, ..]) => (f.body, b.body),
-                _ => return Err(refusal("carry-grips", show(activity))),
-            };
-            let holds = match (self.grips.for_kind(kind), self.loads.for_kind(kind)) {
-                (Some(g), Some(l)) => {
-                    grips::assign(g, l, (at.position, at.orientation), front, back, sides)?
-                }
-                _ => Vec::new(),
-            };
+            let held = (at.position, at.orientation);
+            let holds = self.holds_for(activity, n.kind().as_str(), held, sides)?;
             Ok(Holds {
                 load,
                 phase: phase.to_owned(),
@@ -6913,6 +6943,8 @@ impl Engine {
                 sides: &beside,
             };
             let holding = lifted.carriers(load.held()?)?;
+            // #8800: each carrier, a side one too, with the hands its grip takes.
+            hands_free(c, tree, &self.rules, board, needs(&holding))?;
             // E210: at the load's own height, its grips where a standing body holds it.
             let node = Carry::pose_at(f, k, load.carried)?;
             // #8446: by two opposed side holds the load is not brought between its carriers: it goes straight up
@@ -7116,7 +7148,7 @@ impl Engine {
         // A part seated in a bay is never said ready (#5412 review): its unseat is judged at its commit by the
         // structure rule (B18, `Seating::write`), which this check does not run; `take_check` refuses it
         // `part.seated`.
-        asm.take_check(
+        let (taken, _) = asm.take_check(
             tree,
             &self.activities,
             activity,
@@ -7127,6 +7159,7 @@ impl Engine {
             slots.shared_reach(&[front, back]),
             crew.as_ref(),
         )?;
+        hands_free(c, tree, &self.rules, load, needs(&taken.carriers))?;
         Ok((load, "part:take"))
     }
 
@@ -8188,6 +8221,72 @@ impl Engine {
         }]);
         self.landing_waits.insert(ready.activity, findings.to_vec());
         Ok(vec![effect])
+    }
+
+    /// Each carrier's hold of crew `activity`'s load of `kind`, in its slot at `held`, its side carriers at `sides`;
+    /// none for a kind that states no grips.
+    fn holds_for(
+        &self,
+        activity: Id,
+        kind: &str,
+        held: (Vec3, replica::pose::Quat),
+        sides: &[(Id, [i64; 2])],
+    ) -> R<Vec<grips::Hold>> {
+        let (front, back) = match self.activities.members(activity) {
+            Some([f, b, ..]) => (f.body, b.body),
+            _ => return Err(refusal("carry-grips", show(activity))),
+        };
+        match (self.grips.for_kind(kind), self.loads.for_kind(kind)) {
+            (Some(g), Some(l)) => grips::assign(g, l, held, front, back, sides),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// Whether each carrier of a prepared lift, take or raise still has the hands its grip takes (#8800), just before its
+    /// commit: ticks pass while the walkers' maps are prepared, and a carrier may have taken something up in them.
+    pub fn hands_current(
+        &self,
+        c: &Controller,
+        tree: &Tree,
+        ready: &crate::assembly::Ready,
+    ) -> R<()> {
+        use replica::effects::{Body, TransferRec};
+        if let (crate::assembly::Step::Taken, Some((part, two))) =
+            (ready.step, self.raise_hands(ready.activity))
+        {
+            return hands_free(c, tree, &self.rules, part, two.into_iter());
+        }
+        let sides = match ready.step {
+            crate::assembly::Step::GenericLift => {
+                self.carry_commits.get(&ready.activity).map(|l| &l.0.sides)
+            }
+            crate::assembly::Step::Taken => self.taking.get(&ready.activity).map(|t| &t.4),
+            _ => None,
+        };
+        let into = replica::pose::Frame {
+            node: ready.activity,
+            slot: Some(sim::activity::carry::SLOT),
+        };
+        let load = ready.effects.iter().find_map(|e| match &e.body {
+            Body::Transfer(TransferRec::Leave { node, pose, .. }) if pose.frame == into => {
+                Some((*node, (pose.position, pose.orientation)))
+            }
+            _ => None,
+        });
+        let (Some(sides), Some((load, held))) = (sides, load) else {
+            return Ok(());
+        };
+        let Some(n) = tree.handle(load).and_then(|h| tree.node(h)) else {
+            return Ok(());
+        };
+        let holds = self.holds_for(ready.activity, n.kind().as_str(), held, sides)?;
+        let carriers = holds.iter().map(|h| (h.body, h.needs()));
+        hands_free(c, tree, &self.rules, load, carriers)
+    }
+
+    /// Nothing is written into a hand that a crew's load has (#8800, [`sim::slots::hands::still_off_load`]).
+    pub fn still_off_load(&self, c: &Controller, tree: &Tree, effects: &[Effect]) -> R<()> {
+        sim::slots::hands::still_off_load(c, tree, &self.rules, effects)
     }
 
     /// A prepared lift is still the crew's own just before its commit (#7128): a member may have left, cancelling

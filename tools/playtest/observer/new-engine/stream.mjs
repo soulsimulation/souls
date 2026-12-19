@@ -77,7 +77,7 @@ export async function tapLinks(pkg) {
 
 let n = 0;
 /** A fresh viewer from now on, of `world`'s stream or of the `stream` address given. Resolves once its worker is started. */
-export async function streamViewer({ world = null, stream = null, pkg = REPLICA_PKG }) {
+export async function streamViewer({ world = null, stream = null, pkg = REPLICA_PKG, onPart = null }) {
   hookOnce(pkg);
   await tapLinks(pkg);
   // a stream's address given (a world's old page names it, as soul.game's does), else the world's advert
@@ -86,7 +86,7 @@ export async function streamViewer({ world = null, stream = null, pkg = REPLICA_
       ?? JSON.parse(readFileSync(join(world.dir, 'world/views/world.json'), 'utf8'));
     stream = streamUrl(world.page, advert);
   }
-  const v = { stream, nodes: new Map(), parts: 0, saidRecs: [], errors: [], played: null };
+  const v = { stream, nodes: new Map(), parts: 0, saidRecs: [], errors: [], played: null, pointer: null, copies: 0 };
   const self = {
     onmessage: null,
     postMessage: (m) => {
@@ -95,7 +95,9 @@ export async function streamViewer({ world = null, stream = null, pkg = REPLICA_
         for (const id of m.p.removed) v.nodes.delete(id);
         for (const node of m.p.nodes) v.nodes.set(node.id, node);
         for (const s of m.p.said ?? []) v.saidRecs.push({ ...s, speaker: s.speaker, seenAt: Date.now() });
-      } else if (m.t === 'snapshot') { for (const id of m.s.removed) v.nodes.delete(id); for (const node of m.s.nodes) v.nodes.set(node.id, node); }
+        onPart?.(v);
+      } else if (m.t === 'snapshot') { v.copies++; for (const id of m.s.removed) v.nodes.delete(id); for (const node of m.s.nodes) v.nodes.set(node.id, node); }
+      else if (m.t === 'pointer') v.pointer = m.p;
       else if (m.t === 'error') v.errors.push(m.message);
     },
   };

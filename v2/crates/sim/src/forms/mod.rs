@@ -799,7 +799,8 @@ fn moves_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bo
 /// unlink of the actor's own, or the actor left where it stands (`here`). It holds at most the slot the body is in,
 /// never the whole thing. An unlink that passes the actor's link on (`to`, #6485: a leaver's turn) counts: it writes
 /// one link of the thing's to another member, and holding the whole thing for it would let a leave wait on another run.
-/// So does a removal of what the actor itself holds of a kind (#8219: a hand of cards laid down as its player leaves).
+/// So does a removal of what the actor itself holds of a kind (#8219: a hand of cards laid down as its player leaves),
+/// and the amount it gives back to the thing first (#8854).
 fn rise_out_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bool {
     use form_runner::Effect as E;
     !long
@@ -812,6 +813,7 @@ fn rise_out_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) ->
                     | E::Unlink { all: false, .. }
                     | E::Here
                     | E::RemoveHeld { .. }
+                    | E::TransferHeld { .. }
             )
         })
 }
@@ -2630,6 +2632,12 @@ impl Forms {
         args: &form_runner::Args,
     ) -> Result<(), Refusal> {
         other_slots(w, &self.slots_of, body, entry, form, args)
+    }
+
+    /// The amount fields of every kind loaded ([`Forms::kinds`]), which a leave the world writes for a Soul reads
+    /// ([`leave_links`], #8854).
+    pub fn amounts(&self) -> &amounts::Limits {
+        &self.limits
     }
 
     /// The amount fields of `kinds` (K3's, with their least and capacity), which F4's transfers read, and every

@@ -6,7 +6,7 @@ import overlays from './mesh-floor-overlays.json' with {type:'json'};
 
 test('content-addressed floor supplements survive pinned-definition reloads and respect authored overrides', () => {
   const w = new WorldModel({constants:{extent:1000,ground:'land'},seed:'mesh-floors'}); w.library=coreLibrary();
-  assert.equal(Object.keys(overlays.assets).length,9,'current, legacy and fidelity shipped meshes');
+  assert.equal(Object.keys(overlays.assets).length,10,'current, legacy and fidelity shipped meshes');
   for (const [hash, entry] of Object.entries(overlays.assets)) {
     const base=w.def(`${entry.name}@${entry.name.endsWith('west-racks')?1:2}`)!; assert.ok(base,entry.name);
     assert.equal(base.make.kind,'mesh');
@@ -33,6 +33,13 @@ test('the live fidelity Chiba variant has exactly the extracted core geometry', 
   const core=assets['4b5e4508f40b98c7d30c5d7c4a45564bf09541032122104eef6c60ca209057be'];
   const live=assets['99d5c2f524280ef10ca5ef88e9095434ff30a177d42bc67ff5e8d451836e89af'];
   assert.equal(live.geometryHash,core.geometryHash);assert.deepEqual(live.surfaces,core.surfaces);
+});
+
+test('Chiba without the projector table\'s cloth (#8819) stands on exactly the same floors and stairs', () => {
+  const assets=overlays.assets as Record<string,{geometryHash:string;surfaces:unknown;links?:unknown}>;
+  const was=assets['99d5c2f524280ef10ca5ef88e9095434ff30a177d42bc67ff5e8d451836e89af'],now=assets['06f3c2538553c1262646a1707908d6f2c0ed0d9899bd47862e641a8771699558'];
+  assert.notEqual(now.geometryHash,was.geometryHash,'a mesh less');
+  assert.deepEqual(now.surfaces,was.surfaces);assert.deepEqual(now.links,was.links);
 });
 
 test('compact runtime data reconstructs every extracted surface and link exactly', () => {

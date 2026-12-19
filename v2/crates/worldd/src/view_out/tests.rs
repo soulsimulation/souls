@@ -6680,6 +6680,173 @@ fn a_quiet_pointer_is_not_a_part_named_and_a_rollovers_part_is_one() {
     fs::remove_dir_all(&d).unwrap();
 }
 
+/// Record `r` of a world that stands still between its records: the node made, then a field set to `r`, at world time
+/// `at`.
+fn still_record(h: &Header, r: u64, at: i64) -> Vec<u8> {
+    let body = Id::new(Scope([74; 16]), 1).unwrap();
+    let mut effect = if r == 0 {
+        w3e_create(h, 0, body, h.zone, Audience::Everyone)
+    } else {
+        w3e_effect(
+            r,
+            body,
+            Audience::Everyone,
+            Body::Changes(vec![ChangeRec {
+                change: set(body, 40, Value::Uint(r)),
+                rest: Rest::new(),
+            }]),
+        )
+    };
+    effect.envelope.at = at;
+    w3e_packet(h, vec![effect])
+}
+
+/// The steps the part writer's thread has not done, the one at hand included.
+fn undone<S>(w: &PublicWriter<S>) -> u64 {
+    let files = w.files.as_ref().expect("a part writer's thread");
+    files.undone.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// #8092: on a disk whose sync takes longer than a still world's pointers are apart, they never queue ahead of the next
+/// part. Six still seconds, an idle every 20 ms as the stream's thread makes them: at most the one step at hand is ever
+/// undone, so the part after them waits for that one alone. Counted in steps, not seconds: a faster or a slower machine
+/// only has fewer to count. Before, 59 of them were written ahead of the part, 220 ms each.
+#[test]
+fn a_still_spell_on_a_slow_disk_never_queues_ahead_of_the_next_part() {
+    let real = 1_000_000_000_000;
+    let h = header();
+    let d = scratch("still-slow-disk");
+    let store = directoryd::directory::store::Memory::default();
+    let (mut out, _) = named_writer(&d, &store, &h, real);
+    // A sync on this disk takes its time, and is not a step of a test's clock.
+    super::io::TEST_WALL.set(None);
+    super::io::SLOW_SYNC_MS.set(220);
+    out.write_beside().unwrap();
+    out.push(0, &still_record(&h, 0, 0)).unwrap();
+    out.idle(real + 600_000).unwrap();
+    assert_eq!(out.public_player().next(), 1, "the first part is cut");
+    out.wait_written().unwrap();
+    let mut most = 0;
+    for ms in (600..6_600).step_by(20) {
+        out.idle(real + ms * 1_000).unwrap();
+        most = most.max(undone(&out));
+    }
+    // A body moves: its half second is cut behind at most the step at hand.
+    out.push(1, &still_record(&h, 1, 6_550_000)).unwrap();
+    out.idle(real + 7_200_000).unwrap();
+    assert_eq!(out.public_player().next(), 2, "the next part is cut");
+    let ahead = undone(&out).saturating_sub(1);
+    println!("steps undone at most in the still spell: {most}; ahead of the part: {ahead}");
+    assert!(most <= 1, "{most} steps undone in a still spell");
+    assert!(ahead <= 1, "the part waits behind {ahead} steps");
+    out.wait_written().unwrap();
+    let shown =
+        |out: &PublicWriter<_>| Pointer::read(&fs::read(out.dir.join(POINTER)).unwrap()).unwrap();
+    assert_eq!(shown(&out).newest, Some(1), "the part is named");
+    // The world is still again: the first idle after the writer is done says so, up to then.
+    assert!(out.quiet_now(real + 9_100_000).unwrap());
+    // Going to sleep, its pointer is made though the writer is at the one before.
+    out.sleep(real + 9_200_000, None).unwrap();
+    assert_eq!(shown(&out).quiet_until, Some(9_100_000));
+    drop(out);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// #8092: a disk that keeps up sees no change: a still minute's pointers are one each 100 ms of world time, as before.
+#[test]
+fn a_still_minute_on_a_disk_that_keeps_up_has_every_pointer() {
+    let real = 1_000_000_000_000;
+    let h = header();
+    let d = scratch("still-fast-disk");
+    let store = directoryd::directory::store::Memory::default();
+    let (mut out, _) = named_writer(&d, &store, &h, real);
+    out.write_beside().unwrap();
+    out.push(0, &still_record(&h, 0, 0)).unwrap();
+    out.idle(real + 600_000).unwrap();
+    let mut made = 0;
+    for ms in (620..=60_600).step_by(20) {
+        // The disk has done what it was given 20 ms ago.
+        out.wait_written().unwrap();
+        made += u64::from(out.quiet_now(real + ms * 1_000).unwrap());
+    }
+    assert_eq!(made, 600);
+    drop(out);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// #8092: what a viewer reads never goes back, on a slow disk, through still spells, parts and generation changes: the
+/// generation, its newest part and how far the world is told of only go on, and what the pointer names is on the disk.
+/// After a restart the generation and its newest part are no older, and the first still pointer is past the last.
+#[test]
+fn a_pointer_never_goes_back_on_a_slow_disk() {
+    let real = 1_000_000_000_000;
+    let h = header();
+    let d = scratch("still-no-return");
+    let store = directoryd::directory::store::Memory::default();
+    let (mut out, _) = named_writer(&d, &store, &h, real);
+    out.generation_parts = 3;
+    super::io::TEST_WALL.set(None);
+    super::io::SLOW_SYNC_MS.set(3);
+    out.write_beside().unwrap();
+    let mut generations: Vec<Vec<u8>> = Vec::new();
+    let mut last = (0, None, i64::MIN);
+    let mut look = |out: &PublicWriter<_>, through: bool, at: &str| {
+        let Ok(bytes) = fs::read(out.dir.join(POINTER)) else {
+            return;
+        };
+        let p = Pointer::read(&bytes).unwrap();
+        let Some(Value::Bytes(id)) = object_map(&bytes).unwrap().remove(&8) else {
+            panic!("{at}: no generation");
+        };
+        let g = generations
+            .iter()
+            .position(|x| *x == id)
+            .unwrap_or_else(|| {
+                generations.push(id);
+                generations.len() - 1
+            });
+        let to = p.newest_to.max(p.quiet_until).unwrap_or(i64::MIN);
+        assert!(
+            (g, p.newest) >= (last.0, last.1),
+            "{at}: {g} {:?} after {last:?}",
+            p.newest
+        );
+        assert!(
+            !through || to >= last.2,
+            "{at}: told to {to} after {last:?}"
+        );
+        beside_shown_is_written(&out.dir, at);
+        last = (g, p.newest, to.max(last.2));
+    };
+    // A move every 1.3 s of a world otherwise still, for 13 s.
+    let mut r = 0;
+    for ms in (0..13_000).step_by(20) {
+        if ms == r * 1_300 {
+            // The writer has caught up before each move, so no part's pointer goes unseen.
+            out.wait_written().unwrap();
+            look(&out, true, &format!("before the move at {ms} ms"));
+            out.push(r as u64, &still_record(&h, r as u64, ms * 1_000))
+                .unwrap();
+            r += 1;
+        }
+        out.idle(real + ms * 1_000).unwrap();
+        look(&out, true, &format!("{ms} ms"));
+    }
+    out.wait_written().unwrap();
+    look(&out, true, "written");
+    drop(out);
+    let (mut again, _) = named_writer(&d, &store, &h, real);
+    super::io::TEST_WALL.set(None);
+    again.write_beside().unwrap();
+    look(&again, false, "started again");
+    assert!(again.quiet_now(real + 14_000_000).unwrap());
+    again.wait_written().unwrap();
+    look(&again, true, "still after the restart");
+    assert!(generations.len() >= 3, "{} generations", generations.len());
+    drop(again);
+    fs::remove_dir_all(&d).unwrap();
+}
+
 /// A kill anywhere in the part writer's work (before any of its files is named, between a part's recovery objects,
 /// its head, its files and its pointer, inside a rollover) loses nothing it acknowledged: the records it said were in
 /// published parts ([`PublicWriter::durable_cursor`]) are in what a restart recovers from the disk, and once the

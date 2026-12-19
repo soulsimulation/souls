@@ -1410,7 +1410,20 @@ function form(f, path, ctx, err) {
     else if (e.change === 'transfer') {
       only(e, ['change', 'field', 'from', 'into', 'into_field', 'amount', 'event'], p, err);
       if (ctx.state[e.field]?.type !== 'int') err(`${p}.field`, 'names an int state field of this kind; both ends move that field');
-      for (const k of ['from', 'into']) { if (isArg(e[k])) arg(e[k], `${p}.${k}`, ['thing']); else if (e[k] !== 'this') err(`${p}.${k}`, '"this", or a thing argument'); }
+      // #8854: `{"held": <kind>}`, out of what the actor holds of a kind, into this thing. A leave (a form that takes the
+      // actor out of one role) holding none moves nothing; any other form says it needs one held, so that holding none
+      // is refused in words before anything is done.
+      const held = isObj(e.from) && 'held' in e.from;
+      if (held) {
+        only(e.from, ['held'], `${p}.from`, err);
+        if (!(typeof e.from.held === 'string' && KIND.test(e.from.held))) err(`${p}.from.held`, 'a kind, "namespace:name": the amount comes out of what the actor holds of it');
+        if (e.into !== 'this' || 'into_field' in e) err(`${p}.into`, '"this", the same field: an amount out of what the actor holds lands on this thing');
+        const leaves = f.effects.filter(x => isObj(x) && x.change === 'unlink' && x.from === 'actor' && x.link in ctx.roles).length === 1;
+        const needs = Array.isArray(f.needs) ? f.needs : [];
+        if (!leaves && !needs.some(n => isObj(n) && n.need === 'hand' && n.holds === e.from.held)) err(`${p}.from`, `a form that is no leave needs {"need": "hand", "holds": "${e.from.held}"}, so that holding none is refused with a reason`);
+        if (needs.some(n => isObj(n) && (n.need === 'room' || n.need === 'enough' || n.after_moves === true))) err(`${p}.from`, 'room, enough and after_moves do not count what the actor holds of a kind: take the thing as an argument ("in": "held") to need them');
+      }
+      for (const k of held ? ['into'] : ['from', 'into']) { if (isArg(e[k])) arg(e[k], `${p}.${k}`, ['thing']); else if (e[k] !== 'this') err(`${p}.${k}`, '"this", or a thing argument'); }
       // `into_field`: between two fields of this one thing (a portion moved from a stock into a well), one unit.
       const lands = 'into_field' in e ? e.into_field : e.field;
       if ('into_field' in e) {

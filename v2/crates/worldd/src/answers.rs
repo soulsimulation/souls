@@ -1937,6 +1937,9 @@ struct Clock {
     places_followed: usize,
     /// Whether the places of the things carried as the world opened were taken back (#8726, [`Clock::places_follow`]).
     carried_read: bool,
+    /// #8794: the things whose places an edit registered since [`Clock::places_follow`] last ran, for it to judge
+    /// where somebody can stand to take them.
+    places_edited: BTreeSet<Id>,
     bodies: Option<Bodies>,
     /// Move intents taken since the last tick, committed at the next (I4b).
     moving: Vec<(Id, Asked)>,
@@ -4267,7 +4270,13 @@ impl Clock {
             }
             let done = checked.and_then(|(c, maps)| {
                 crate::setdown::still_held(self.replica.tree(), &c)?;
-                crate::setdown::still_near(self.replica.tree(), self.bodies.as_ref(), &c)?;
+                crate::setdown::still_near(
+                    self.replica.tree(),
+                    &self.boot,
+                    self.bodies.as_ref(),
+                    &c,
+                    now,
+                )?;
                 let bodies = match &self.bodies {
                     Some(b) => buildsafe::judged(c.souls, &buildsafe::moving(b)),
                     None => c.souls,
@@ -4638,6 +4647,19 @@ impl Clock {
                 }
                 checked = Err(reason.into());
             }
+            // #8800: a carrier may have taken something up since the lift's check.
+            if let (Some(engine), Some(b)) = (&self.engine, &self.bodies)
+                && let Some(full) = members.iter().find_map(|m| {
+                    engine
+                        .hands_current(&b.runner.controller, self.replica.tree(), m)
+                        .err()
+                })
+            {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                }
+                checked = Err(full.into());
+            }
             // #8725: a body may have taken a place of what a crew lifts or takes since its check: refused by that name,
             // also where the guard above saw it, so the refusal says the way out.
             let crew: Vec<Id> = members
@@ -4823,15 +4845,20 @@ impl Clock {
     /// Asked after the tick's set-downs and crews' parts, before its forms and moves start, and again before the tick's
     /// parts are frozen, so no later tick reads a place where its thing stood before. A part that moves no thing with
     /// places costs one lookup for each node under what it moved.
+    ///
+    /// #8794: and a place nobody can stand at to take it is no longer offered, and is again once somebody can: those of
+    /// the things moved or edited, and those by ground a commit cut again ([`crate::edit_places::judge_ground`]).
     fn places_follow(&mut self) {
         let from = std::mem::replace(&mut self.places_followed, self.parts.len());
         let Some(b) = self.bodies.as_mut() else {
             return;
         };
-        if !std::mem::replace(&mut self.carried_read, true) {
+        let first = !std::mem::replace(&mut self.carried_read, true);
+        if first {
             // The world's first tick, its start's own writes in the tree: what a hand or a crew held as it closed.
             crate::edit_places::withhold_carried(&mut b.slots, self.replica.tree(), b.town.ground);
         }
+        let edited = std::mem::take(&mut self.places_edited);
         let mut moved = BTreeSet::new();
         for part in self.parts.iter().skip(from) {
             for e in &part.effects {
@@ -4850,18 +4877,32 @@ impl Clock {
             }
         }
         // #8726: a thing that moved while its places could not follow is read again once they can.
-        if moved.is_empty() && b.slots.to_read_again(&b.runner.controller).is_empty() {
+        let follow = !moved.is_empty() || !b.slots.to_read_again(&b.runner.controller).is_empty();
+        if !follow && !first && edited.is_empty() && !b.town.was_recut() {
             return;
         }
         let tree = self.replica.tree();
-        let again = crate::edit_places::follow(
+        let mut again = BTreeSet::new();
+        if follow {
+            again = crate::edit_places::follow(
+                &mut b.slots,
+                &mut b.town,
+                &b.runner.controller,
+                tree,
+                &self.boot,
+                &moved,
+            );
+        }
+        let judged = again.union(&edited).copied().collect();
+        again.extend(crate::edit_places::judge_ground(
             &mut b.slots,
             &mut b.town,
             &b.runner.controller,
             tree,
             &self.boot,
-            &moved,
-        );
+            &judged,
+            first,
+        ));
         if again.is_empty() {
             return;
         }
@@ -5233,6 +5274,7 @@ impl Clock {
                     }
                     // #7688: the places the edit touched, and those near ground it cut again, judged again off the
                     // clock (handed to the checker after `committed` below, which its town installs first).
+                    self.places_edited.extend(replaced.iter().copied());
                     let mut touched = replaced;
                     touched.extend(c.part.effects.iter().map(|e| e.envelope.node));
                     self.unsealed = true;
@@ -6052,7 +6094,7 @@ impl Clock {
         let mut leaving = Vec::new();
         if let Some(body) = self.life.as_ref().and_then(|l| l.life.body_of(soul)) {
             node = body;
-            held = self.held(body);
+            held = self.held(body, now);
             // A form's run on the body is left first, while the body is still the controller's.
             self.forms
                 .leave(self.replica.tree(), self.bodies.as_mut(), body, None, now);
@@ -6185,8 +6227,12 @@ impl Clock {
     }
 
     /// What `body` holds (its node's children) and, for each, its pose set down on the node the body stands on,
-    /// where it stands (C3: a leave never takes a thing out of the world with the body).
-    fn held(&self, body: Id) -> Vec<(Id, Pose)> {
+    /// where it is this tick (C3: a leave never takes a thing out of the world with the body). The body's place is the
+    /// controller's, read by the one function that knows it, so one in a slot is at the slot's point and one on a rise
+    /// at the rise's height (#8813); the tree's only when the controller has none in a frame the tree has. A slot
+    /// its thing lists no point for is at its entry's (#8827); in one whose point is not known, or that is under way
+    /// about its thing, the body counts as at the thing's middle. Never refused.
+    fn held(&self, body: Id, now: Micros) -> Vec<(Id, Pose)> {
         let tree = self.replica.tree();
         let Some(h) = tree.handle(body) else {
             return Vec::new();
@@ -6197,10 +6243,28 @@ impl Clock {
         let (Some(parent), Some(birth)) = (n.parent(), n.place()) else {
             return Vec::new();
         };
-        let at = match self.bodies.as_ref().and_then(|b| b.pose(body)) {
-            Some((on, p)) if on == parent => p,
-            _ => birth.position,
+        let told = self
+            .bodies
+            .as_ref()
+            .and_then(|b| b.runner.controller.body(body))
+            .map(|b| (b.pose.frame, b.pose.position, b.pose.support));
+        let last = Frame {
+            node: parent,
+            slot: n.slot(),
         };
+        let points = |thing, slot| crate::edit_places::point_of(tree, &self.boot, thing, slot);
+        let (on, at) = told
+            .into_iter()
+            .chain([(last, birth.position, birth.support)])
+            .find_map(|(frame, p, support)| {
+                let mut at = sim::setdown::body_on(tree, frame, p, &points, now).ok()?;
+                // On the surface below a body above it (a jump), not in the air.
+                if let Support::Surface { height, .. } = support {
+                    at.y = at.y.saturating_sub(height);
+                }
+                Some((frame.node, at))
+            })
+            .unwrap_or((parent, birth.position));
         tree.children(h)
             .unwrap_or(&[])
             .iter()
@@ -6208,13 +6272,13 @@ impl Clock {
                 let c = tree.node(c)?;
                 let pose = Pose {
                     frame: Frame {
-                        node: parent,
+                        node: on,
                         slot: None,
                     },
-                    position: Vec3::new(at.x, 0, at.z),
+                    position: at,
                     orientation: Quat::IDENTITY,
                     support: Support::Surface {
-                        surface: parent,
+                        surface: on,
                         height: 0,
                     },
                 };
@@ -7317,7 +7381,9 @@ impl Clock {
                     format!("no {kind} free in {room}{near}; {o}, or wait for one to be left")
                 }
                 None => {
-                    format!("every place to sit in {room} is held{near}: wait for one to be left")
+                    format!(
+                        "every place to sit in {room} is held, or nobody can stand at it{near}: wait for one to be left"
+                    )
                 }
             },
         )
@@ -8099,8 +8165,12 @@ impl Clock {
     /// a direct sit can commit between a take's check and its write.
     fn still_free(&self, effects: &[Effect], by: &[Id]) -> R<()> {
         self.bodies.as_ref().map_or(Ok(()), |b| {
-            b.slots
-                .still_free(&b.runner.controller, self.replica.tree(), effects, by)
+            let (c, tree) = (&b.runner.controller, self.replica.tree());
+            b.slots.still_free(c, tree, effects, by)?;
+            // #8800: nor is anything put into a hand that a crew's load has taken since.
+            self.engine
+                .as_ref()
+                .map_or(Ok(()), |e| e.still_off_load(c, tree, effects))
         })
     }
 
@@ -11433,6 +11503,7 @@ pub fn start<S: Storage + 'static>(
         parts: Vec::new(),
         places_followed: 0,
         carried_read: false,
+        places_edited: BTreeSet::new(),
         bodies: None,
         moving: Vec::new(),
         walks: BTreeMap::new(),
@@ -12326,7 +12397,7 @@ fn edit_checker(
                                 let t = town.on(&copy, ground, false);
                                 let classes = &snapshot.classes;
                                 crate::setdown::check(
-                                    &a, &copy, t, rules, mint, &bodies, classes, souls,
+                                    &a, &copy, &entries, t, rules, mint, &bodies, classes, souls,
                                 )
                             }
                             None => Err(Refusal {
@@ -12460,6 +12531,7 @@ fn edit_checker(
                                 crate::setdown::check_makes(
                                     &a,
                                     &copy,
+                                    &entries,
                                     t,
                                     rules,
                                     &made_kinds,

@@ -38,7 +38,7 @@
 // member cannot part while present (refused `still_present`). The end date is its `ends` field: its own world form
 // removes it at that time, members or not; `lapse` then releases every member first. Nothing waits for a time.
 
-import { apply, effects, parentOf, type Change, type Done, type Event, type Refused, type State, type Unknown } from './effects.ts';
+import { apply, effects, parentOf, type Change, type Done, type Event, type Refused, type State, type Unknown, rolesLeft } from './effects.ts';
 import { crossing, seesAudience, whoMay, type Audience, type Entry, type Input, type Int, type Read, type Verdict, type WhoVerdict } from './rules.ts';
 
 export const ROLE_NEEDS = Object.freeze(['required', 'replaceable', 'optional']);
@@ -211,8 +211,8 @@ export function enter(input: Input & { receipt: string }): Entered {
 export function leaving(entry: Activity, form: string): { role: string } | { bad: string } {
   const f = has(entry.forms, form) ? entry.forms![form] : undefined;
   if (!f) return { bad: 'no_such_form' };
-  const roles = (f.effects ?? []).filter((e) => e && e.change === 'unlink' && (e.from ?? 'actor') === 'actor' && has(entry.roles, e.link ?? ''));
-  return roles.length === 1 ? { role: roles[0].link! } : { bad: 'not_a_leaving_form' };
+  const roles = rolesLeft(entry, form);
+  return roles.length === 1 ? { role: roles[0] } : { bad: 'not_a_leaving_form' };
 }
 
 export type LeaveBad = { verdict: 'no'; reason: 'bad_input' | 'still_present'; detail: Record<string, unknown> };

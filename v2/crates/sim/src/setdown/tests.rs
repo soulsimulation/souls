@@ -416,7 +416,8 @@ impl Eden {
         };
         let size = self.sizes.get(&body).copied().unwrap_or(Size::Standard);
         Some(Reach {
-            from: super::body_in_root(t, frame, n.place()?.position).expect("where it is"),
+            from: super::body_in_root(t, frame, n.place()?.position, &|_, _| None, 0)
+                .expect("where it is"),
             um: NEAR + size.reach_more_mm() * 1000,
             size,
         })
@@ -1131,6 +1132,44 @@ fn two_things_made_here_on_one_tree_take_two_places() {
             "a piece under its maker"
         );
     }
+}
+
+/// #8827: a body in a slot its thing lists no point for is where the entry's point puts it; with none there either, its
+/// place is not known and it is told to stand up first, never taken to be at the thing's origin.
+#[test]
+fn i8827_a_body_in_a_slot_with_no_point_is_placed_by_the_entry_or_refused_in_words() {
+    let e = built();
+    let frame = Frame {
+        node: e.ground,
+        slot: Some(3),
+    };
+    let t = &e.town.tree;
+    let off = Vec3::new(10, 0, 20);
+    let given = super::body_in_root(
+        t,
+        frame,
+        off,
+        &|_, n| {
+            (n == 3).then_some(super::Given {
+                at: Vec3::new(1_000, 500, 2_000),
+                stand: Vec3::ZERO,
+            })
+        },
+        0,
+    );
+    let free = Frame {
+        slot: None,
+        ..frame
+    };
+    let there = super::body_in_root(t, free, Vec3::new(1_010, 500, 2_020), &|_, _| None, 0);
+    assert_eq!(given.expect("the entry's"), there.expect("on the ground"));
+    let r = super::body_in_root(t, frame, off, &|_, _| None, 0).expect_err("no point anywhere");
+    assert_eq!(r.name, "setdown.frame");
+    assert!(
+        r.detail.contains("stand up, then ask again"),
+        "{}",
+        r.detail
+    );
 }
 
 /// #6493: one turned thing anywhere in the world whose boxes cannot be read (a field-12 row of three numbers) never

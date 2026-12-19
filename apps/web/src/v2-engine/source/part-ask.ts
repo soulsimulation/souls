@@ -25,6 +25,10 @@ export const MOVING = 3;
 /** This many asks answered "not there" with no part there at its first ask between them, more than one late part can
  *  have: the world's pace or this machine's clock has moved, and the lag is learned again from the pointer. */
 export const SHIFTED = 8;
+/** #8096: at what may be the end of a generation the origin's own pointer is asked for, in place of a part that may never be
+ *  written: this share of a part's length before that part would be due, anywhere between the two. The world names the new
+ *  generation just after the old one's last part, and the viewers of a world, who all meet it at once, are spread by it. */
+export const LOOK_FROM = 0.9, LOOK_TO = 0.5;
 
 /** `ms` a fifth less to a fifth more. */
 export const varied = (ms: number, random: () => number = Math.random): number => ms * (0.8 + 0.4 * random());
@@ -36,6 +40,9 @@ export class PartAsk {
   asked = 0;
   early = 0;
   fallbacks = 0;
+  /** #8096: reads of the origin's pointer, and generations whose first part was played over LATE_MS after it was due. */
+  looks = 0;
+  lateTurns = 0;
   /** The last part asked for came: the pointer is then needed only for what it alone says. */
   going = false;
   private lag: number | null = null;
@@ -49,10 +56,16 @@ export class PartAsk {
   private again = 0;
   /** No ask until the pointer names a new part. */
   private stopped = false;
+  /** #8096: the part in whose place the origin's pointer is asked for, when, and how often it was; and the last part that was settled so. */
+  private look: { n: number; at: number; tries: number } | null = null;
+  private settled = -1;
   private off = false;
   private readonly random: () => number;
   private readonly find: number;
   constructor(random: () => number = Math.random, find = FIND_MS) { this.random = random; this.find = find; }
+
+  /** The lag it asks with, ms. */
+  lagNow(): number { return this.lag ?? 0; }
 
   private least(): number { return Math.min(...this.lags); }
   /** How long ago `p`'s newest part ended, ms, by the anchor less this page's own lag: a machine whose clock is wrong by
@@ -74,7 +87,29 @@ export class PartAsk {
   }
 
   /** The page is in a new generation, whose parts are numbered from 0: the lag holds, the part asked for does not. */
-  crossed(): void { this.tries = 0; this.stopped = false; }
+  crossed(): void { this.tries = 0; this.stopped = false; this.look = null; this.settled = -1; }
+
+  /** #8096: when to ask for the origin's pointer (wall ms) in place of part `n`, the one after `p`'s newest, due at `due`;
+   *  null: ask for the part. `count`: how many parts the generation before this one had, which the pointer says. This one
+   *  most likely ends there too. Only there: no part is asked for or played while that pointer is read, and a part that is
+   *  late anywhere else is a late part. */
+  lookAt(p: AskPointer, n: number, count: number | undefined, due: number): number | null {
+    if (this.settled === n) return null;
+    if (this.look?.n === n) return this.look.at;
+    if (n === count && !this.tries) this.look = { n, at: due - p.period / 1000 * (LOOK_TO + (LOOK_FROM - LOOK_TO) * this.random()), tries: 0 };
+    return this.look?.n === n ? this.look.at : null;
+  }
+
+  /** The origin's pointer names the generation still. If it names every part before `n`, this is not
+   *  the generation's end and `n` is asked for as any other; else the pointer has not been written since the last part, and
+   *  is asked for again. */
+  looked(n: number, newest: number, now: number): void {
+    const has = newest >= n - 1;
+    if (!has && this.look && this.look.tries < WAITS.length) { this.look.at = now + varied(WAITS[this.look.tries++]!, this.random); return; }
+    this.look = null;
+    this.settled = n;
+    if (!has) this.stop();
+  }
 
   /** When to ask for the part after `p`'s newest (wall ms, in the past when it is overdue); null: not by its number now. */
   at(p: AskPointer, now: number): number | null {
@@ -115,7 +150,7 @@ export class PartAsk {
   }
 
   /** No more asks until the pointer names a new part. */
-  stop(): void { this.stopped = true; this.going = false; this.tries = 0; }
+  stop(): void { this.stopped = true; this.going = false; this.tries = 0; this.look = null; }
 
   private learnAgain(): void { this.stop(); this.lag = null; this.lags = []; this.earlyRow = 0; }
 

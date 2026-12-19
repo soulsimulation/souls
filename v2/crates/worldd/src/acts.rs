@@ -3687,12 +3687,18 @@ fn more_than_unlinks(
             let only_out = effects.iter().all(|e| {
                 matches!(
                     e,
-                    E::Unlink { all: false, .. } | E::Here | E::RemoveHeld { .. }
+                    E::Unlink { all: false, .. }
+                        | E::Here
+                        | E::RemoveHeld { .. }
+                        | E::TransferHeld { .. }
                 )
             });
-            let more = effects
-                .iter()
-                .any(|e| matches!(e, E::Unlink { to: Some(_), .. } | E::RemoveHeld { .. }));
+            let more = effects.iter().any(|e| {
+                matches!(
+                    e,
+                    E::Unlink { to: Some(_), .. } | E::RemoveHeld { .. } | E::TransferHeld { .. }
+                )
+            });
             (rises && only_out && more).then_some(effects)
         })
 }
@@ -5128,6 +5134,7 @@ impl Acts {
             soul,
             body,
             &effects,
+            self.forms.amounts(),
             in_use,
             written,
             &mut self.mint,
@@ -5265,6 +5272,7 @@ impl Acts {
                 soul,
                 body,
                 &effects,
+                self.forms.amounts(),
                 &in_use,
                 &mut out,
                 &mut self.mint,
@@ -5763,6 +5771,12 @@ impl Acts {
                         // before the needs read the slot: a body, a thing private to another, an undeclared slot.
                         if let Some(e) = other_refused(tree, &self.kinds, b, body, key, *on, *s) {
                             other = Some(e);
+                        } else if let Some(e) = b
+                            .slots
+                            .ground_refused(body, *on, Some(*s))
+                            .filter(|_| b.slots.holder_in(*on, *s) != Some(body))
+                        {
+                            other = Some(e);
                         } else if b.slots.holder_in(*on, *s).is_some_and(|h| h != body) {
                             taken =
                                 Some(slot_name(tree, &self.kinds, *on, *s).unwrap_or(key.clone()));
@@ -5791,9 +5805,16 @@ impl Acts {
                     }
                     if let Some(skills::form_runner::Arg::Name(n)) = all.get(key) {
                         let slot = names.iter().position(|(m, _)| m == n).map(|i| i as u64 + 1);
-                        // Taken when every place of it is held, by others (a tent's two sleepers, E16).
-                        if slot.is_some_and(|s| {
-                            b.slots.full(*node, s) && !b.slots.holders_in(*node, s).contains(&body)
+                        // Taken when every place of it is held, by others (a tent's two sleepers, E16); refused for its
+                        // ground when nobody could stand at it to take it (#8794).
+                        if let Some(e) = slot
+                            .filter(|s| !b.slots.holders_in(*node, *s).contains(&body))
+                            .and_then(|s| b.slots.ground_refused(body, *node, Some(s)))
+                        {
+                            other = Some(e);
+                        } else if slot.is_some_and(|s| {
+                            b.slots.all_held(*node, s)
+                                && !b.slots.holders_in(*node, s).contains(&body)
                         }) {
                             taken = Some(n.clone());
                         }
@@ -5859,7 +5880,10 @@ impl Acts {
                         });
                     free.and_then(|_| b.slots.boardable_seat(*node, now).err())
                 });
-                first.get_or_insert(away.unwrap_or_else(|| none_free_refusal(&key)));
+                // #8794: or because nobody can stand at those nobody holds.
+                let why =
+                    away.or_else(|| bodies.as_deref()?.slots.ground_refused(body, *node, None));
+                first.get_or_insert(why.unwrap_or_else(|| none_free_refusal(&key)));
                 continue;
             }
             if let Some(e) = other.take() {

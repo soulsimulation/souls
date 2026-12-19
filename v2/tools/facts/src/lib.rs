@@ -26,7 +26,7 @@ use replica::effects::{Body, Change, Effect, Part, Refusal, State, texts};
 use replica::encode::{Value, encode};
 use replica::facts::{self, SECOND, Sheet};
 use replica::history::Bundle;
-use replica::history::events::Indexer;
+use replica::history::events::{ClosedKinds, Indexer};
 use replica::ids::Id;
 use replica::stream;
 use replica::views::{Key, Level, Redactions, View};
@@ -91,7 +91,7 @@ pub fn record(dir: &Path, seconds: u64) -> R<Vec<Id>> {
     );
     let mut writer = Writer::create(&dir.join("www"), &header, &key, (0, 0))?;
     let mut bundler = Bundler::new(root, kind);
-    let mut indexer = Indexer::new(redactions.clone());
+    let mut indexer = Indexer::new(redactions.clone(), ClosedKinds::default());
     let index = |objects: Vec<(String, Vec<u8>)>| -> R<()> {
         for (k, v) in objects {
             let path = dir.join(k);
@@ -110,12 +110,13 @@ pub fn record(dir: &Path, seconds: u64) -> R<Vec<Id>> {
         let parts: Vec<Vec<u8>> = queue.borrow_mut().drain(..).collect();
         for bytes in parts {
             let part = Part::read(&bytes)?;
+            let unseen = indexer.unseen(&part.effects, &before);
             for e in &part.effects {
-                index(indexer.feed(e)?)?;
                 after.apply_entry(&header, e)?;
                 view.step(&before, e, &after, &redactions)?;
                 before.apply_entry(&header, e)?;
             }
+            index(indexer.feed(&part.effects, &unseen, &after)?)?;
             let records: Vec<Value> = view.take().into_iter().map(|(_, r)| r).collect();
             if !records.is_empty() {
                 let frame = Value::Map(BTreeMap::from([(8, Value::Array(records))]));

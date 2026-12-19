@@ -19,6 +19,8 @@
 //     [--seats 6] [--kinds eden:bed,eden:sofa] [--out <table.json>] [--md <table.md>]
 //   node tools/client-eval/every-act.mjs table <table.json> --dir <its run dir> [--out <t.json>] [--md <t.md>]
 //     (judge a finished run again from its seats' command logs, after RULES changed)
+//   --add <addition.json>: the world's creator first adds those kinds and things (library-growth/addition.mjs, #8645)
+//   --requests <requests.json>: in place of the sweep, scripted Souls make those requests (library-growth/requests.mjs)
 //   SOUL_CLIENT_RELEASE=<dist>/release.json serves a client built from soulsimulation/soul (`node tools/release.mjs
 //     build --version <v> --out <dist>`) in place of the pinned one (#7282)
 //
@@ -565,7 +567,7 @@ export function markdown(rows, s = summary(rows)) {
 /** `setup({world, dir, log, env})` runs once the world is up, before any Soul pairs (a creator applying plans, #6217;
  *  `env`: the engine build's `V2_BIN` and `V2_REPLICA_PKG`, empty when V2_BIN is given); a setup that throws stops the
  *  sweep with its reason (#8722). `prefer` maps a kind to the names of its things to try first. */
-export async function run({ dir, template = TEMPLATE, seats: nSeats = 6, kinds: only = null, log = console.log, progress = null, setup = null, prefer = null }) {
+export async function run({ dir, template = TEMPLATE, seats: nSeats = 6, kinds: only = null, log = console.log, progress = null, setup = null, prefer = null, instead = null }) {
   const { startWorld, stopWorld } = await import('../playtest/arena/new-engine/world.mjs');
   const { served } = await import(pathToFileURL(join(REPO_ROOT, 'v2/client/pin.mjs')).href);
   dir = resolve(dir);
@@ -595,6 +597,7 @@ export async function run({ dir, template = TEMPLATE, seats: nSeats = 6, kinds: 
     const site = `${door.url}/w/${world.world}/`;
     for (let i = 0; i < nSeats; i++) seats.push(await pairSeat({ client: join(clientDir, 'soul.mjs'), site, directory: world.directory, dir, name: NAMES[i] }));
     log(`${seats.length} Souls paired through the pinned client`);
+    if (instead) return { ...await instead({ seats, log }), ms: Date.now() - t0, set };
     const all = await catalog(seats[0]);
     const nearest = new Map(all.map((k) => [k.kind, k.nearest ?? null]));
     const queue = all.filter((k) => (k.offers ?? []).some((o) => !NOT_ACTS.has(o)) && (!only || only.includes(k.kind)))
@@ -647,7 +650,14 @@ if (isMain(import.meta.url)) {
     if (existsSync(join(dir, 'world'))) { console.error('--dir: use a fresh folder'); process.exit(2); }
     mkdirSync(dir, { recursive: true });
     const rowsFile = join(dir, 'rows.jsonl');
-    const { rows, summary: s, ms } = await run({ dir, template: opt('template') ?? TEMPLATE, seats: Number(opt('seats') ?? 6), kinds: opt('kinds')?.split(','),
+    const setup = opt('add') ? (await import('./library-growth/addition.mjs')).adding(resolve(opt('add'))) : null;
+    if (opt('requests')) {
+      const { requesting, startsOf } = await import('./library-growth/requests.mjs'), asked = JSON.parse(readFileSync(opt('requests'), 'utf8'));
+      const r = await run({ dir, template: opt('template') ?? TEMPLATE, seats: startsOf(asked).length, setup, instead: requesting(asked, { added: !!opt('add'), sweep: { finish, judge, heldIds, catalog } }) });
+      writeFileSync(opt('out') ?? join(dir, 'requests.json'), JSON.stringify({ schema: 'souls-library-requests/1', added: !!opt('add'), ran_s: Math.round(r.ms / 1000), catalog: r.catalog, rows: r.rows }, null, 1) + '\n');
+      process.exit(0);
+    }
+    const { rows, summary: s, ms } = await run({ dir, template: opt('template') ?? TEMPLATE, seats: Number(opt('seats') ?? 6), kinds: opt('kinds')?.split(','), setup,
       progress: (r) => appendFileSync(rowsFile, JSON.stringify(r) + '\n') });
     console.log(JSON.stringify(s, null, 2));
     console.log(`ran in ${Math.round(ms / 1000)} s`);
@@ -655,7 +665,7 @@ if (isMain(import.meta.url)) {
     const client = JSON.parse(readFileSync(process.env.SOUL_CLIENT_RELEASE ?? join(REPO_ROOT, 'v2/client/release.json'), 'utf8')).version;
     write(rows, s, { commit, date: new Date().toISOString().slice(0, 10), template: opt('template') ?? TEMPLATE, client, ran_s: Math.round(ms / 1000) });
   } else {
-    console.error('usage: every-act.mjs run --dir .local/<fresh> [--template <t>] [--seats n] [--kinds a,b] [--out t.json] [--md t.md] | table <t.json> [--dir <run dir>] [--out t.json] [--md t.md]');
+    console.error('usage: every-act.mjs run --dir .local/<fresh> [--template <t>] [--seats n] [--kinds a,b] [--add a.json] [--requests r.json] [--out t.json] [--md t.md] | table <t.json> [--dir <run dir>] [--out t.json] [--md t.md]');
     process.exit(2);
   }
 }

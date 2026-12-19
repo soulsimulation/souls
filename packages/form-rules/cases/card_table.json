@@ -17,7 +17,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "yes", "read": [["t1/slot/south", 0], ["b1/hand/left", null], ["b1/hand/right", null]]}
+      "expect": {"verdict": "yes", "read": [["t1/slot/south", 0], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/field/28", 52]]}
     },
     {
       "name": "sit_in_holding_one_thing_takes_the_cards_in_the_free_hand",
@@ -35,7 +35,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "yes", "read": [["t1/slot/south", 0], ["b1/hand/left", "cup"], ["b1/hand/right", null]]}
+      "expect": {"verdict": "yes", "read": [["t1/slot/south", 0], ["b1/hand/left", "cup"], ["b1/hand/right", null], ["t1/field/28", 52]]}
     },
     {
       "name": "sit_in_with_both_hands_full_is_refused_with_a_reason",
@@ -174,7 +174,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "yes", "read": [["t1/link/2", 0]]}
+      "expect": {"verdict": "yes", "read": [["t1/link/2", 0], ["t1/field/30", 0], ["t1/field/28", 52]]}
     },
     {
       "name": "deal_while_a_turn_is_held",
@@ -197,12 +197,13 @@
         "actor": "b1",
         "nodes": {
           "t1": {"kind": "eden:card_table", "fields": {"phase": "playing", "pile": 1, "cards": 51}, "links": {"player": ["b1", "b2"], "turn": ["b1"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
-          "b1": {"hands": {"left": null, "right": null}, "links": {"soul": ["s1"]}},
-          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}}
+          "b1": {"hands": {"left": null, "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 4}}
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "yes", "read": [["t1/field/29", "playing"], ["t1/field/30", 1], ["t1/field/28", 51]]}
+      "expect": {"verdict": "yes", "read": [["t1/field/29", "playing"], ["t1/field/30", 1], ["h1/field/28", 4]]}
     },
     {
       "name": "play_a_card_with_no_round_on",
@@ -211,12 +212,13 @@
         "actor": "b1",
         "nodes": {
           "t1": {"kind": "eden:card_table", "fields": {"phase": "over", "pile": 4, "cards": 48}, "links": {"player": ["b1", "b2"], "turn": ["b1"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
-          "b1": {"hands": {"left": null, "right": null}, "links": {"soul": ["s1"]}},
-          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}}
+          "b1": {"hands": {"left": null, "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 4}}
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "phase", "found": "over", "wanted": {"is": "playing"}}, "fix": null, "says": "no_round", "read": [["t1/field/29", "over"]]}
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "phase", "found": "over", "wanted": {"is": "playing"}}, "fix": null, "read": [["t1/field/29", "over"]], "says": "no_round"}
     },
     {
       "name": "play_a_card_when_four_are_down",
@@ -225,12 +227,13 @@
         "actor": "b1",
         "nodes": {
           "t1": {"kind": "eden:card_table", "fields": {"phase": "playing", "pile": 4, "cards": 48}, "links": {"player": ["b1", "b2"], "turn": ["b1"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
-          "b1": {"hands": {"left": null, "right": null}, "links": {"soul": ["s1"]}},
-          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}}
+          "b1": {"hands": {"left": null, "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 4}}
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 1, "detail": {"field": "pile", "found": 4, "wanted": {"at_most": 3}}, "fix": null, "says": "round_down", "read": [["t1/field/29", "playing"], ["t1/field/30", 4]]}
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 1, "detail": {"field": "pile", "found": 4, "wanted": {"at_most": 3}}, "fix": null, "read": [["t1/field/29", "playing"], ["t1/field/30", 4]], "says": "round_down"}
     },
     {
       "name": "play_a_card_from_an_empty_pack",
@@ -239,12 +242,13 @@
         "actor": "b1",
         "nodes": {
           "t1": {"kind": "eden:card_table", "fields": {"phase": "playing", "pile": 2, "cards": 0}, "links": {"player": ["b1", "b2"], "turn": ["b1"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
-          "b1": {"hands": {"left": null, "right": null}, "links": {"soul": ["s1"]}},
-          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}}
+          "b1": {"hands": {"left": null, "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 4}}
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 2, "detail": {"field": "cards", "found": 0, "wanted": {"at_least": 1}}, "fix": null, "read": [["t1/field/29", "playing"], ["t1/field/30", 2], ["t1/field/28", 0]]}
+      "expect": {"verdict": "yes", "read": [["t1/field/29", "playing"], ["t1/field/30", 2], ["h1/field/28", 4]]}
     },
     {
       "name": "take_the_pile_when_four_are_down",
@@ -287,6 +291,127 @@
       },
       "asker": {"sees": ["public"]},
       "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "phase", "found": "over", "wanted": {"is": "playing"}}, "fix": {"form": "deal"}, "says": "no_round", "read": [["t1/field/29", "over"]]}
+    },
+    {
+      "name": "play_a_card_from_an_empty_hand_names_draw_a_hand",
+      "act": {"this": "t1", "form": "play_card"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "fields": {"phase": "playing", "pile": 1, "cards": 51}, "links": {"player": ["b1", "b2"], "turn": ["b1"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
+          "b1": {"hands": {"left": null, "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 0}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 2, "detail": {"node": "h1", "field": "cards", "found": 0, "wanted": {"at_least": 1}}, "fix": null, "read": [["t1/field/29", "playing"], ["t1/field/30", 1], ["h1/field/28", 0]], "says": "hand_empty"}
+    },
+    {
+      "name": "play_a_card_holding_no_hand_of_the_tables",
+      "act": {"this": "t1", "form": "play_card"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "fields": {"phase": "playing", "pile": 1, "cards": 51}, "links": {"player": ["b1", "b2"], "turn": ["b1"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
+          "b1": {"hands": {"left": null, "right": null}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "none_selected", "need": -1, "detail": {"node": "t1", "arg": "hand"}, "fix": null, "read": [["t1/field/29", "playing"], ["t1/field/30", 1]]}
+    },
+    {
+      "name": "draw_a_hand_with_an_empty_hand",
+      "act": {"this": "t1", "form": "draw_a_hand"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "fields": {"phase": "playing", "pile": 1, "cards": 40}, "links": {"player": ["b1", "b2"], "turn": ["b1"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
+          "b1": {"hands": {"left": null, "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 0}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "yes", "read": [["h1/field/28", 0], ["t1/field/28", 40]]}
+    },
+    {
+      "name": "draw_a_hand_still_holding_cards",
+      "act": {"this": "t1", "form": "draw_a_hand"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "fields": {"phase": "playing", "pile": 1, "cards": 40}, "links": {"player": ["b1", "b2"], "turn": ["b1"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
+          "b1": {"hands": {"left": null, "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 1}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"node": "h1", "field": "cards", "found": 1, "wanted": {"at_most": 0}}, "fix": null, "read": [["h1/field/28", 1]], "says": "hand_not_empty"}
+    },
+    {
+      "name": "draw_a_hand_from_a_pack_of_three",
+      "act": {"this": "t1", "form": "draw_a_hand"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "fields": {"phase": "playing", "pile": 1, "cards": 3}, "links": {"player": ["b1", "b2"], "turn": ["b1"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
+          "b1": {"hands": {"left": null, "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 0}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 1, "detail": {"field": "cards", "found": 3, "wanted": {"at_least": 5}}, "fix": null, "read": [["h1/field/28", 0], ["t1/field/28", 3]], "says": "pack_short"}
+    },
+    {
+      "name": "sit_in_with_three_cards_in_the_pack",
+      "act": {"this": "t1", "form": "sit_in", "args": {"seat": "south"}},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "links": {"player": ["b2"]}, "slots": {"north": ["b2"]}, "fields": {"cards": 3}},
+          "b1": {"hands": {"left": null, "right": null}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "b3": {"hands": {"left": null, "right": null}, "links": {"soul": ["s3"]}},
+          "b4": {"hands": {"left": null, "right": null}, "links": {"soul": ["s4"]}},
+          "b5": {"hands": {"left": null, "right": null}, "links": {"soul": ["s5"]}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 2, "detail": {"field": "cards", "found": 3, "wanted": {"at_least": 5}}, "fix": {"form": "give_back"}, "read": [["t1/slot/south", 0], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/field/28", 3]], "says": "pack_short"}
+    },
+    {
+      "name": "deal_a_pile_the_pack_has_no_room_for",
+      "act": {"this": "t1", "form": "deal"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "fields": {"phase": "over", "pile": 4, "cards": 52}, "links": {"player": ["b1", "b2"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
+          "b1": {"hands": {"left": null, "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 3}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "no_room", "need": 1, "detail": {"node": "t1", "field": "cards", "room": 0, "amount": 4}, "fix": null, "read": [["t1/link/2", 0], ["t1/field/30", 4], ["t1/field/28", 52]], "says": "pack_full"}
+    },
+    {
+      "name": "deal_with_a_full_pack_and_no_pile",
+      "act": {"this": "t1", "form": "deal"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "fields": {"phase": "over", "pile": 0, "cards": 52}, "links": {"player": ["b1", "b2"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
+          "b1": {"hands": {"left": null, "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 3}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "yes", "read": [["t1/link/2", 0], ["t1/field/30", 0], ["t1/field/28", 52]]}
     }
   ]
 }

@@ -1,10 +1,11 @@
-//! Chiba on the Mars campus (`mars-fidelity-chiba@1`, 0.133). Its ground storey stands 374 mm up, more than a step,
+//! Chiba on the Mars campus (`mars-fidelity-chiba`, 0.133). Its ground storey stands 374 mm up, more than a step,
 //! and today's page stepped onto it from the terrain anywhere along its edge; the importer gives it an entrance tread
 //! of two risers along each open edge. Its four ground areas lie between partitions over a 300 mm seam the mesh floors
 //! left, which the importer closes, so the partitions' doorways join them. Its upper storey is a deck of floor pieces
 //! 150 mm apart, joined by short flights within the storey. Every piece of Chiba a body has room on is reached from
 //! the town, and a Soul on the open ground outside walks in, to both ground areas that were cut off, then up to the
-//! upper storey and across it to its far end. Needs the Mars campus's exported facts (from the repository root):
+//! upper storey and across it to its far end. The stair up the middle of the hall's tiers keeps a whole body's room
+//! with the hall furnished (#8413). Needs the Mars campus's exported facts (from the repository root):
 //! `node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-two.json --map content/worlds/mars/map.json --out .local/import-eden/mars-two.facts.json`,
 //! then `cargo test -p sim --release --test chiba -- --ignored --nocapture`.
 
@@ -14,14 +15,18 @@ use common::{arrived, dist, id, stand, walk};
 use import_eden::{F_DEF, F_LEVEL, FLOOR, Import};
 use replica::encode::Value;
 use replica::ids::Id;
-use replica::pose::Vec3;
+use replica::kinds::sizes::{Build, Size};
+use replica::pose::{Frame, Quat, Vec3};
 use replica::world_model::plain;
+use sim::ground::scene::{Solid, solids_under, within, xform_to};
+use sim::ground::{BODY_HIGH, BODY_LOW, MARGIN};
 use sim::host::Runner;
+use sim::links::{Building, Kind, Link};
 use sim::mover::Body;
 use sim::routes::{ALL, Map};
-use sim::walk::node_of;
 use sim::walk::town::Town;
-use std::collections::BTreeMap;
+use sim::walk::{World, node_of};
+use std::collections::{BTreeMap, BTreeSet};
 
 const SPEED: i64 = 1_400_000; // µm a second
 const TICK: i64 = 50_000; // µs
@@ -254,4 +259,187 @@ fn a_soul_walks_into_chiba_from_the_town_and_across_every_storey() {
         assert!(at.is_some(), "the Soul arrives at {what}");
         assert_eq!(node_of(&on), node, "on Chiba's floor for {what}");
     }
+}
+
+/// The solids a body of `reach` (mm) with its feet at `p` (µm) overlaps, by index.
+fn overlapped(solids: &[Solid], p: Vec3, reach: i64) -> Vec<usize> {
+    (0..solids.len())
+        .filter(|&k| {
+            let s = &solids[k];
+            s.y1 > p.y + BODY_LOW * 1000
+                && s.y0 < p.y + BODY_HIGH * 1000
+                && within(&s.ring, [p.x, p.z], reach * 1000)
+        })
+        .collect()
+}
+
+/// The solids a body of `reach` (mm) overlaps anywhere on `line`, sampled every 10 mm.
+fn overlapped_along(solids: &[Solid], line: &[Vec3], reach: i64) -> BTreeSet<usize> {
+    line.windows(2)
+        .flat_map(|w| {
+            let (a, b) = (w[0], w[1]);
+            let n = (dist(a, b) / 10_000).max(1);
+            (0..=n).map(move |k| {
+                let at = |u: i64, v: i64| u + (v - u) * k / n;
+                Vec3::new(at(a.x, b.x), at(a.y, b.y), at(a.z, b.z))
+            })
+        })
+        .flat_map(|p| overlapped(solids, p, reach))
+        .collect()
+}
+
+/// The flight from each level of Chiba to the next that keeps the room of a body of `size` all along its line, from
+/// level 0 up, as far as they go: the first such flight of each level; and what stood in the way of every other.
+fn clear_flights(t: &Town, thing: Id, floors: &BTreeMap<i64, Id>, size: Size) -> Vec<Link> {
+    let level = |n: Id| floors.iter().find(|(_, f)| **f == n).map(|(l, _)| *l);
+    let h = t.tree.handle(thing).unwrap();
+    let solids = solids_under(&t.tree, h, h).unwrap();
+    let b = Building::read_sized(&t.tree, thing, None, size.radius_mm()).expect("Chiba reads");
+    let mut up = Vec::new();
+    for from in 0..*floors.keys().max().unwrap() {
+        let mut clear = None;
+        for l in b.links.iter().filter(|l| l.kind == Kind::Stairs) {
+            let [Some(a), Some(b)] = l.ends else { continue };
+            if (level(a.floor), level(b.floor)) != (Some(from), Some(from + 1)) {
+                continue;
+            }
+            let met = overlapped_along(&solids, &l.line, size.radius_mm() + MARGIN);
+            if l.blocked.is_none() && met.is_empty() {
+                clear = clear.or(Some(l.clone()));
+            } else {
+                println!(
+                    "  {}: a flight {from} to {} from {:?} to {:?} (mm) is no way: {:?}, meets {:?}",
+                    size.name(),
+                    from + 1,
+                    l.line.first().map(|p| [p.x / 1000, p.z / 1000]),
+                    l.line.last().map(|p| [p.x / 1000, p.z / 1000]),
+                    l.blocked,
+                    met.iter()
+                        .map(|&k| solids[k].ring.map(|c| c.map(|v| v / 1000)))
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+        let Some(l) = clear else { break };
+        up.push(l);
+    }
+    up
+}
+
+/// The point of `floor` nearest `at` (µm, its y the floor's) a body of `build` stands at, within 1.5 m.
+fn standing(t: &Town, who: Id, floor: Id, at: Vec3, build: Build) -> Option<Body> {
+    let on = t.surfaces_for(build.size).expect("prepared").get(&floor)?;
+    let mut by: Vec<(i64, i64)> = (-30..=30)
+        .flat_map(|i| (-30..=30).map(move |j| (i * 50_000, j * 50_000)))
+        .collect();
+    by.sort_by_key(|(i, j)| i * i + j * j);
+    by.into_iter().find_map(|(i, j)| {
+        let frame = Frame {
+            node: floor,
+            slot: None,
+        };
+        let p = Vec3::new(at.x + i, at.y, at.z + j);
+        on.place_built(who, frame, p, Quat::IDENTITY, build).ok()
+    })
+}
+
+/// #8413: with the hall furnished as a new world is, the stair up the middle of the tiers keeps a whole body's room.
+/// For each size of body with ground on the tiers, every level has a flight to the next with nothing in the body's
+/// way, and the body walks from the hall's floor to each higher tier in turn and back, overlapping no solid at any
+/// tick. With the projector table across the foot of that stair, no size has a first flight.
+#[test]
+#[ignore = "needs the Mars campus's exported facts file"]
+fn a_body_of_each_size_climbs_chibas_tiers_clear_of_everything_in_the_hall() {
+    let im = mars();
+    let (thing, floors) = chiba(&im);
+    let top = *floors.keys().max().unwrap();
+    let (mut t, _) = common::town_of(im, b"souls/chiba-test/3");
+    t.prepare_classes(Size::ALL).expect("every size of body");
+    let h = t.tree.handle(thing).unwrap();
+    let solids = solids_under(&t.tree, h, h).unwrap();
+    let tier = um(nearest(&t.map, floors[&1], &|_| true, 8_400, 225));
+    let mut climbed = Vec::new();
+    for (n, size) in Size::ALL.into_iter().enumerate() {
+        let up = clear_flights(&t, thing, &floors, size);
+        println!("{}: {} of {top} flights clear", size.name(), up.len());
+        let build = Build {
+            size,
+            ..Build::STANDARD
+        };
+        let who = id(100 + n as u64);
+        // The tiers are too shallow for the larger sizes to stand on, whatever stands in the hall.
+        if standing(&t, who, floors[&1], tier, build).is_none() {
+            println!("  {} has no ground on the first tier", size.name());
+            assert!(up.is_empty(), "no flight leads where no body stands");
+            continue;
+        }
+        assert_eq!(
+            up.len() as i64,
+            top,
+            "{} has a clear flight a level",
+            size.name()
+        );
+        t.set_class(who, size);
+        // On the hall's floor at the foot of the first flight, then past the head of each flight.
+        let mut stops = vec![(0, up[0].line[0])];
+        stops.extend((1..).zip(up.iter().map(|l| *l.line.last().unwrap())));
+        stops.push(stops[0]);
+        let stops: Vec<(i64, Body)> = stops
+            .into_iter()
+            .map(|(l, p)| {
+                let b = standing(&t, who, floors[&l], p, build);
+                (
+                    l,
+                    b.unwrap_or_else(|| panic!("{} stands on level {l}", size.name())),
+                )
+            })
+            .collect();
+        let mut c = Runner::new(TICK);
+        c.controller
+            .add_built(common::humanoid(), stops[0].1, build)
+            .expect("a body at rest");
+        for (l, goal) in &stops[1..] {
+            let on = *c.controller.body(who).unwrap();
+            let began = c.ended.get(&who).map_or(0, |e| e.0);
+            let legs = t
+                .plan(&on, floors[l], goal.pose.position)
+                .unwrap_or_else(|e| {
+                    panic!("{} to level {l}: {}: {}", size.name(), e.name, e.detail)
+                });
+            let crossed: Vec<Id> = legs.iter().filter_map(|g| g.link).collect();
+            c.start(who, common::route(&legs, SPEED, TICK)).unwrap();
+            for _ in 0..12_000 {
+                if c.runs.is_empty() {
+                    break;
+                }
+                c.tick(&mut t)
+                    .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+                let at = c.controller.body(who).unwrap().pose;
+                let x = xform_to(&t.tree, t.tree.handle(at.frame.node).unwrap(), h).unwrap();
+                let p = x.point(at.position).unwrap();
+                assert_eq!(
+                    overlapped(&solids, p, size.radius_mm()),
+                    [0; 0],
+                    "{} to level {l} at {p:?}",
+                    size.name()
+                );
+            }
+            let ms = arrived(&c, who).map(|a| (a - began) / 1000);
+            println!(
+                "  {} to level {l}: {} flights, {ms:?} ms",
+                size.name(),
+                crossed.len()
+            );
+            assert!(ms.is_some(), "{} arrives on level {l}", size.name());
+            assert_eq!(node_of(c.controller.body(who).unwrap()), floors[l]);
+            let way: Vec<Id> = if *l == 0 {
+                up.iter().rev().map(|l| l.id).collect()
+            } else {
+                vec![up[*l as usize - 1].id]
+            };
+            assert_eq!(crossed, way, "{} by the clear flights alone", size.name());
+        }
+        climbed.push(size);
+    }
+    assert_eq!(climbed, [Size::Small, Size::Standard]);
 }

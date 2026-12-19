@@ -63,7 +63,8 @@
 //!     passed, with [`SETTLE_US`] more for its last records to be synced, the open stretch is written, so a burst after a
 //!     still while is on the page within the usual lag rather than waiting for the next record. With nothing open, the
 //!     pointer says the world is still up to world-now less [`SETTLE_US`] (`quiet(until)`), every [`QUIET_EVERY_US`] of
-//!     world time (the public stream's every [`PUBLIC_QUIET_EVERY_US`]); a page plays a still world to there, and no
+//!     world time (the public stream's every [`PUBLIC_QUIET_EVERY_US`], and only once its part writer has nothing
+//!     left to write, so on a slow disk none waits ahead of a part, #8092); a page plays a still world to there, and no
 //!     empty part is ever written (rule 3). A record that reaches the writer later than [`SETTLE_US`] after its world
 //!     time is still written, in its own stretch; a page that has drawn past it has missed only its motion, never its
 //!     state. The public writer, told how far the world has handed its records ([`PublicWriter::reached`]), waits for
@@ -115,7 +116,8 @@ use sim::text::Store;
 /// changes a byte written, and off (the default) it reads no clock.
 /// Where a part waits on its way out (C8): with `STREAM_TRACE=1`, a line per source record as it reaches the public
 /// writer (when, and how far behind its newest effect's world time) and per part written (its span, when its cut
-/// began and when it was written). Off (the default), it reads no clock and writes nothing.
+/// began and when it was written), and per step of the part writer's thread (its kind and bytes, when it was handed
+/// over, begun and done: #8092). Off (the default), it reads no clock and writes nothing.
 mod trace {
     pub fn on() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1963,6 +1965,21 @@ enum Op {
 }
 
 impl Op {
+    /// Its kind, for the trace.
+    fn kind(&self) -> &'static str {
+        match self {
+            Op::Part(_) => "part",
+            Op::Object(..) => "object",
+            Op::Head(..) => "head",
+            Op::Chain(..) => "chain",
+            Op::Immutable(..) => "immutable",
+            Op::TextAgain(..) => "text",
+            Op::Prune(_) => "prune",
+            Op::Pointer(..) => "pointer",
+            Op::Durable(_) => "durable",
+            Op::Done(_) => "done",
+        }
+    }
     /// The bytes it holds, for the gauge.
     fn bytes(&self) -> u64 {
         let n = match self {
@@ -2175,10 +2192,16 @@ impl Disk<'_> {
     }
 }
 
+/// A step handed to the part writer's thread: its bytes, and when, wall ms (read for the trace only, else 0).
+type Handed = (Op, u64, i64);
+
 /// The part writer's thread ([`PublicWriter::write_beside`]): its queue, the first step it refused, and the cursor of
 /// the records in published parts. Dropped, it is handed nothing more and joined once it has done what it holds.
 struct FilesThread {
-    tx: Option<std::sync::mpsc::SyncSender<(Op, u64)>>,
+    tx: Option<std::sync::mpsc::SyncSender<Handed>>,
+    /// The steps handed over and not done yet, the one it is at included ([`PublicWriter::quiet_now`]); a wait for it
+    /// ([`Op::Done`]) writes nothing and is not counted.
+    undone: Arc<std::sync::atomic::AtomicU64>,
     refused: Arc<std::sync::Mutex<Option<Refusal>>>,
     durable: Arc<std::sync::atomic::AtomicU64>,
     thread: Option<JoinHandle<()>>,
@@ -2197,16 +2220,25 @@ impl FilesThread {
         }
     }
 
+    /// Whether a step handed over is not done yet.
+    fn busy(&self) -> bool {
+        self.undone.load(Ordering::Acquire) > 0
+    }
+
     /// `op` handed to the thread, waiting while its queue is full ([`FILES_WINDOW`]).
     fn send(&self, op: Op) -> R<()> {
         self.refused()?;
         let bytes = op.bytes();
         self::io::files_queued(bytes);
+        let counted = u64::from(!matches!(op, Op::Done(_)));
+        self.undone.fetch_add(counted, Ordering::AcqRel);
+        let at = if trace::on() { trace::now_ms() } else { 0 };
         let sent = self
             .tx
             .as_ref()
-            .is_some_and(|tx| tx.send((op, bytes)).is_ok());
+            .is_some_and(|tx| tx.send((op, bytes, at)).is_ok());
         if !sent {
+            self.undone.fetch_sub(counted, Ordering::AcqRel);
             self::io::files_taken(bytes);
             return Err(fault("stream-write", "the part writer's thread is gone"));
         }
@@ -2494,7 +2526,9 @@ impl<S: ObjectStore> PublicWriter<S> {
         if self.files.is_some() {
             return Ok(());
         }
-        let (tx, rx) = std::sync::mpsc::sync_channel::<(Op, u64)>(FILES_WINDOW);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Handed>(FILES_WINDOW);
+        let undone = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let undone_w = Arc::clone(&undone);
         let spool = spool.clone();
         let text = self.text.clone();
         let shown = Arc::clone(&self.shown_wall_ms);
@@ -2527,7 +2561,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                     durable: &durable_w,
                 };
                 let mut stopped = false;
-                for (op, bytes) in rx {
+                for (op, bytes, handed) in rx {
                     self::io::files_taken(bytes);
                     if stopped {
                         // Nothing after a refused step is written; a wait is still answered.
@@ -2536,17 +2570,28 @@ impl<S: ObjectStore> PublicWriter<S> {
                         }
                         continue;
                     }
+                    let counted = u64::from(!matches!(op, Op::Done(_)));
+                    let traced = trace::on().then(|| (op.kind(), trace::now_ms()));
                     if let Err(e) = self::io::files_run(|| disk.run(op)) {
                         *refused_w
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e);
                         stopped = true;
                     }
+                    undone_w.fetch_sub(counted, Ordering::AcqRel);
+                    if let Some((kind, begun)) = traced {
+                        eprintln!(
+                            "stream-trace step {kind}, {bytes} bytes: handed at {handed} ms, begun {} ms later, done in {} ms",
+                            begun - handed,
+                            trace::now_ms() - begun
+                        );
+                    }
                 }
             })
             .map_err(io)?;
         self.files = Some(FilesThread {
             tx: Some(tx),
+            undone,
             refused,
             durable,
             thread: Some(thread),
@@ -5296,6 +5341,13 @@ impl<S: ObjectStore> PublicWriter<S> {
                 .quiet_from
                 .is_some_and(|q| quiet < q.saturating_add(PUBLIC_QUIET_EVERY_US))
         {
+            return Ok(false);
+        }
+        // #8092: none while the part writer has a step waiting or at hand. Each is synced, and on a disk whose sync takes
+        // longer than PUBLIC_QUIET_EVERY_US they queued faster than they were written, every one but the newest already
+        // out of date, and the next part waited behind them all (6 still seconds, a part 14 s late). The first idle
+        // after the writer is done makes one, up to then; a sleeping world's, its last, is always made.
+        if self.asleep.is_none() && self.files.as_ref().is_some_and(FilesThread::busy) {
             return Ok(false);
         }
         let mut lap = prof::Lap::start();
