@@ -3727,6 +3727,8 @@ mod member_shade;
 mod member_steps;
 #[path = "edit_served/member_unloaded.rs"]
 mod member_unloaded;
+#[path = "edit_served/member_wait.rs"]
+mod member_wait;
 #[path = "edit_served/put_off_surface.rs"]
 mod put_off_surface;
 #[path = "edit_served/reopened.rs"]

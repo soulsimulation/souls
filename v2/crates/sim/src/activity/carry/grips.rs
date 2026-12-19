@@ -724,6 +724,64 @@ mod tests {
         }
     }
 
+    /// #8446: the same for a crew of two at a lying load's two opposed side holds, from either direction: each
+    /// carrier is moved off where its hold is said to be ([`assign`]'s, the middle of its two authored hands), to just
+    /// inside and just beyond [`GRIP_REACH`], off its side and along it. The lift's check admits it exactly when that
+    /// hold is within reach.
+    #[test]
+    fn the_lifts_check_and_the_holds_measure_reach_to_the_same_side_hold() {
+        use crate::activity::carry::GRIP_REACH;
+        let e = json::parse(
+            r#"{"geometry":{"bounds_mm":[2600,1980,900]},"points":{
+                "low":{"role":"grip","at_mm":[-950,990,-431],"hand_offsets_mm":[[-180,0,0],[180,0,0]]},
+                "high":{"role":"grip","at_mm":[950,990,431],"hand_offsets_mm":[[-180,0,0],[180,0,0]]}}}"#,
+        )
+        .unwrap();
+        let g = grips_of(&e).unwrap();
+        let (front, back) = (id(1), id(2));
+        let far = |a: [i64; 2], b: [i64; 2]| {
+            (i128::from(a[0] - b[0]).pow(2) + i128::from(a[1] - b[1]).pow(2)).isqrt() as i64
+        };
+        for round in [false, true] {
+            let load = match round {
+                false => Load::of(&e).unwrap(),
+                true => Load::of(&e).unwrap().reversed().unwrap(),
+            };
+            let held = load.held().unwrap();
+            let h = assign(&g, &load, held, front, back, &[]).unwrap();
+            let said = |who: Id| {
+                let hold = h.iter().find(|h| h.body == who).expect("its hold");
+                let p = held.1.rotate(hold.middle()).unwrap();
+                [held.0.x + p.x, held.0.z + p.z]
+            };
+            let (fs, bs) = (said(front), said(back));
+            assert!(fs[0] > 0 && bs[0] < 0, "the front holds the hold ahead");
+            assert!(fs[1] * bs[1] < 0, "on opposite sides");
+            for (dx, dz) in [
+                (0, 0),
+                (0, 484_000),
+                (0, 699_000),
+                (0, 701_000),
+                (495_000, 494_000),
+                (496_000, 496_000),
+                (-699_000, 0),
+                (-701_000, 0),
+                (0, -1_000_000),
+            ] {
+                // Each off its own hold, the same way outward: the load's middle stays between them.
+                let out = |s: [i64; 2]| [s[0] + dx * s[0].signum(), s[1] + dz * s[1].signum()];
+                let (f, b) = (out(fs), out(bs));
+                let within = far(f, fs) <= GRIP_REACH && far(b, bs) <= GRIP_REACH;
+                let check = load.check_lift(2, f, b, [0, 0], Some([1_300_000, 0]), &g);
+                assert_eq!(
+                    check.is_ok(),
+                    within,
+                    "turned round {round}, {dx} along and {dz} across: {check:?}"
+                );
+            }
+        }
+    }
+
     /// #5067: the lift's checks ([`Load::check_lift`], [`Load::check_sides`]) and the holds ([`assign`]) measure a
     /// carrier's reach to the same place, for every load, lying or standing (a standing frame is lifted along the
     /// line its carriers stand on and laid between them). Each carrier is moved off where it holds the load, to just
