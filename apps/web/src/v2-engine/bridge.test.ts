@@ -12,6 +12,7 @@ import { Group, Quaternion, Vector3 } from 'three';
 import { groundPoses } from '../../../../mars/viewer/app/engine-view/recorded-body.ts';
 import { FloaterView } from '../../../../mars/viewer/app/engine-view/floaters.ts';
 import { readFileSync } from 'node:fs';
+import { play } from '../../../../tools/smooth/holds.mjs';
 
 /** The body's take entity: its id with the letter that gives it the v2 page's default look (take-bodies.ts). */
 const E = entityWithLook('v2_b_7', defaultLookOf('b.7'));
@@ -392,27 +393,11 @@ test('B3-4: a walker\'s chunks are made 0.3 s behind the newest part and played 
   assert.ok(steps.length > 100 && Math.max(...steps) <= speed * DT * 1.5 && Math.min(...steps) >= speed * DT * 0.5, `steps ${Math.min(...steps)}..${Math.max(...steps)} m`);
 });
 
-/** LiveWorld's live clock (LiveWorld.tsx's frame loop) at 60 frames a second over the bridge's takes, `delay` ticks
- *  behind: the frames whose played tick is held at the newest chunk's end (nothing on the page moves). */
-function heldFrames(arrivals: { at: number; m: Parameters<V2Bridge['receive']>[0] }[], delay: number): number {
-  let clock = 0, liveTick: number | null = null, last: number | null = null, held = 0, i = 0;
-  const b = new V2Bridge({ rulesVersion: 'test/1' }), now = performance.now;
-  performance.now = () => clock;
-  try {
-    for (clock = arrivals[0].at; clock <= arrivals.at(-1)!.at; clock += 1000 / 60) {
-      while (i < arrivals.length && arrivals[i].at <= clock) b.receive(arrivals[i++].m);
-      const t = b.view.takes;
-      if (!t.chunks.length) continue;
-      const step = last === null ? 0 : Math.min(0.1, (clock - last) / 1000), before = liveTick;
-      last = clock;
-      const target = t.serverTick + Math.min(2, Math.max(0, (clock - t.receivedAt) / 1000)) * 20 - delay;
-      liveTick = liveTick === null || Math.abs(target - liveTick) > 80 ? target : liveTick + step * 20 + (target - liveTick) * Math.min(1, step * 1.5);
-      liveTick = Math.max(t.chunks[0].fromTick, Math.min(t.chunks.at(-1)!.toTick, liveTick));
-      if (before !== null && clock > arrivals[0].at + 5000 && liveTick - before < step * 10 && liveTick === t.chunks.at(-1)!.toTick) held++;
-    }
-  } finally { performance.now = now; }
-  return held;
-}
+/** The frames the page holds at the newest chunk's end (nothing on it moves), played by the freeze yardstick
+ *  (tools/smooth/holds.mjs: the live clock and its target rule, 60 frames a second) `delay` ticks behind, each chunk
+ *  handed over as it is made; the first 5 s are left out. */
+const heldFrames = (arrivals: { at: number; m: Parameters<V2Bridge['receive']>[0] }[], delay: number): number =>
+  play(arrivals, { handoff: 0, delay }).filter((f) => f.held && f.at > arrivals[0].at + 5000).length;
 
 test('#5566: a part more than 0.6 s after the one before it, and a sample inside a chunk already made, are counted', () => {
   const b = new V2Bridge({ rulesVersion: 'test/1' }), now = performance.now;

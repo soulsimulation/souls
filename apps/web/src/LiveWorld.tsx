@@ -153,6 +153,7 @@ import { godPanelNow } from './god-ui/god-early.ts';
 import { buildNodes, buildTakesClicks } from './v2-engine/creator-build.ts';
 import { WorldBroadcast, openGroundScene, ridingCarrier, type WorldCameraMode, type CarrierPose } from './WorldBroadcast.ts';
 import { LiveClock } from './live-clock.ts';
+import { liveDelay, serverTickAt, stepLive } from './live-target.ts';
 // P1 phones: old worlds' captured-scene content is a lazy chunk (old-scene-kit.ts); an old world's page fetches it at once
 type OldSceneKit=typeof import('./old-scene-kit.ts');
 let oldKit:OldSceneKit|null=null,oldKitLoad:Promise<OldSceneKit>|null=null;
@@ -182,11 +183,7 @@ const dtOf = (sim: Souls) => sim.conn.welcome?.dt ?? 0.05;
 /** Server ticks per real second right now (0 while the world is paused). */
 const tpsOf = (sim: Souls) => (sim.conn.heartbeat?.paused ? 0 : (sim.conn.heartbeat?.clockRate ?? sim.conn.welcome?.clockRate ?? 1)) / dtOf(sim);
 /** Best estimate of the server's tick now, from the last chunk message. */
-function serverNow(sim: Souls): number | null {
-  const t = takesOf(sim);
-  if (!t || typeof t.serverTick !== 'number') return null;
-  return t.serverTick + Math.min(2, Math.max(0, (performance.now() - t.receivedAt) / 1000)) * tpsOf(sim);
-}
+const serverNow = (sim: Souls): number | null => serverTickAt(takesOf(sim), tpsOf(sim), performance.now());
 /** The world's tick now for a rewind: the stream's, or a later one a seek was given (`floor.current`: a moment link's,
  *  opened before the stream has reached now from its checkpoint, moment-link.ts landingNow), moved on at the world's
  *  rate. Kept only until the stream is within two minutes of it: from then on the stream's own clock is the world's.
@@ -198,10 +195,7 @@ function headNow(sim: Souls, floor: { current: { tick: number; at: number } | nu
   if (live !== null && known - live < 120 / dtOf(sim)) { floor.current = null; return live; }
   return known;
 }
-/** Live playback sits this many ticks behind the server, so the next chunk has arrived before it is needed; a source
- *  with shorter chunks says how far (`playDelay`, the v2 bridge's, B3-4). */
-const LIVE_DELAY = 30;
-const liveDelayOf = (sim: Souls) => takesOf(sim)?.playDelay ?? LIVE_DELAY;
+const liveDelayOf = (sim: Souls) => liveDelay(takesOf(sim));
 const HOUR_SECONDS = 3600;
 /** How far past a sought moment a moved world's first window reads, s (seek, below). */
 const V2_FIRST_WINDOW_S = 30;
@@ -1013,11 +1007,9 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         chunks = p.chunks; tick = p.tick;
       } else {
         chunks = liveList;
-        const target = (serverNow(s) ?? chunks.at(-1)?.toTick ?? 0) - liveDelayOf(s);
-        // live-clock.ts: by real time, not by frames (a slow frame never leaves it behind); a late chunk or a stalled
-        // frame is caught up at most MAX_RATE fast, never skipped; only far off (a hidden tab) is it one cut
-        tick = liveClock.step(real, target, tpsOf(s), chunks.length ? chunks[0].fromTick : null, chunks.at(-1)?.toTick ?? null);
-        liveProbe.tick = tick; liveProbe.target = target; liveProbe.newest = chunks.at(-1)?.toTick ?? null;
+        const at = stepLive(liveClock, real, takesOf(s), chunks, tpsOf(s), performance.now());
+        tick = at.tick;
+        liveProbe.tick = tick; liveProbe.target = at.target; liveProbe.newest = at.newest;
       }
 
       // page arrival: where the arrival waits for its people (desktop), their models download by the world's first live
