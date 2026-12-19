@@ -542,24 +542,6 @@ const REFUSED: &[(&str, &str, usize, &str)] = &[
         "every approach from the lower level to the first upper level: the south and north partitions, the \
          projector table and the box beside it stand on the lines (#8413)",
     ),
-    (
-        "Eden",
-        "eden:cottage core-cottage@3",
-        11,
-        "the flight's top corner lies on the end wall's face, half the body in the wall",
-    ),
-    (
-        "Eden",
-        "eden:lighthouse core-lighthouse@3",
-        3,
-        "each flight's arrival passes through the first block of the next flight up",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3",
-        18,
-        "each flight's arrival passes through the first block of the next flight up",
-    ),
 ];
 
 /// [`REFUSED`]'s crossings of `world`, as [`sweep`] counts them.

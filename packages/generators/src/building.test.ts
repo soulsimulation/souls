@@ -252,3 +252,44 @@ test('a door-fitted revision (#2383): only its outside ground-floor doors are ba
     assert.equal(buildingDoorFits(params, { style }, { p: [0, 0] }).length, 0, 'the old revision takes no doors');
   }
 });
+
+// #8772: a body's whole way over each flight, its feet rising evenly along the line as the engine reads it (sim::links).
+const BODY = 0.28, CLEAR = 0.06, STEP = 0.22, TALL = 1.8;
+/** The flight's line every centimetre: [x, feet, z]. */
+function feet(l: { path: [number, number][]; y0: number; y1: number }): [number, number, number][] {
+  const run = [0]; l.path.forEach((p, i) => { if (i) run.push(run[i - 1] + Math.hypot(p[0] - l.path[i - 1][0], p[1] - l.path[i - 1][1])); });
+  const total = run[run.length - 1], out: [number, number, number][] = [];
+  for (let i = 1; i < l.path.length; i++) { const n = Math.max(1, Math.ceil((run[i] - run[i - 1]) / 0.01));
+    for (let k = 0; k <= n; k++) { const u = k / n, [a, b] = [l.path[i - 1], l.path[i]]; out.push([a[0] + (b[0] - a[0]) * u, l.y0 + (l.y1 - l.y0) * (run[i - 1] + (run[i] - run[i - 1]) * u) / total, a[1] + (b[1] - a[1]) * u]); } }
+  return out;
+}
+const from = (o: LocalOBB, x: number, z: number) => { const c = Math.cos(o.yaw), s = Math.sin(o.yaw), dx = x - o.c[0], dz = z - o.c[1]; return Math.hypot(Math.max(0, Math.abs(dx * c - dz * s) - o.half[0]), Math.max(0, Math.abs(dx * s + dz * c) - o.half[1])); };
+const blocks = (b: Baked, id: string) => b.colliders.filter((o) => o.tag === `stairs:${id}`);
+
+test('spiral stairs: every block is one riser, no more than a step over the last and over the floor the flight below arrives on (#8772)', () => {
+  for (const args of [{ round: true, lantern: true }, { round: true, home: true }, { round: false }]) for (const w of [5, 6, 8]) for (const floorHeight of [2.4, 2.6, 2.8, 3, 3.4, 5]) {
+    const b = buildingPhysics({ style: 'tower', w, d: w, floors: 5, floorHeight }, args), L = buildingLayout({ style: 'tower', w, d: w, floors: 5, floorHeight }, args);
+    for (const l of b.links!) {
+      const own = blocks(b, l.id).map((o) => o.y1); assert.equal(own.length, L.stairs.find((s) => s.id === l.id)!.risers);
+      [l.y0, ...own].forEach((y, i, all) => { if (i) assert.ok(y > all[i - 1] && y - all[i - 1] <= STEP + 1e-9, `${l.id}: block ${i} rises ${(y - all[i - 1]).toFixed(3)} m`); });
+      assert.ok(Math.abs(own[own.length - 1] - l.y1) < 2e-3, 'the last block is level with the floor above');
+      // the way off the stair: what stands more than a step over the floor is no nearer than a body's room
+      const head = l.path[l.path.length - 1], next = b.links!.find((m) => m.from === l.to);
+      for (const o of next ? blocks(b, next.id) : []) if (o.y1 > l.y1 + STEP && o.y0 < l.y1 + TALL) assert.ok(from(o, head[0], head[1]) >= BODY + CLEAR, `${next!.id} stands in the landing of ${l.id}`);
+    }
+  }
+});
+
+test('straight stairs: a body keeps its room from every wall and rail all along a flight, in compact houses too (#8772)', () => {
+  let turned = 0;
+  // the sizes of Eden's eleven cottages whose flights ran into the end wall, then a sweep of compact ones
+  const sizes = [[7, 6.5, 3.4], [4.525, 4.5, 2.7], [5.887, 5.163, 2.7], [6.423, 4.5, 2.7], [5.61, 5.058, 2.7], [5.987, 5.042, 2.7], [5.65, 5, 2.7], [6.344, 6.253, 2.8], [6.542, 6.843, 2.8]];
+  for (const [w, d, floorHeight] of sizes) for (const front of ['s', 'e']) {
+    const [pw, pd] = front === 's' ? [w, d] : [d, w], b = buildingPhysics({ w: pw, d: pd, floors: 2, floorHeight, front }, { style: 'cottage', doorThings: 2 });
+    for (const l of b.links!) { turned++;
+      const hit = b.colliders.find((o) => !o.tag!.startsWith('stairs:') && feet(l).some(([x, y, z]) => o.y1 > y + STEP && o.y0 < y + TALL && from(o, x, z) < BODY + CLEAR - 1e-3));
+      assert.equal(hit, undefined, `cottage ${w} x ${d}, front ${front}: the body meets ${hit?.tag} on ${l.id}`);
+    }
+  }
+  assert.equal(turned, sizes.length * 2);
+});

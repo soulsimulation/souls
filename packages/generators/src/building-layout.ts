@@ -7,6 +7,10 @@ import { reachableFromOutside } from './reachability.ts';
 import type { Vec2 } from './types.ts';
 import { FLOOR0, SLAB, floorY, ngon, type PExt, type Plan, type Rect, type Side } from './building-plan.ts';
 
+/** How far a stair's line keeps from a wall it turns before, metres: a standard body's 0.28 m and its 0.06 m clearance,
+ *  and a little over for the rounding of a turned building. */
+const TURN_CLEAR = 0.4;
+
 export type LWall = {
   id: string; floor: number; axis: 'x' | 'z' | 'r';
   /** Endpoints on the centreline (exterior runs extended over the corners). */
@@ -229,7 +233,10 @@ export function realize(p: Plan): Layout {
     const corridorMid = (s.width / 2 + 0.03 + wallOff) / 2;
     const sideTop = upIr && corridorMid > s.width / 2 + 0.3 && corridorMid < s.width / 2 + 0.9 ? corridorMid * s.away : side;
     const arrive = roomTop >= 0.8 ? pt(top + dir * beyond) : pt(top - dir * Math.max(0.3, 0.55 - roomTop), sideTop);
-    const path = [approach, pt(bottom), pt(top), arrive];
+    // a sideways end turns on the flight itself, its line TURN_CLEAR short of the wall beyond: at the flight's very end the
+    // line lay on the wall's face, half the body in the wall (#8772)
+    const turn = (room: number) => (room < 0.8 ? Math.max(0, TURN_CLEAR - room) : 0);
+    const path = [approach, pt(bottom + dir * turn(room0)), pt(top - dir * turn(roomTop)), arrive];
     const sideways = roomTop < 0.8;
     L.stairs.push({ id: s.id, kind: 'straight', from: s.from, to: s.to, room: s.room, width: s.width, risers: s.risers, y0, y1, rect: s.rect, axis, dir, path, hole: rectPolyOf([x0 - 0.02, z0 - 0.02, x1 + 0.02, z1 + 0.02]) });
     // rails round the stairwell on the upper floor, except the arrival end and edges against a wall

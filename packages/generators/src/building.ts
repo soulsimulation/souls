@@ -128,7 +128,9 @@ export function buildingPhysics(params: Record<string, unknown>, args: Record<st
       const [x0, z0, x1, z1] = st.rect, cc = R([(x0 + x1) / 2, (z0 + z1) / 2]);
       colliders.push({ c: cc, half: [(x1 - x0) / 2, (z1 - z0) / 2], yaw: L.yaw, y0: st.y0 - FLOOR0, y1: st.y1 - 0.05, tag: `stairs:${st.id}` });
     } else if (st.c && st.r !== undefined) {
-      const segs = 8;
+      // one block to a riser, as the stair is drawn: the first block of a flight then stands no more than a step over the
+      // floor the last flight arrives on, beside its way off the stair (8 blocks a flight stood 0.33 m over it, #8772)
+      const segs = st.risers;
       for (let i = 0; i < segs; i++) {
         const a0 = st.a0! + (st.sweep! * i) / segs, a1 = st.a0! + (st.sweep! * (i + 1)) / segs, am = (a0 + a1) / 2;
         const chord = 2 * st.r * Math.sin((a1 - a0) / 2) + 0.1;

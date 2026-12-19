@@ -26,6 +26,7 @@ use replica::effects::{Actor, Body, Part, TransferRec};
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::{Id, Scope, Version};
 use replica::intents::{Intent, Target};
+use replica::pose::Vec3;
 use worldd::answers::{self, JOIN};
 
 mod world_child;
@@ -1093,6 +1094,159 @@ fn a_600_m_walk_across_eden_ends_done() {
     walked.expect("the long walk ends done");
     assert!(path > 600.0, "a walk of over 600 m: {path:.0} m");
     assert!(secs > 180.0, "longer than the old cap: {secs:.0} s");
+}
+
+/// Where body `who` stood at each tick record that moved it, from the world's log: the node it stood on and its feet.
+fn poses(dir: &Path, who: Id) -> Vec<(Id, Vec3)> {
+    let bytes = std::fs::read(dir.join("log")).unwrap();
+    let mut out = Vec::new();
+    for r in sim::log::recover(&bytes).unwrap().records {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        let Ok(Value::Map(m)) = decode(&r).map(|d| d.value) else {
+            continue;
+        };
+        if let Some(Value::Array(rows)) = m.get(&answers::BODIES) {
+            for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if id == who {
+                    out.push((pose.frame.node, pose.position));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// #8772: in a served Eden a Soul climbs a tower, the lighthouse and a cottage, each to its top floor, and comes down
+/// again, and on every flight, up and down, its body passes through nothing the building holds: each stretch of its
+/// track with the feet between two floors is read whole, as a crossing's line is (`sim::links::swept`). On the old
+/// stairs it passed through the first block of the next flight, and through the cottage's end wall.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i8772_a_soul_climbs_a_tower_the_lighthouse_and_a_cottage_through_nothing() {
+    use import_eden::{F_DEF, F_LEVEL, FLOOR};
+    use sim::ground::scene::{solids_under, xform_to};
+    use sim::links::swept::in_the_way;
+    let facts = facts_path();
+    let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
+    let (ground, lineage) = (im.nodes["ground"], im.nodes["world"].scope());
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let ids: Vec<Id> = im.nodes.values().copied().collect();
+    let town = sim::walk::town::Town::new(
+        im.tree,
+        ground,
+        sim::links::Doors::new(header, im.rules, next),
+    )
+    .expect("the town");
+    let t = &town.tree;
+    // The nearest standing point on `node` to (x, z) mm, in its frame, as a walk's `to`.
+    let near = |node: Id, x: i64, z: i64| -> Value {
+        let p = (0..town.map.counts().0 as u32)
+            .filter(|&q| town.map.patch_of(q).node == node)
+            .flat_map(|q| town.map.standing(q))
+            .min_by_key(|p| (p[0] - x).pow(2) + (p[2] - z).pow(2))
+            .expect("a standing point");
+        let um = |mm: i64| {
+            let v = mm * 1000;
+            u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
+        };
+        Value::Array(p.map(um).to_vec())
+    };
+    let (served, mut soul, dir) = serve(&facts, "69.0,26.0", "i8772", lineage);
+    soul.0
+        .set_read_timeout(Some(Duration::from_secs(900)))
+        .unwrap();
+    let mut seen = 0;
+    let mut met = Vec::new();
+    // The tower house, the harbour lighthouse and cliff-house-21, whose foot brushed a partition too: where each
+    // stands (mm) and how many flights it has.
+    for (what, def, x, z, flights) in [
+        ("the tower", "core-tower@", 69_000, 20_000, 3),
+        ("the lighthouse", "core-lighthouse@", 96_000, 188_000, 4),
+        ("the cottage", "core-cottage@", 291_267, 107_292, 1),
+    ] {
+        let thing = (ids.iter().copied())
+            .find(|&n| {
+                t.handle(n).and_then(|h| t.node(h)).is_some_and(|n| {
+                    matches!(n.fields().get(&F_DEF), Some(Value::Bytes(d)) if d.starts_with(def.as_bytes()))
+                        && n.place().is_some_and(|p| {
+                            (p.position.x / 1000 - x).abs() < 50 && (p.position.z / 1000 - z).abs() < 50
+                        })
+                })
+            })
+            .unwrap_or_else(|| panic!("{what}"));
+        let h = t.handle(thing).unwrap();
+        let mut floors: BTreeMap<u64, Id> = BTreeMap::new();
+        for &c in t.children(h).unwrap() {
+            let n = t.node(c).unwrap();
+            if let Some(Value::Uint(l)) = n.fields().get(&F_LEVEL)
+                && replica::world_model::plain(n.kind().as_str()) == FLOOR
+            {
+                floors.insert(*l, n.id());
+            }
+        }
+        let height = |f: Id| {
+            let x = xform_to(t, t.handle(f).unwrap(), h).unwrap();
+            x.point(Vec3::ZERO).unwrap().y
+        };
+        let solids = solids_under(t, h, h).unwrap();
+        let top = floors[&flights];
+        for (dir_name, node, to) in [
+            ("up", top, near(top, 0, 0)),
+            ("down", floors[&0], near(floors[&0], 0, 1_000)),
+        ] {
+            let walked = soul.act_within(
+                "eden:walk",
+                Some(node),
+                BTreeMap::from([(1, to)]),
+                900_000_000,
+            );
+            assert!(walked.is_ok(), "{what} {dir_name}: {walked:?}");
+            let track = poses(&dir, soul.1);
+            let mut line: Vec<Vec3> = Vec::new();
+            for (frame, p) in &track[seen..] {
+                if floors.values().any(|f| f == frame) {
+                    let x = xform_to(t, t.handle(*frame).unwrap(), h).unwrap();
+                    line.push(x.point(*p).unwrap());
+                }
+            }
+            seen = track.len();
+            assert_eq!(track.last().unwrap().0, node, "{what} {dir_name}: it stands there");
+            // Each flight: from the last point at one floor's height to the first at the next's.
+            let levels: Vec<i64> = floors.values().map(|f| height(*f)).collect();
+            let at = |p: &Vec3| levels.iter().position(|y| (p.y - y).abs() < 2_000);
+            let (mut last, mut climbed) = (None, 0);
+            for (k, p) in line.iter().enumerate() {
+                let Some(l) = at(p) else { continue };
+                if let Some((from, j)) = last
+                    && from != l
+                {
+                    climbed += 1;
+                    let way = in_the_way(&line[j..=k], &solids, sim::ground::HUMAN_RADIUS * 1000);
+                    println!(
+                        "{what} {dir_name}: floor {from} to {l}, {} poses, passes through {} solids",
+                        k - j + 1,
+                        way.len()
+                    );
+                    for m in way {
+                        let s = &solids[m.solid];
+                        met.push(format!(
+                            "{what} {dir_name}, floor {from} to {l}: a solid {} to {} mm high",
+                            s.y0 / 1000,
+                            s.y1 / 1000
+                        ));
+                    }
+                }
+                last = Some((l, k));
+            }
+            assert_eq!(climbed, flights, "{what} {dir_name}: every flight");
+        }
+    }
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(met.is_empty(), "the body passes through: {met:#?}");
 }
 
 /// Copies folder `from` into `to`, file by file.
