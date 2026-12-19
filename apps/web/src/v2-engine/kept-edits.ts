@@ -10,28 +10,29 @@ export type Did = 'placed' | 'moved' | 'changed' | 'removed';
 export type KeptThing = { did: Did; node: string; kind: string; parent: string | null; parentKind: string | null; closed: boolean };
 export type KeptState = 'made' | 'undone' | 'redone';
 /** An edit the world keeps: `first` the sequence of its last write's first entry, `at` when it was made and `turned`
- *  when it was last undone or redone (world µs), and how many `more` things it touched than it names. */
-export type KeptEdit = { first: number; at: number; state: KeptState; turned: number | null; things: KeptThing[]; more: number };
+ *  when it was last undone or redone (world µs), who made it and who turned it (as a grant names them: a world handed over
+ *  keeps the edits of the creator before), and how many `more` things it touched than it names. */
+export type KeptEdit = { first: number; at: number; state: KeptState; turned: number | null; by: string; turnedBy: string | null; things: KeptThing[]; more: number };
 
 const DID: readonly Did[] = ['placed', 'moved', 'changed', 'removed'];
 const STATE: readonly KeptState[] = ['made', 'undone', 'redone'];
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
-const idOf = (v: unknown) => (Array.isArray(v) && v[0] instanceof Uint8Array ? `${hex(v[0])}.${Number(v[1])}` : null);
+const idOf = (v: unknown, dot = '.') => (Array.isArray(v) && v[0] instanceof Uint8Array ? `${hex(v[0])}${dot}${Number(v[1])}` : null);
 
 /** The edits of an answer's field 4; one the page cannot read (a later world's) is left out. */
 export function readKept(v: unknown): KeptEdit[] {
   if (!Array.isArray(v)) return [];
   return v.flatMap((e): KeptEdit[] => {
     if (!(e instanceof Map) || !Array.isArray(e.get(5))) return [];
-    const state = STATE[Number(e.get(3))];
-    if (!state) return [];
+    const state = STATE[Number(e.get(3))], by = idOf(e.get(9), '-');
+    if (!state || !by) return [];
     const things = (e.get(5) as unknown[]).flatMap((t): KeptThing[] => {
       const did = t instanceof Map ? DID[Number(t.get(1)) - 1] : undefined, node = t instanceof Map ? idOf(t.get(2)) : null;
       if (!(t instanceof Map) || !did || !node) return [];
       const parent = idOf(t.get(4));
       return [{ did, node, kind: String(t.get(3)), parent, parentKind: parent ? String(t.get(5)) : null, closed: t.has(6) }];
     });
-    return [{ first: Number(e.get(1)), at: Number(e.get(2)), state, turned: e.has(4) ? Number(e.get(4)) : null, things, more: Number(e.get(6) ?? 0) }];
+    return [{ first: Number(e.get(1)), at: Number(e.get(2)), state, turned: e.has(4) ? Number(e.get(4)) : null, by, turnedBy: idOf(e.get(10), '-'), things, more: Number(e.get(6) ?? 0) }];
   });
 }
 
@@ -88,27 +89,28 @@ export function toldWords({ kept, as }: Told, nodes: ReadonlyMap<string, BuildNo
 
 /** The public list with the creator's kept edits: an edit in both is told by name, and one the public index keeps silent
  *  on is put in by its time. Only the part of time the list has read (`from`, its oldest edit's when there is an earlier
- *  page, else null) is filled, so an earlier page never comes before its turn. Newest first. */
-export function withKept(edits: readonly Edit[], kept: readonly KeptEdit[], me: string, from: number | null): (Edit & { told?: Told })[] {
-  const told = new Map<number, Told>();
+ *  page, else null) is filled, so an earlier page never comes before its turn. Each is its maker's, or of the one who turned
+ *  it: after a hand-over the creator before's are not yours. Newest first. */
+export function withKept(edits: readonly Edit[], kept: readonly KeptEdit[], from: number | null): (Edit & { told?: Told })[] {
+  const told = new Map<string, Edit & { told: Told }>();
+  const tell = (at: number, creator: string, t: Told) => told.set(`${at} ${creator}`, { at, creator, rows: [], told: t });
   for (const k of kept) {
-    told.set(k.at, { kept: k, as: 'made' });
-    if (k.turned !== null && k.state !== 'made') told.set(k.turned, { kept: k, as: k.state });
+    tell(k.at, k.by, { kept: k, as: 'made' });
+    if (k.turned !== null && k.turnedBy && k.state !== 'made') tell(k.turned, k.turnedBy, { kept: k, as: k.state });
   }
   const out: (Edit & { told?: Told })[] = edits.map((e) => {
-    const t = e.creator === me ? told.get(e.at) : undefined;
-    if (!t) return e;
-    told.delete(e.at);
-    return { ...e, told: t };
+    const key = `${e.at} ${e.creator}`, t = told.get(key);
+    return t && told.delete(key) ? { ...e, told: t.told } : e;
   });
-  for (const [at, t] of told) if (from === null || at >= from) out.push({ at, creator: me, rows: [], told: t });
+  for (const t of told.values()) if (from === null || t.at >= from) out.push(t);
   return out.sort((a, b) => b.at - a.at || a.creator.localeCompare(b.creator));
 }
 
-/** What the undo or redo whose receipt came at version `at` took back or brought back, or null when the world no longer
- *  says: the newest edit so turned before that version. One turned since, by the creator's agent, is not it. */
-export const turnedBy = (kept: readonly KeptEdit[], which: 'undo' | 'redo', at: number): KeptEdit | null =>
-  kept.filter((e) => e.state === (which === 'undo' ? 'undone' : 'redone') && e.first < at).sort((a, b) => b.first - a.first)[0] ?? null;
+/** What the undo or redo whose receipt lists `entries` took back or brought back, or null when that is not known: the edit
+ *  whose last write is among those entries, never another guessed by its time. The creator's agent may have turned others, or
+ *  this one again, since; a world before #8862 lists none. */
+export const turnedBy = (kept: readonly KeptEdit[], which: 'undo' | 'redo', entries: readonly number[]): KeptEdit | null =>
+  kept.find((e) => e.state === (which === 'undo' ? 'undone' : 'redone') && entries.includes(e.first)) ?? null;
 
 /** The press's note: "Undid: placed the coffee mug in the chest (inside a closed container)." */
 export function turnedNote(e: KeptEdit, which: 'undo' | 'redo', nodes: ReadonlyMap<string, BuildNode> | null): string {

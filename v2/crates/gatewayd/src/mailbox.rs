@@ -521,7 +521,8 @@ pub fn phase_of(frame: &[u8]) -> Option<(u64, &'static str, Option<String>)> {
         _ => None,
     };
     match a.remove(&3)? {
-        Value::Uint(1) => Some((sequence, "receipt", None)),
+        // 6 answers the question which edits are kept for undo (#8862): it has ended too.
+        Value::Uint(1 | 6) => Some((sequence, "receipt", None)),
         Value::Uint(2) => Some((sequence, "refused", named(a.remove(&4)))),
         Value::Uint(3) => Some((sequence, "accepted", None)),
         Value::Uint(4) => Some((sequence, "resolved", named(a.remove(&4)))),

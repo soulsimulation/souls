@@ -1301,7 +1301,8 @@ impl Moving {
 /// than one: a change replaces it.
 type CreatorReader = std::sync::Arc<dyn Fn() -> Option<Id> + Send + Sync>;
 #[derive(Default)]
-pub struct Creator(Mutex<Option<Id>>, Option<CreatorReader>);
+/// The last value read (`None` before the first read), and how to read it now.
+pub struct Creator(Mutex<Option<Option<Id>>>, Option<CreatorReader>);
 
 impl std::fmt::Debug for Creator {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1311,26 +1312,34 @@ impl std::fmt::Debug for Creator {
 
 impl Creator {
     pub fn new(creator: Option<Id>) -> Creator {
-        Creator(Mutex::new(creator), None)
+        Creator(Mutex::new(Some(creator)), None)
     }
 
-    /// An existing off-clock admission reads the current authority, failing closed when unavailable.
-    pub fn with_reader(creator: Option<Id>, read: CreatorReader) -> Creator {
-        Creator(Mutex::new(creator), Some(read))
+    /// An existing off-clock admission reads the current authority, failing closed when unavailable. `first` is the
+    /// start's read, `None` when the store did not answer it.
+    pub fn with_reader(first: Option<Option<Id>>, read: CreatorReader) -> Creator {
+        Creator(Mutex::new(first), Some(read))
     }
 
-    /// The creator now. No call is made from the clock thread.
+    /// The creator as last read, or `None` when no read was answered yet: no store call, so the clock thread may ask.
+    /// A thread of its own reads it again each 30 s (`serve.rs` `CREATOR_EVERY`), so for that long after a hand-over, or
+    /// until the store answers again, it may be the one before: a question that writes nothing accepts that (#8862).
+    pub fn known(&self) -> Option<Option<Id>> {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The creator now, read from the store: never called from the clock thread.
     pub fn get(&self) -> Option<Id> {
         match &self.1 {
             Some(read) => read(),
-            None => *self.0.lock().unwrap_or_else(|e| e.into_inner()),
+            None => self.known().flatten(),
         }
     }
 
     /// Replaces the creator; whether it changed.
     pub fn set(&self, creator: Option<Id>) -> bool {
         let mut c = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        std::mem::replace(&mut *c, creator) != creator
+        c.replace(creator).flatten() != creator
     }
 }
 
@@ -1542,11 +1551,17 @@ mod w16_authority_tests {
         let b = Id::new(replica::ids::Scope([2; 16]), 0).unwrap();
         let current = Arc::new(Mutex::new(Some(a)));
         let read = current.clone();
-        let creator = Creator::with_reader(Some(a), Arc::new(move || *read.lock().unwrap()));
+        let creator = Creator::with_reader(None, Arc::new(move || *read.lock().unwrap()));
+        assert_eq!(creator.known(), None, "no read answered yet");
         assert_eq!(creator.get(), Some(a));
         *current.lock().unwrap() = None;
-        creator.set(Some(a));
+        assert!(creator.set(Some(a)));
         assert_eq!(creator.get(), None);
+        assert_eq!(
+            creator.known(),
+            Some(Some(a)),
+            "the last one read, not a read"
+        );
         *current.lock().unwrap() = Some(b);
         assert_eq!(creator.get(), Some(b));
         let standalone = Creator::new(Some(a));

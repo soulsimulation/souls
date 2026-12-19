@@ -3,11 +3,13 @@
 //! a gap; the edits kept for undo are asked of the world itself, on the creator's signed-in connection
 //! ([`super::wire::KEPT`]), and the answer goes to that asker alone: no log row, no view, no history object.
 //!
-//! - **An edit** is `{1: first, 2: at, 3: state, 4: turned, 5: [thing, ...], 6: more, 7: build, 8: step}`: `first` the
+//! - **An edit** is `{1: first, 2: at, 3: state, 4: turned, 5: [thing, ...], 6: more, 7: build, 8: step,
+//!   9: by, 10: turned by}`: `first` the
 //!   sequence of the first entry of its last write (the edit's, or its newest undo's or redo's), `at` when it was made,
 //!   `state` 0 as made, 1 undone, 2 redone, `turned` when it was last undone or redone (left out when never), at most
 //!   [`THINGS_MOST`] things and how many `more` there were (left out when none), and its build's name and step's as
-//!   bytes when it was a build's step.
+//!   bytes when it was a build's step. 9 is the creator who made it and 10 the one who last undid or redid it (a world
+//!   handed over keeps the edits of the creator before); left out when no creator did.
 //! - **A thing** is `{1: did, 2: node, 3: kind, 4: parent, 5: parent's kind, 6: 1}`: `did` 1 placed, 2 moved,
 //!   3 changed, 4 removed; its plain kind, so it has a name when it is gone; what it is in (or was in, when removed),
 //!   left out for the world itself; and 6 only when that is, or is in, a closed container.
@@ -58,6 +60,8 @@ pub struct Edit {
     pub at: Micros,
     pub state: State,
     pub turned: Option<Micros>,
+    pub by: Option<Id>,
+    pub turned_by: Option<Id>,
     pub things: Vec<Thing>,
     pub more: u64,
     pub step: Option<(String, String)>,
@@ -138,6 +142,11 @@ impl Edit {
             m.insert(7, Value::Bytes(build.clone().into_bytes()));
             m.insert(8, Value::Bytes(step.clone().into_bytes()));
         }
+        for (k, by) in [(9, self.by), (10, self.turned_by)] {
+            if let Some(id) = by {
+                m.insert(k, id.to_value());
+            }
+        }
         Value::Map(m)
     }
 
@@ -164,6 +173,8 @@ impl Edit {
                 _ => return None,
             },
             turned: m.get(&4).and_then(read_time),
+            by: m.get(&9).and_then(|v| read_id(v).ok()),
+            turned_by: m.get(&10).and_then(|v| read_id(v).ok()),
             things: things.iter().map(Thing::read).collect::<Option<_>>()?,
             more: match m.get(&6) {
                 Some(Value::Uint(n)) => *n,
@@ -188,6 +199,8 @@ mod tests {
             at: 5_000,
             state: State::Redone,
             turned: Some(9_000),
+            by: Some(id(8)),
+            turned_by: Some(id(9)),
             things: vec![
                 Thing {
                     did: Did::Placed,
@@ -209,7 +222,7 @@ mod tests {
         };
         assert_eq!(Edit::read(&e.to_value()), Some(e.clone()));
         e.state = State::Made;
-        (e.turned, e.more, e.step) = (None, 0, None);
+        (e.turned, e.turned_by, e.more, e.step) = (None, None, 0, None);
         assert_eq!(Edit::read(&e.to_value()), Some(e));
         assert_eq!(Edit::read(&Value::Uint(1)), None);
     }

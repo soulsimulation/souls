@@ -1040,6 +1040,11 @@ pub fn wire_kept(frame: &[u8]) -> Result<String, JsError> {
         if let Some(at) = e.turned {
             s.push_str(&format!(",\"turned\":{at}"));
         }
+        for (key, by) in [("by", e.by), ("turned_by", e.turned_by)] {
+            if let Some(id) = by {
+                s.push_str(&format!(",\"{key}\":\"{}\"", id_text(id)));
+            }
+        }
         if e.more > 0 {
             s.push_str(&format!(",\"more\":{}", e.more));
         }

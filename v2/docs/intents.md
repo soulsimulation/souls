@@ -278,10 +278,13 @@ where it stepped off.
     `replica::edit::wire`. With `8: first` and nothing else it is no edit but a question (#8862): which edits the
     world still keeps for undo, the newest with 0, else those before the edit of that `first`. It is answered at once
     to its asker alone, `{1: actor, 2: sequence, 3: 6, 4: [edit, ...], 5: older}` (`replica::edit::kept`: when, what,
-    which thing, in what, whether that is a closed container, and whether it was undone or redone since; at most 64,
-    the older ones counted), or refused `edit.not-the-creator`: only the world's creator is told, since the public
-    event index keeps silent on a closed container. Nothing is written: no part, no log row, no kept answer. The
-    history is in memory, so a start has none. A world before it refuses the question unread, `intent.edit-not-a-batch`.
+    which thing, in what, whether that is a closed container, whether it was undone or redone since, and by whom; at
+    most 64, the older ones counted), or refused `edit.not-the-creator`: only the world's creator is told, since the
+    public event index keeps silent on a closed container. Who that is the world reads each 30 s, so a hand-over counts
+    within that time; before its first read it refuses `edit.creator-not-read-yet`, which means ask again. An undo's or
+    redo's receipt lists its own entries (rule 8), and the edit it turned is the one whose `first` is among them.
+    Nothing is written: no part, no log row, no kept answer. The history is in memory, so a start has none. A world
+    before it refuses the question unread, `intent.edit-not-a-batch`.
     This adds a kind and two optional answer fields and changes no other kind's bytes
     (`goldens.txt`): additive, as the coordinator decided on #3362, so the protocol stays version 1.
 16. **A set-down is a form verb, `hands:set-down`** (E4's caller, #3604): its target is the thing the actor's body

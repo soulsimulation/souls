@@ -59,7 +59,7 @@ function EditList({ base, grant, kept }: { base: string; grant: string | null; k
     finally { setBusy(false); }
   };
   const me = grant?.replace(/^creator-/, '') ?? null, nodes = buildNodes(), nowMs = worldNowUs() / 1000;
-  const shown = edits && own && me ? withKept(edits, own, me, before) : edits as ReturnType<typeof withKept> | null;
+  const shown = edits && own ? withKept(edits, own, before) : edits as ReturnType<typeof withKept> | null;
   return <section className="gm-more gm-edits" data-edit-log={shown?.length ?? ''} aria-label="Edits, newest first">
     <h3 className="gm-h">Edits</h3>
     {shown && !shown.length && <p className="gm-empty" data-edit-log-empty="1">{emptyWords(!!own)}</p>}

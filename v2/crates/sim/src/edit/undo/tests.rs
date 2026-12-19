@@ -1231,7 +1231,7 @@ fn the_kept_edits_say_what_they_did_where_and_what_an_undo_took_back() {
         let planned = planned.expect("planned");
         w.at += 1_000;
         let reads = planned.checked.reads.iter().map(|(_, id)| *id);
-        let before = Before::of(w.live.tree(), reads);
+        let before = Before::of(w.live.tree(), reads).closing(w.live.tree(), &closes);
         let c = commit(&mut w.live, &mut w.minter, &planned, &[], w.at).expect("committed");
         w.history
             .record_told(&before, &w.live, &c.part, None, &closes);
@@ -1299,6 +1299,23 @@ fn the_kept_edits_say_what_they_did_where_and_what_an_undo_took_back() {
     assert_eq!((rest, older), (vec![told[2].clone()], 0));
     assert_eq!(w.history.told(999_999, 2), (Vec::new(), 0));
     assert_eq!(History::default().told(0, 64), (Vec::new(), 0));
+
+    // A thing that goes together with the closed container it is in is still told as in one, and who did it is named.
+    let gone = |id| Op::Remove {
+        node: Ref::Node(id),
+    };
+    edit(&mut w, vec![gone(new), gone(cr)]);
+    let (told, _) = w.history.told(0, 1);
+    let removed = thing(Did::Removed, new, "souls:key", &in_crate, true);
+    assert_eq!(told[0].things[0], removed);
+    let its_crate = &told[0].things[1];
+    assert_eq!((its_crate.node, its_crate.closed), (cr, false));
+    let Actor::Creator(me) = w.creator() else {
+        panic!("a creator")
+    };
+    assert_eq!((told[0].by, told[0].turned_by), (Some(me), None));
+    w.undo(&mut ok()).expect("undone");
+    assert_eq!(w.history.told(0, 1).0[0].turned_by, Some(me));
 }
 
 #[test]

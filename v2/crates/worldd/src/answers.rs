@@ -1891,12 +1891,16 @@ struct EditsOf {
 }
 
 impl EditsOf {
-    /// Whether `actor` is the creator whose edits this world takes: nobody is while it takes none or knows none.
-    fn is(&self, actor: Actor) -> bool {
-        let creator = self
-            .named
-            .and_then(|n| self.record.as_ref().map_or(Some(n), |r| r.get()));
-        matches!((actor, creator), (Actor::Creator(a), Some(c)) if a == c)
+    /// Whether `actor` is the creator whose edits this world takes, as last read (up to 30 s old after a hand-over,
+    /// [`buildsafe::Creator::known`]): the clock thread never waits for the store. `None` while no read was answered.
+    fn is(&self, actor: Actor) -> Option<bool> {
+        let (Actor::Creator(a), Some(named)) = (actor, self.named) else {
+            return Some(false);
+        };
+        match &self.record {
+            None => Some(a == named),
+            Some(r) => r.known().map(|c| c == Some(a)),
+        }
     }
 }
 
@@ -3411,16 +3415,18 @@ impl Clock {
         }
         // #8862: read from memory and answered at once, to the world's creator alone.
         if let Some(before) = kept {
-            let a = if self.creator.is(actor) {
-                let (edits, older) = self.history.told(before, edit::kept::EDITS_MOST);
-                Answer::Kept {
-                    actor,
-                    sequence,
-                    edits,
-                    older,
+            let a = match self.creator.is(actor) {
+                Some(true) => {
+                    let (edits, older) = self.history.told(before, edit::kept::EDITS_MOST);
+                    Answer::Kept {
+                        actor,
+                        sequence,
+                        edits,
+                        older,
+                    }
                 }
-            } else {
-                self.refusal(actor, sequence, "edit.not-the-creator")
+                Some(false) => self.refusal(actor, sequence, "edit.not-the-creator"),
+                None => self.refusal(actor, sequence, "edit.creator-not-read-yet"),
             };
             return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
         }
@@ -5049,7 +5055,9 @@ impl Clock {
                     }
                     // #7688: what the undo or redo put back or took away, and the ground near it, judged again.
                     self.places_again(c.part.effects.iter().map(|e| e.envelope.node).collect());
-                    self.receipts.index(&c.part.effects);
+                    // An undo's entries name the edit it reverses as their cause, so the index by intent has none of
+                    // them: its receipt lists its own (#8862), at most one each of the 4096 nodes an edit may change.
+                    let entries = c.part.effects.iter().map(|e| e.envelope.sequence).collect();
                     self.effects.extend(c.part.effects.iter().cloned());
                     let weather = sets_weather(&c.part);
                     self.parts.push(c.part);
@@ -5062,11 +5070,11 @@ impl Clock {
                     if weather {
                         self.weather_back(now);
                     }
-                    self.end(id, |k| Answer::Receipt {
+                    self.end(id, |_| Answer::Receipt {
                         actor,
                         sequence,
                         intent: id,
-                        entries: k.receipts.entries(id).to_vec(),
+                        entries,
                         names: BTreeMap::new(),
                     });
                 }
@@ -5231,7 +5239,10 @@ impl Clock {
                 let before = sim::edit::undo::Before::of(
                     self.replica.tree(),
                     c.checked.reads.iter().map(|(_, id)| *id),
-                );
+                )
+                .closing(self.replica.tree(), &|t, parent| {
+                    self.closed.holds(t, parent)
+                });
                 let mut commit = || {
                     sim::edit::commit_guarded_classes(
                         &mut self.replica,

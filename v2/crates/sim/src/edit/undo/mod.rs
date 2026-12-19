@@ -115,6 +115,9 @@ struct Told {
     more: u64,
     state: State,
     turned: Option<Micros>,
+    /// The creator who made it, and who last undid or redid it: not the same one after a hand-over.
+    by: Option<Id>,
+    turned_by: Option<Id>,
     /// Its encoded size as it was made.
     size: usize,
 }
@@ -122,12 +125,20 @@ struct Told {
 /// Whether what is in a node of a tree is in a closed container: the world's own rule, which this crate does not hold.
 pub type Closes<'a> = &'a dyn Fn(&Tree, Id) -> bool;
 
+fn by(actor: Actor) -> Option<Id> {
+    match actor {
+        Actor::Creator(c) => Some(c),
+        _ => None,
+    }
+}
+
 impl Told {
     /// What `part` did: each thing it placed (with what it placed in it as one), moved, changed or removed, once each,
     /// at most [`THINGS_MOST`] and the rest counted. A thing removed is told as `before` had it.
     fn of(before: &Before, tree: &Tree, part: &Part, closes: Closes<'_>) -> Told {
         let mut told = Told {
             at: part.effects.first().map_or(0, |e| e.envelope.at),
+            by: part.effects.first().and_then(|e| by(e.envelope.actor)),
             ..Told::default()
         };
         let made: BTreeSet<Id> = part
@@ -174,12 +185,21 @@ impl Told {
                     continue;
                 }
                 let short = |k: &Name| Name::new(plain(k.as_str())).unwrap_or_else(|| k.clone());
+                // What it is in now, or was in before the edit when it is gone: that may be gone with it.
+                let gone = now(node).is_none();
+                let within = |p: Id| match gone {
+                    true => before.within.get(&node).cloned(),
+                    false => now(p).map(|n| n.kind().clone()),
+                };
                 told.things.push(Thing {
                     did,
                     node,
                     kind: short(&kind),
-                    parent: parent.and_then(|p| now(p).map(|n| (p, short(n.kind())))),
-                    closed: parent.is_some_and(|p| closes(tree, p)),
+                    parent: parent.and_then(|p| within(p).map(|k| (p, short(&k)))),
+                    closed: match gone {
+                        true => before.closed.contains(&node),
+                        false => parent.is_some_and(|p| closes(tree, p)),
+                    },
                 });
             }
         }
@@ -189,10 +209,11 @@ impl Told {
     }
 
     /// This edit as undone, or redone, at `at`.
-    fn turned(&self, redo: bool, at: Micros) -> Told {
+    fn turned(&self, redo: bool, at: Micros, actor: Actor) -> Told {
         Told {
             state: if redo { State::Redone } else { State::Undone },
             turned: Some(at),
+            turned_by: by(actor),
             ..self.clone()
         }
     }
@@ -205,6 +226,8 @@ impl Batch {
             at: self.told.at,
             state: self.told.state,
             turned: self.told.turned,
+            by: self.told.by,
+            turned_by: self.told.turned_by,
             things: self.told.things.clone(),
             more: self.told.more,
             step: self
@@ -242,9 +265,20 @@ struct LinkWas {
 pub struct Before {
     nodes: BTreeMap<Id, Was>,
     links: BTreeMap<Id, LinkWas>,
+    /// The kind each of them was in, and those that were in a closed container ([`Before::closing`]): a thing may go
+    /// together with what it was in (#8862).
+    within: BTreeMap<Id, Name>,
+    closed: BTreeSet<Id>,
 }
 
 impl Before {
+    /// These, with which of them are in a closed container on `tree`, the one they were read on.
+    pub fn closing(mut self, tree: &Tree, closes: Closes<'_>) -> Before {
+        let inside = |(id, w): (&Id, &Was)| w.parent.filter(|p| closes(tree, *p)).map(|_| *id);
+        self.closed = self.nodes.iter().filter_map(inside).collect();
+        self
+    }
+
     /// The nodes `ids` (and the links at them) as they stand on `tree`.
     pub fn of(tree: &Tree, ids: impl IntoIterator<Item = Id>) -> Before {
         let mut b = Before::default();
@@ -263,6 +297,10 @@ impl Before {
                 orientation: at.orientation,
                 support: at.support,
             });
+            let parent = n.parent().and_then(|p| tree.handle(p));
+            if let Some(p) = parent.and_then(|h| tree.node(h)) {
+                b.within.insert(id, p.kind().clone());
+            }
             b.nodes.insert(
                 id,
                 Was {
@@ -908,7 +946,7 @@ impl History {
             name: "undo.conflict",
             detail: format!("{}: {}", r.name, r.detail),
         })?;
-        let told = b.told.turned(event == EV_REDONE, at);
+        let told = b.told.turned(event == EV_REDONE, at, actor);
         let next = self.batch(&before, live, &part, b.step.clone(), told);
         Ok((
             Reversed {
