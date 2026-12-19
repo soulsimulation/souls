@@ -707,3 +707,232 @@ mod closing {
         assert!(!phase(&y.w, stock, "souls:fit"));
     }
 }
+
+/// #8305: a yard whose crew of two has laid a frame at its foot, stopped there on the test clock and served again on
+/// the machine's clock, stepped so that the world is `behind` behind it (the test clock's world time is real time from
+/// the epoch, rate one: the machine's clock is set to the last tick's end plus `behind`), with an edit checker that
+/// takes `delay_ms` for a seating's maps (`WORLDD_TEST_SEAT_DELAY_MS`). The yard, its site and the frame, how many
+/// parts the log held at the stop, and the tick it stopped at.
+fn laid_then_restarted(tag: &str, behind: Duration, delay_ms: &str) -> (Yard, Id, Id, usize, i64) {
+    let (mut y, site, stock, _) = prepared(tag, "upright_a", -3_200, -1_508, 2, None, false);
+    join(&mut y, site, &[0, 1], 2);
+    until(&y.w, || {
+        phase(&y.w, stock, "souls:set-down") && where_is(&y.w, stock).0 == Some(y.w.ground)
+    });
+    assert!(!phase(&y.w, stock, "souls:raise"));
+    let from = logged(&y.w).len();
+    let tick = world_tick(&y.w);
+    y._s.child.kill().unwrap();
+    y._s.child.wait().unwrap();
+    let step = y.w.dir.with_file_name("clock-step");
+    let real = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let wanted = (tick + 1) * TICK_US + i64::try_from(behind.as_micros()).unwrap();
+    std::fs::write(
+        &step,
+        (wanted - i64::try_from(real.as_micros()).unwrap()).to_string(),
+    )
+    .unwrap();
+    let again = y.w.dir.with_file_name("r");
+    let env = [
+        ("WORLDD_TEST_CLOCK_STEP", step.to_str().unwrap()),
+        ("WORLDD_TEST_SEAT_DELAY_MS", delay_ms),
+    ];
+    y._s = serve_env(&y.w, &again, None, &env);
+    y._s.line("listening ", 120);
+    (y, site, stock, from, tick)
+}
+
+/// What the world said of `stock`'s track in the log's parts from `from` on (`souls:carry-track`), each word with the
+/// tick of its part.
+fn track_words(w: &Seeded, from: usize, stock: Id) -> Vec<(String, u64)> {
+    logged(w)[from..]
+        .iter()
+        .flat_map(|p| {
+            let tick = match p.rest.get(&answers::TICK) {
+                Some(Value::Uint(n)) => *n,
+                _ => 0,
+            };
+            p.effects
+                .iter()
+                .flat_map(|e| e.events.iter().flatten())
+                .filter(|v| {
+                    v.name.as_str() == "souls:carry-track" && v.fields[&2] == stock.to_value()
+                })
+                .map(move |v| match &v.fields[&3] {
+                    Value::Text(t) => (t.as_str().to_owned(), tick),
+                    _ => panic!(),
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// The recorder's `Late` inputs in the world's log after tick `after`: each tick that counted a wait or an act's open
+/// time from past its own start, and the world time it counted from.
+fn late_after(w: &Seeded, after: i64) -> Vec<(u64, u64)> {
+    let records = sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
+        .unwrap()
+        .records;
+    sim::recorder::inputs(&records)
+        .unwrap()
+        .into_iter()
+        .filter(|(tick, _)| *tick > after as u64)
+        .flat_map(|(tick, inputs)| {
+            inputs.into_iter().filter_map(move |i| match i {
+                sim::recorder::Input::Late { due } => Some((tick, due)),
+                _ => None,
+            })
+        })
+        .collect()
+}
+
+/// The world's stall gauge (`stalled` in its `health.json`): how long it is stalled now, ms, and how many stalls ended.
+fn stalls(w: &Seeded) -> (i128, i128) {
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        let h = std::fs::read_to_string(w.dir.join("health.json"))
+            .ok()
+            .and_then(|t| json::parse(&t).ok());
+        if let Some(s) = h.as_ref().and_then(|h| h.get("stalled"))
+            && let (Some(json::Value::Int(now)), Some(json::Value::Int(ended))) =
+                (s.get("now_ms"), s.get("ended"))
+        {
+            return (*now, *ended);
+        }
+        assert!(Instant::now() < end, "health.json's stalled");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// #8305: a world restarted behind its clock runs every owed tick back to back until it has caught up. A frame laid
+/// at its foot just before the stop is raised once by the same crew after the restart, and is never turned back and
+/// raised again while the world catches up, with an edit checker that takes 1 s for a seating's maps, as a busy one
+/// may: a wait counted in ticks from each tick's own past start is over long before. The wait is counted from where
+/// the clock had got to, which the recorder is told (`Late`), so a replay counts from there too. The stall gauge
+/// stays at none through the slow checker.
+fn raised_once_while_catching_up(tag: &str, behind: Duration) {
+    let (mut y, site, stock, from, tick) = laid_then_restarted(tag, behind, "1000");
+    let start = Instant::now();
+    while !phase(&y.w, stock, "souls:raised") {
+        assert!(start.elapsed() < Duration::from_secs(120), "never raised");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let stalled = stalls(&y.w);
+    y._s.child.kill().unwrap();
+    y._s.child.wait().unwrap();
+    let words: Vec<String> = track_words(&y.w, from, stock)
+        .into_iter()
+        .map(|w| w.0)
+        .collect();
+    assert_eq!(words, ["souls:raise", "souls:raised"], "behind {behind:?}");
+    assert_eq!(where_is(&y.w, stock).0, Some(site));
+    let late = late_after(&y.w, tick);
+    println!("#8305 behind {behind:?}: Late inputs {late:?}");
+    assert!(
+        late.iter().all(|(tick, due)| *due > tick * TICK_US as u64),
+        "each counted from past its tick's start"
+    );
+    assert!(
+        !late.is_empty(),
+        "a wait begun behind the clock is recorded"
+    );
+    assert_eq!(stalled, (0, 0), "never stalled");
+}
+
+/// #8305: an edit checker that never answers. The world on time gives the stood-up frame's seating up after its wait
+/// (200 ticks), as it always did: the frame is laid down again, said once, and it is: it lies on the ground. Nothing
+/// waits for the checker: another Soul's waves are answered all the while, and the world never stalls. With no
+/// checker nothing is taken up again, so nothing more is said of the frame.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the clock step and the seat delay are a debug build's only"
+)]
+fn a_raise_whose_checker_never_answers_is_laid_down_once_and_the_world_goes_on() {
+    let (mut y, _, stock, from, _) = laid_then_restarted("ms-dead", Duration::ZERO, "3600000");
+    // The Soul that proposed the build is no member of its crew.
+    let mut other = Hand::new(&y.w.dir.with_file_name("r"), &y.w, y.hands[2].soul);
+    other.sequence = y.hands[2].sequence;
+    other.clock = None;
+    let body = body_of(&y.w, other.soul);
+    let start = Instant::now();
+    let mut waves = 0;
+    let mut lowered = None;
+    // Until the frame lies again, and 15 s more: a second wait's length and half again.
+    while lowered.is_none_or(|at: Instant| at.elapsed() < Duration::from_secs(15)) {
+        assert!(start.elapsed() < Duration::from_secs(180), "never lowered");
+        let got = other.act("eden:wave", body, BTreeMap::new());
+        assert_eq!(got.kind, 1, "a wave beside a dead checker: {got:?}");
+        waves += 1;
+        if lowered.is_none() && phase(&y.w, stock, "souls:lowered") {
+            lowered = Some(Instant::now());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let stalled = stalls(&y.w);
+    y._s.child.kill().unwrap();
+    y._s.child.wait().unwrap();
+    let words = track_words(&y.w, from, stock);
+    println!("#8305 dead checker: {words:?}; {waves} waves answered; stalled {stalled:?}");
+    let said: Vec<&str> = words.iter().map(|w| w.0.as_str()).collect();
+    assert_eq!(said, ["souls:raise", "souls:lower", "souls:lowered"]);
+    assert!(
+        words[1].1 - words[0].1 > 200,
+        "laid down again after the raise and its seating's wait"
+    );
+    let at = where_is(&y.w, stock);
+    assert_eq!(
+        (at.0, at.1),
+        (Some(y.w.ground), None),
+        "it lies on the ground"
+    );
+    assert!(waves >= 3, "{waves} waves");
+    assert_eq!(stalled, (0, 0), "never stalled");
+}
+
+/// #8305: an edit checker slower than the wait (15 s for a seating's maps). The seating that comes back after its
+/// raise was turned back is never written: the lowering the world said goes on and ends, the frame lying on the
+/// ground, and no raise is said ended between.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the clock step and the seat delay are a debug build's only"
+)]
+fn a_seating_back_after_its_raise_was_turned_back_is_not_written() {
+    let (mut y, _, stock, from, _) = laid_then_restarted("ms-late-seat", Duration::ZERO, "15000");
+    let start = Instant::now();
+    while !phase(&y.w, stock, "souls:lowered") {
+        assert!(start.elapsed() < Duration::from_secs(180), "never lowered");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    y._s.child.kill().unwrap();
+    y._s.child.wait().unwrap();
+    let words = track_words(&y.w, from, stock);
+    println!("#8305 a checker slower than the wait: {words:?}");
+    let said: Vec<&str> = words.iter().map(|w| w.0.as_str()).collect();
+    assert_eq!(
+        said[..3],
+        ["souls:raise", "souls:lower", "souls:lowered"],
+        "{said:?}"
+    );
+}
+
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the clock step and the seat delay are a debug build's only"
+)]
+fn a_frame_raised_while_the_world_catches_up_30_s_is_raised_once() {
+    raised_once_while_catching_up("ms-catch30", Duration::from_secs(30));
+}
+
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the clock step and the seat delay are a debug build's only"
+)]
+fn a_frame_raised_while_the_world_catches_up_10_min_is_raised_once() {
+    raised_once_while_catching_up("ms-catch600", Duration::from_secs(600));
+}

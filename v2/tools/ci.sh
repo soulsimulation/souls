@@ -108,6 +108,29 @@ tests_worldd() {
   step tests-worldd cargo test -p worldd --locked --lib --bins "${args[@]}"
   step tests-worldd-doc cargo test -p worldd --locked --doc
 }
+# The tests that fill a disk (#8759): `#[ignore = "needs a small file system ..."]`, picked by that reason. Each fills a
+# file system of its own, $WORLDD_SMALL_DISKS/<the test's name>, which ci.yml mounts (that needs sudo; no test does it).
+# With none the tests did not run: a failure in CI, said elsewhere. Their output is printed, so the log shows each disk
+# filled and the world's answer.
+tests_worldd_disk() {
+  local names n log
+  names=$(grep -h -A3 '#\[ignore = "needs a small file system' crates/worldd/tests/host_faults.rs |
+    sed -n 's/^.*fn \([a-z0-9_]*\)(.*$/\1/p')
+  n=$(printf '%s\n' "$names" | grep -c . || true)
+  [[ $n == "$(grep -c '#\[ignore = "needs a small file system' crates/worldd/tests/host_faults.rs)" && $n -gt 0 ]] ||
+    { echo "v2: the full-disk tests' names were not all read" >&2; return 1; }
+  if [[ -z ${WORLDD_SMALL_DISKS:-} && ${CI:-} != true ]]; then
+    echo "v2: NOT RUN: the $n full-disk tests; WORLDD_SMALL_DISKS names no small file systems (ci.yml mounts them)"
+    return 0
+  fi
+  log=$(mktemp)
+  # shellcheck disable=SC2086 # one filter per name
+  step tests-worldd-disk cargo test -p worldd --locked --test host_faults -- --ignored --exact --show-output $names |
+    tee "$log"
+  grep -q "^test result: ok\. $n passed; 0 failed; 0 ignored;" "$log" ||
+    { echo "v2: not all $n full-disk tests ran and passed" >&2; return 1; }
+  rm -f "$log"
+}
 tests_worldd_long() {
   local f args=()
   for f in "${WORLDD_LONG[@]}"; do
@@ -586,7 +609,7 @@ if on rust; then
   rust_checks; tests_rest; small_node; small_node2; wasm_pkg; rules_equal
 fi
 if on sim; then tests_sim; wasm_pkg; hatch; fi
-if on worldd; then tests_worldd; fi
+if on worldd; then tests_worldd; tests_worldd_disk; fi
 if on worldd-long; then tests_worldd_long; fi
 if on worldd-edit; then tests_worldd_edit; fi
 if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi

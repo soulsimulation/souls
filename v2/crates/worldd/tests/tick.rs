@@ -931,6 +931,79 @@ impl sim::clock::Clock for Hand {
     fn sleep_until(&mut self, _: i64) {}
 }
 
+/// A clock on which each of the next readings takes 60 ms, longer than a tick; with none left it stands.
+struct Costly(Arc<std::sync::Mutex<(i64, u32)>>);
+
+impl sim::clock::Clock for Costly {
+    fn now(&mut self) -> i64 {
+        let mut c = self.0.lock().unwrap();
+        if c.1 > 0 {
+            *c = (c.0 + 60_000, c.1 - 1);
+        }
+        c.0
+    }
+
+    fn sleep_until(&mut self, _: i64) {}
+}
+
+/// #8091 A2: the served loop's ticks say in `health.json` how late each began and how many took longer than a tick
+/// (`tick_lag`). Forty readings of 60 ms: each tick that has one after it overruns, and the ticks owed begin later and
+/// later. The clock then stands, the world catches up, and nothing more is counted.
+#[test]
+fn i8091_an_overrun_and_the_late_ticks_after_it_are_in_the_health_file() {
+    let clock = Arc::new(std::sync::Mutex::new((50_000, 0)));
+    let mut cfg = Config::new(LINEAGE, 1);
+    assert_eq!(cfg.tick, Duration::from_millis(50));
+    cfg.clock = Some(Box::new(Costly(clock.clone())));
+    cfg.bodies = Some(Box::new(|p: &Placed| bodies(p, false)));
+    let w = answers::start(
+        lamp_world().replica,
+        toggles::rules(),
+        Mem::with(Vec::new()),
+        cfg,
+    )
+    .unwrap();
+    let m = w.measures.clone().expect("the world's measures");
+    let says = || {
+        let h = replica::rules::json::parse(&m.health(0)).expect("the health file");
+        let lag = h.get("tick_lag").cloned().expect("tick_lag");
+        ["count", "max_us", "overruns"].map(|k| match lag.get(k) {
+            Some(replica::rules::json::Value::Int(n)) => *n,
+            other => panic!("tick_lag.{k}: {other:?}"),
+        })
+    };
+    // Every tick due by the clock where it stands has run, and the turn that ran the last of them is over.
+    let settled = |tick: i64| {
+        for _ in 0..30_000 {
+            if run_to(&w, 0).tick >= tick {
+                run_to(&w, 0);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("tick {tick} within 30 s");
+    };
+    settled(1);
+    assert_eq!(says()[1..], [0, 0], "on time: no lag, no overrun");
+    clock.lock().unwrap().1 = 40;
+    while clock.lock().unwrap().1 > 0 {
+        run_to(&w, 0);
+    }
+    settled((50_000 + 40 * 60_000) / 50_000);
+    let [count, max, overruns] = says();
+    println!("#8091: {count} ticks, the latest {max} us late, {overruns} overruns");
+    assert!(overruns >= 1, "an overrun is counted");
+    assert!(max >= 60_000, "and the ticks owed after it: {max} us");
+    assert!(count > overruns, "the catch-up's ticks are counted too");
+    run_to(&w, 0);
+    assert_eq!(
+        says(),
+        [count, max, overruns],
+        "a turn with no tick counts nothing"
+    );
+    w.stop();
+}
+
 /// The recorder's `Late` inputs: each tick the live run ran late and counted its acts' open time from past its start.
 fn late(log: &[u8]) -> BTreeMap<u64, u64> {
     let records = recover(log).unwrap().records;

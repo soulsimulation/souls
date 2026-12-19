@@ -5133,6 +5133,8 @@ fn serve(args: &[String]) -> R<()> {
     stamp("before replay");
     #[cfg(debug_assertions)]
     test_part_barrier(&mut cfg);
+    #[cfg(debug_assertions)]
+    test_seat_delay(&mut cfg);
     #[cfg(feature = "log-stall")]
     let store = crate::log_stall::Stalling::new(store);
     let world = answers::start(initial.frozen(), rules, store, cfg).map_err(refusal)?;
@@ -5552,6 +5554,28 @@ fn serve(args: &[String]) -> R<()> {
         std::thread::spawn(move || answers::serve(door, stream));
     }
     Ok(())
+}
+
+/// #8305: a debug build's slow edit checker, as the part barrier below is a debug build's: each seating's check (a
+/// raise's or a set-in's end) returns `$WORLDD_TEST_SEAT_DELAY_MS` of real time later, so a test can show a world that
+/// ticks faster than its checker answers. Unset (or beside the part barrier, which has the one hook), nothing is
+/// installed; a release build has no such code.
+#[cfg(debug_assertions)]
+fn test_seat_delay(cfg: &mut Config) {
+    if std::env::var_os("WORLDD_TEST_PART_BARRIER").is_some() {
+        return;
+    }
+    let Some(ms) = std::env::var("WORLDD_TEST_SEAT_DELAY_MS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+    else {
+        return;
+    };
+    cfg.test_part_checked(move |ready, _| {
+        if ready.step == worldd::assembly::Step::Seated {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
+    });
 }
 
 /// A debug build's deliberate crash cut, as the clock-step and shipping-panic test injections are.
