@@ -2431,3 +2431,176 @@ fn an_undo_of_a_rows_edit_inside_a_later_claim_is_refused_claimed() {
     assert_eq!(r.name, "edit.claimed", "{r:?}");
     w.close();
 }
+
+/// A field of four rows on the crate, each `[k, 0, 1024 numbers]`, and the edit that sets it.
+fn i8380_rows(w: &mut W, cr: Id, field: u64) -> impl Fn(u64, i32) -> Value {
+    let row = |k: u64, n: i32| {
+        Value::Array(vec![
+            Value::Uint(k),
+            Value::Uint(0),
+            Value::Bytes((0..1024).flat_map(|i| (n + i % 7).to_le_bytes()).collect()),
+        ])
+    };
+    let v = w.live.version();
+    w.edit(
+        w.creator(),
+        v,
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field,
+            to: Value::Array((0..4).map(|k| row(k, 100)).collect()),
+        }],
+    )
+    .expect("a field of four rows");
+    row
+}
+
+/// An edit checked and planned on the world as it is, not yet committed: the commit comes later, as the clock
+/// thread's does.
+fn i8380_planned(w: &mut W, planned: u64, ops: Vec<Op>) -> Result<Planned, Refused> {
+    let intent = w.intents.mint().expect("an id");
+    let copy = w.live.frozen();
+    let checked = check(
+        Edit {
+            claim: None,
+            intent,
+            actor: w.creator(),
+            planned,
+            ops,
+        },
+        &copy,
+        &w.world,
+    )?;
+    plan(checked, &copy, None)
+}
+
+/// #8380: rows that no longer go into their field when the edit commits are refused `edit.stale`. The commit once
+/// put the field as it was in their place, so the operation wrote nothing, in silence, while the rest of its batch
+/// committed.
+#[test]
+fn i8380_rows_that_no_longer_go_into_the_field_at_the_commit_are_refused_stale_never_a_silent_nothing()
+ {
+    const ROWS: u64 = 90;
+    let mut w = W::new();
+    let (_, cr, key) = w.furnish();
+    let row = i8380_rows(&mut w, cr, ROWS);
+    let v = w.live.version();
+    // Checked while the field holds rows: one row replaced, and another thing's field set in the same batch.
+    let mut a = i8380_planned(
+        &mut w,
+        v,
+        vec![
+            Op::Rows {
+                node: Ref::Node(cr),
+                field: ROWS,
+                rows: vec![row(2, 500)],
+            },
+            Op::Set {
+                node: Ref::Node(key),
+                field: FIELD,
+                to: Value::Uint(77),
+            },
+        ],
+    )
+    .expect("checked");
+    // Before its commit the field stops being rows.
+    w.edit(
+        w.creator(),
+        v,
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: ROWS,
+            to: Value::Uint(3),
+        }],
+    )
+    .expect("the field set to a number");
+    // Planned on the version before that change, it is refused by the guard on what it read.
+    let r = w.commit(&a).err().expect("the crate changed since");
+    assert_eq!(r.name, "edit.stale", "{r:?}");
+    // The version comes from the sender. Named as the world's own now, that guard passes, and the rows still do
+    // not go into the field.
+    a.checked.edit.planned = w.live.version();
+    let hash = w.log_hash();
+    let state = state_hash(w.live.tree()).expect("a hash");
+    let r = w
+        .commit(&a)
+        .err()
+        .expect("rows that go into no field of rows commit nothing, by name");
+    assert_eq!((r.name, r.op), ("edit.stale", Some(0)), "{r:?}");
+    assert_eq!(w.log_hash(), hash, "nothing logged");
+    assert_eq!(
+        state_hash(w.live.tree()).expect("a hash"),
+        state,
+        "the rest of the batch did not commit either"
+    );
+    w.close();
+}
+
+/// #8380: the version an edit says it was planned on comes from its sender; one ahead of the world is refused by
+/// name. It once passed every guard on what changed since, whatever had changed.
+#[test]
+fn i8380_an_edit_planned_on_a_version_ahead_of_the_world_is_refused_by_name() {
+    let mut w = W::new();
+    let (_, cr, _) = w.furnish();
+    let set = |to: u64| {
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: FIELD,
+            to: Value::Uint(to),
+        }]
+    };
+    let hash = w.log_hash();
+    for ahead in [1, 1_000, u64::MAX - w.live.version()] {
+        let r = w
+            .edit(w.creator(), w.live.version() + ahead, set(5))
+            .err()
+            .expect("planned ahead of the world");
+        assert_eq!(r.name, "edit.planned-ahead", "{ahead} ahead: {r:?}");
+    }
+    assert_eq!(w.log_hash(), hash, "nothing logged");
+    // What it let through: an edit checked before a change to what it read, saying it was planned far ahead.
+    let v = w.live.version();
+    let mut a = i8380_planned(&mut w, v, set(6)).expect("checked");
+    w.edit(w.creator(), v, set(7)).expect("the crate changed");
+    a.checked.edit.planned = u64::MAX;
+    let r = w.commit(&a).err().expect("ahead of the world");
+    assert_eq!(r.name, "edit.planned-ahead", "{r:?}");
+    // On the world's own version it commits.
+    let v = w.live.version();
+    w.edit(w.creator(), v, set(8))
+        .expect("planned on the world's version");
+    w.close();
+}
+
+/// #8380: what a rows edit writes while the world writes whole rows: the part's bytes and the state after it, by
+/// their hashes. Printed, so a run before a change and one after can be put side by side.
+#[test]
+fn i8380_a_rows_edit_writes_these_bytes() {
+    const ROWS: u64 = 90;
+    let mut w = W::new();
+    let (_, cr, _) = w.furnish();
+    let row = i8380_rows(&mut w, cr, ROWS);
+    let v = w.live.version();
+    let c = w
+        .edit(
+            w.creator(),
+            v,
+            vec![Op::Rows {
+                node: Ref::Node(cr),
+                field: ROWS,
+                rows: vec![row(2, 500)],
+            }],
+        )
+        .expect("one row replaced");
+    println!(
+        "i8380 a rows edit: part {} bytes, part hash {}, state hash {:?}, log hash {:?}",
+        c.part.stored().len(),
+        replica::ids::sha256(c.part.stored())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>(),
+        state_hash(w.live.tree()).expect("a hash"),
+        w.log_hash(),
+    );
+    w.close();
+}
