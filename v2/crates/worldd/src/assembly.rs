@@ -4543,7 +4543,7 @@ mod tests {
             ("worldd/src/assembly.rs", 1, "the constant itself"),
             ("worldd/src/engine.rs", 2, "#8305: a set-in stopped for a body, a step aside with no ground"),
             ("worldd/src/engine/fit_room.rs", 2, "#8305: the room of a set-in, judged tick by tick"),
-            ("sim/src/activity/carry/mod.rs", 1, "#8569: the load's sweep against fixed geometry"),
+            ("sim/src/activity/carry/mod.rs", 1, "part 2: the load's sweep, once fixed geometry keeps what each box is"),
         ];
         let literal = format!("\"{WAY_BLOCKED}\"");
         let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
