@@ -3460,3 +3460,52 @@ fn o31_probe_wading_under_a_low_roof() {
         }
     }
 }
+
+#[test]
+fn o31_probe_the_mover_steps_under_a_low_roof() {
+    use crate::gaits::{Ground, WADE as GAIT};
+    use crate::routes::{CLIMB, WADE};
+    use replica::kinds::sizes::{Build, Size};
+    use replica::pose::{ControllerInput, Mode};
+    for y0 in [2_200, 2_500] {
+        for height_mm in [1_750, 2_300] {
+            let mut t = roof_over_a_pond(y0);
+            let who = new_id(&t, 755);
+            t.allow(who, HANDS | CLIMB | WADE);
+            let held = t.surfaces_on(Size::Standard, Ground::Wading).unwrap()[&t.ground].clone();
+            let mut given = held.clone();
+            given.set_headroom(&t.basis.open.headroom);
+            for (what, on) in [("as the town holds it", held), ("given the limits", given)] {
+                let build = Build {
+                    height_mm,
+                    ..Build::STANDARD
+                };
+                let frame = Frame {
+                    node: t.ground,
+                    slot: None,
+                };
+                // In the pond, 1.3 m outside the roof's edge, wading toward its middle line.
+                let start = Vec3::new(18_500_000, 0, -90_500_000);
+                let mut b = on
+                    .place_built(who, frame, start, Quat::IDENTITY, build)
+                    .unwrap();
+                let input = ControllerInput {
+                    velocity: Vec3::new(0, 0, GAIT.speed),
+                    mode: Mode::Surface,
+                };
+                let mut refused = None;
+                for k in 0..56 {
+                    if let Err(e) = on.step(&mut b, input, 50_000, (k + 1) * 50_000) {
+                        refused = Some((k, e.name, e.detail));
+                        break;
+                    }
+                }
+                println!(
+                    "mover, roof {y0} body {height_mm}, {what}: at {:?}, room {} µm, refused {refused:?}",
+                    b.pose.position,
+                    y0 * 1000 - b.pose.position.y
+                );
+            }
+        }
+    }
+}
