@@ -90,7 +90,8 @@ fn fill_disk(disk: &Path) -> (PathBuf, u64) {
             break e;
         }
     };
-    assert_eq!(refused.kind(), std::io::ErrorKind::StorageFull, "{refused}");
+    let kind = refused.kind();
+    assert_eq!(kind, std::io::ErrorKind::StorageFull, "{refused}");
     let _ = f.sync_all();
     let took = f.metadata().expect("its size").len();
     println!("the disk is full: {refused}, after {took} bytes");
@@ -807,7 +808,11 @@ echo "o10: exited $?""#;
                 .expect("its stderr ends");
             let named = err
                 .ok()
-                .and_then(|e| e.lines().find(|l| l.contains("disk-failed:")).map(String::from));
+                .and_then(|e| {
+                    e.lines()
+                        .find(|l| l.contains("disk-failed:"))
+                        .map(String::from)
+                });
             println!("5634 {case}: stderr said {named:?}");
             if !named.is_some_and(|l| l.contains("worldd: disk-failed: ")) {
                 wrong.push(format!("{case}: disk-failed is not said"));
