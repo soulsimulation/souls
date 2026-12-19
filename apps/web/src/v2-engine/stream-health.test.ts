@@ -31,7 +31,10 @@ test('#4684: a reader catching up says so while its words keep coming, and the n
 test('a failed import or start, or a reader error, is unavailable at once', () => {
   assert.equal(at({ failed: true }), STREAM_NOTICE);
   // #8808: a page out of step says that, not that the stream is gone, whatever error came with it and however long it lasts
-  assert.equal(at({ parts: 40, lastPartAt: 1000, now: 90_000, error: 'x', errorAtParts: 40, outOfStep: true }), STREAM_OUT_OF_STEP);
+  assert.equal(at({ parts: 40, lastPartAt: 1000, now: 90_000, error: 'x', errorAtParts: 40, outOfStep: 'waits' }), STREAM_OUT_OF_STEP);
+  // while its fresh copy is on its way it is catching up, not gone; after 15 s with nothing it says so
+  assert.equal(at({ parts: 40, lastPartAt: 1000, now: 6000, error: 'x', errorAtParts: 40, errorAt: 1500, outOfStep: 'anew' }), STREAM_CATCHING);
+  assert.equal(at({ parts: 40, lastPartAt: 1000, now: 16_000, error: 'x', errorAtParts: 40, errorAt: 1500, outOfStep: 'anew' }), STREAM_NOTICE);
   assert.equal(at({ error: 'boom', errorAtParts: 0 }), STREAM_NOTICE);
   assert.equal(at({ error: 'built without the v2 replica', errorAtParts: 0, parts: 0 }), STREAM_NOTICE);
 });
