@@ -4734,6 +4734,24 @@ mod tests {
 
     /// #8717: the fact belongs to one refusal. Another refusal given to the same crew, by name or by words, states
     /// none, and neither does the same refusal given to another crew.
+    /// What naming the thing costs on each such refusal (#8717): [`met_at_rest`] on the test world's ground, every
+    /// child read, printed per call with the number of children. It asserts only that it reads the same each time.
+    #[test]
+    fn naming_what_rests_in_the_way_reads_every_child_and_its_cost_is_printed() {
+        let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let ground = im.nodes["ground"];
+        let children = im.tree.children(im.tree.handle(ground).unwrap()).unwrap().len();
+        let (x, z) = (testworld::SITE_X * 1000, testworld::YARD_Z * 1000);
+        let (a, b) = (Vec3::new(x, 0, z), Vec3::new(x + 2_000_000, 0, z));
+        let first = met_at_rest(&im.tree, ground, a, b, 341);
+        let (n, began) = (50u32, std::time::Instant::now());
+        for _ in 0..n {
+            assert_eq!(met_at_rest(&im.tree, ground, a, b, 341), first);
+        }
+        let each = began.elapsed() / n;
+        eprintln!("met_at_rest: {each:?} a call over {children} children of the ground, met {first:?}");
+    }
+
     #[test]
     fn a_pass_names_no_hidden_body_and_says_no_body_only_when_none_is_in_the_way() {
         use replica::encode::Value;
