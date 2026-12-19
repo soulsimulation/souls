@@ -7676,6 +7676,8 @@ impl Clock {
         acts.append(&mut self.engine_acts);
         for a in acts {
             let Some(o) = self.open.get(&a.id) else {
+                let what = format!("held act dropped, no open request: {:?}", a.verb);
+                crate::engine::diag(now, &what);
                 continue;
             };
             let (actor, sequence) = (o.actor, o.sequence);
@@ -12376,6 +12378,10 @@ fn edit_checker(
                     }
                     // A crew's take or seating (0.135 A2): the walkers' maps from its part, as a set-down's.
                     CheckJob::Part(job) => {
+                        if job.0.step == crate::assembly::Step::Probe {
+                            let t = std::thread::current();
+                            eprintln!("DIAG [{}] judges the landing", t.name().unwrap_or("?"));
+                        }
                         let (r, planned) = *job;
                         let (snapshot, late) = match walkers.fresh(need, fresh_wait) {
                             Ok(s) => (s, false),
