@@ -29,7 +29,8 @@ export const SHIFTED = 8;
  *  written: this share of a part's length before that part would be due, anywhere between the two. The world names the new
  *  generation just after the old one's last part, and the viewers of a world, who all meet it at once, are spread by it. */
 export const LOOK_FROM = 0.9, LOOK_TO = 0.5;
-/** After this many asks in a row for a part that is not there, the origin's pointer is asked for in place of the next one: the generation may have ended where the page did not expect it. */
+/** After this many asks in a row for a part that is not there, the origin's pointer is asked for in place of the next one:
+ *  the generation may have ended where the page did not expect it. */
 export const UNSURE = 2;
 
 /** `ms` a fifth less to a fifth more. */

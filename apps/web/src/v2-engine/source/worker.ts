@@ -56,13 +56,13 @@ const RETAKES = 3;
 const RETAKE_MS = 4000;
 /** #8808: a baseline's first bytes, which name its format (stream-format.ts). */
 const HEAD = 16;
+/** #8096: for this long after the page went on to a new generation, a pointer that names the one it left is an edge's old
+ *  copy. And how late after it was due a generation's first part is counted late. */
+const LEFT_MS = 10_000, LATE_MS = 250;
 /** #8808: after this many direct asks in a row that took SLOW_PARTS times as long as a part lasts, the pointer alone is read
  *  for the first of SLOW_MS, then, each time they are as slow again, for the next; a quick answer starts it over, so a short slow
  *  spell costs a good line little. Not at once the time passes a part's: up to about 680 ms the asks, one at a time, still bring parts sooner
  *  (asking.test.ts's made-up line: 1.5 s behind the world against 2.05 at 550 ms, 2.05 against 1.8 at 700). */
-/** #8096: for this long after the page went on to a new generation, a pointer that names the one it left is an edge's old
- *  copy. And how late after it was due a generation's first part is counted late. */
-const LEFT_MS = 10_000, LATE_MS = 250;
 const SLOW = 3, SLOW_PARTS = 1.35, SLOW_MS = [4000, 8000, 16_000, 30_000] as const;
 
 type Msg = { t: 'snapshot'; s: SnapshotRec } | { t: 'pointer'; p: Pointer } | { t: 'part'; p: PartRec } | { t: 'error'; message: string } | { t: 'format'; format: number }
@@ -827,7 +827,7 @@ async function run(stream: URL) {
           starting = true;
           if (drained && active !== undefined) {
             refuseFormat(latest);
-            newHead = fetch(new URL(path(latest, 'baseline'), stream), { headers: { Range: `bytes=0-${HEAD - 1}` }, cache: 'no-store' }).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null).then((head) => {
+            newHead = fetch(new URL(path(latest, 'baseline'), stream), { headers: { Range: `bytes=0-${HEAD - 1}` }, cache: 'no-store', signal: AbortSignal.timeout(READ_MS) }).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null).then((head) => {
               // a format it cannot read is kept in mind, and refused before its first part is played
               const format = head ? unreadFormat(new Uint8Array(head)) : null;
               if (format !== null) { unread = { generation: latest.generation!, format }; return; }

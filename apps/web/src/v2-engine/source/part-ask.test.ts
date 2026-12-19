@@ -150,7 +150,7 @@ test('#8096 a pointer that names the old generation still: asked for four times 
   assert.equal(b.at(at(10), end(10) + 300), end(11) + 100 + START_MS);
 });
 
-test('#8096 after two asks for a part that is not there the pointer stands for the third, and the part is asked for at most five times less that one', () => {
+test('#8096 after two asks for a part that is not there the pointer stands for the third, once, and four asks at most are for the part', () => {
   for (const named of [false, true]) {
     const a = new PartAsk(mid, 0);
     a.named(at(10), end(10) + 100);
