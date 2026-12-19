@@ -2229,7 +2229,8 @@ impl Default for Limits {
 }
 
 /// Why a hand does not get to `thing` from where the body stands (#8799): how far it is and the reach, µm, when the world
-/// measures them, and the step that works from where the body is.
+/// measures them, and the step that works from where the body is: as much nearer as it is too far, and the
+/// [`crate::route::AT_SPOT`] by which the next walk may end elsewhere.
 pub fn out_of_hand(thing: Id, measured: Option<(i64, i64)>) -> String {
     let thing = replica::world_model::show(thing);
     match measured {
@@ -2238,7 +2239,7 @@ pub fn out_of_hand(thing: Id, measured: Option<(i64, i64)>) -> String {
              then ask again",
             (gap + 999) / 1_000,
             reach / 1_000,
-            (gap - reach + 999) / 1_000
+            (gap - reach + crate::route::AT_SPOT + 999) / 1_000
         ),
         None => format!(
             "{thing} is not within reach of where the body stands; next: bring it nearer to the body, then ask again"

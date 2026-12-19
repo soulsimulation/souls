@@ -895,11 +895,10 @@ fn i8799_a_place_the_put_cannot_reach_from_is_passed_over_before_the_walk() {
                     Err((
                         "out-of-reach".to_owned(),
                         format!(
-                            "hook: {gap} mm to {} from where a body puts things on {}, reach {reach} mm less the 50 mm a \
-                             walk may end short; next: bring the two nearer, until that is {} mm or less, then ask again",
+                            "hook: {gap} mm to {} from where a body puts things on {}, reach {reach} mm; \
+                             next: bring the two nearer, until that is {reach} mm or less, then ask again",
                             show(on),
-                            show(a),
-                            reach - 50
+                            show(a)
                         )
                     )),
                     "{n}"
@@ -918,4 +917,43 @@ fn i8799_a_place_the_put_cannot_reach_from_is_passed_over_before_the_walk() {
         again.run.stop();
         assert_eq!(hash, read, "{n}: the log reads back to the same world");
     }
+}
+
+/// #8799, a measurement run by hand: what an ask costs the world in a hall of 1,029 trays, two places each, all within 20 m
+/// of the Soul and none near enough to the table that sorts onto them, so every place is read in each of the three
+/// looks. Against an ask refused before any place is read, in the same world.
+#[test]
+#[ignore = "a measurement, run by hand with nothing else running"]
+#[allow(clippy::disallowed_methods)] // It measures real time, which no rule of the world reads.
+fn i8799_what_a_hall_full_of_places_costs_one_ask() {
+    let trays: Vec<_> = (0..49)
+        .flat_map(|x| (0..21).map(move |z| (x, z)))
+        .zip(1_000..)
+        .map(|((x, z), n)| {
+            let at = spot(-12_000_000 + x * 500_000, 7_000_000 + z * 500_000);
+            create(id(n), TRAY, ground(), at)
+        })
+        .collect();
+    let made = laid_out(false, &[(id(130), TAG, w1(), 1)], trays);
+    let mut w = Laid::from(made, Mem::with(Vec::new()));
+    let mut tick = 1;
+    let mut least = |form: &str, name: &str| {
+        (0..7)
+            .map(|_| {
+                let began = std::time::Instant::now();
+                let got = w.one(tick, tick + 40, w1(), form, sorter(), none());
+                let took = began.elapsed();
+                tick += 41;
+                assert_eq!(got.expect_err("refused").0, name, "{form}");
+                took
+            })
+            .min()
+            .unwrap()
+    };
+    let (bare, hall) = (
+        least("test:sort_unsaid", "arg-missing"),
+        least("test:sort_tray", "out-of-reach"),
+    );
+    println!("#8799 a hall of 1,029 trays: {hall:?}; an ask that reads none: {bare:?}");
+    w.run.stop();
 }

@@ -710,9 +710,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   stand) is bound after the things: the free slot its selector ranks, by the slot's own point; none free is
   `place.none-free`. A thing so chosen that the form puts into such a place with no take first (a bicycle wheeled in)
   must be held or within reach, else `out-of-reach` by its name, before any walk (#7196). Within reach is measured from
-  the slot's stand point, less the 50 mm a walk may end short of it: a walk for a thing in the last 300 mm of the reach
-  ends on the point, and any other within 300 mm of it. A body that stands within 300 mm of the point does not walk when
-  the thing is in reach from both (#8799). A slot whose kinds do not
+  the slot's stand point. A walk may end 300 mm from its point: where the thing would be out of reach from there, the
+  walk ends on the point, or as much nearer the thing as the put needs, never more than those 300 mm (#8799). A slot whose kinds do not
   take the thing the form puts there is passed over; when none of them takes it, `child-not-admitted` (#8745).
   One whose selector is `free_slots` `in` `here` or `parent` and that no body takes (a board's patch a held sheet is
   mounted in) is bound after the things too: of the things its selector ranks, none private to someone else, carried

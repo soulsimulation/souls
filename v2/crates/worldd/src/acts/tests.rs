@@ -3520,17 +3520,17 @@ fn i8744_a_thing_too_far_to_put_names_a_stand_point_only_when_there_is_one() {
     let thing = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
     let said = |stand| too_far_to_put("bike", thing, (13_800_000, 2_400_000), stand);
     let measured = format!(
-        "bike: 13800 mm to {} from where it is put, reach 2400 mm less the 50 mm a walk may end short",
+        "bike: 13800 mm to {} from where it is put, reach 2400 mm",
         replica::world_model::show(thing)
     );
     for (stand, next) in [
         (
             Ok([-54_000_000, 41_200_000]),
-            "; next: bring it within 2350 mm of there, then stand at (-54000, 41200) mm and ask again",
+            "; next: bring it nearer, then stand at (-54000, 41200) mm and ask again",
         ),
         (
             Err(Some(NoStand::InSlot)),
-            "; next: rise, bring it within 2350 mm of there, then ask again",
+            "; next: rise, bring it nearer, then ask again",
         ),
         (
             Err(Some(NoStand::NoPlace)),
@@ -3540,52 +3540,54 @@ fn i8744_a_thing_too_far_to_put_names_a_stand_point_only_when_there_is_one() {
             Err(Some(NoStand::NotJoined)),
             "; where it is put is not joined on foot to where the body stands",
         ),
-        (
-            Err(None),
-            "; next: bring it within 2350 mm of there, then ask again",
-        ),
+        (Err(None), "; next: bring it nearer, then ask again"),
     ] {
         assert_eq!(said(stand), format!("{measured}{next}"));
     }
 }
 
-/// #8799: where a put's walk ends, by how far its thing is from the stand point: as any walk while the thing is in reach from
-/// every place such a walk may end, 300 mm round the point; on the point in the rest of the reach but its last 50 mm;
-/// and no walk past that. A body that stands that near already stays when the thing is in reach from the stand point and
-/// from where it stands. Both sides of each edge, in µm; never further than the reach.
+/// #8799: where a put's walk ends, by how far its thing is from the walk's point: as any walk while the thing is in reach from
+/// every place such a walk may end, 300 mm round the point; past that on the point, or as little nearer the thing as keeps it
+/// in reach wherever the walk onto it ends, never more than those 300 mm. A body that stands that near already stays when it
+/// reaches from there. Both sides of each edge, in µm.
 #[test]
-fn i8799_a_put_walks_onto_its_stand_point_only_at_the_end_of_the_reach() {
+fn i8799_a_puts_walk_ends_where_its_thing_is_in_reach() {
     let bike = content_entry("vehicles/bicycle");
     let reach = 2_400_000;
     let stand = Vec3::new(0, 0, 0);
     let at = |x| Vec3::new(x, 0, 0);
     let put = |thing: i64, here| put_reach(&bike, stand, at(thing), here, 0);
-    let not = |thing: i64| PutReach::Not(i128::from(thing), i128::from(reach));
-    for (here, sure, why) in [
+    for (here, usual, why) in [
         (None, reach - 300_000, "in a slot, or not known"),
         (Some(at(-5_000_000)), reach - 300_000, "walks to it"),
         (Some(at(5_000_000)), reach - 300_000, "walks to it"),
         (Some(at(-300_001)), reach - 300_000, "just too far to stay"),
         (Some(at(-300_000)), reach - 300_000, "at its furthest"),
         (Some(at(-250_000)), reach - 250_000, "behind it"),
-        (Some(at(-30_000)), reach - 30_000, "a little behind it"),
         (Some(stand), reach, "on it"),
-        (Some(at(250_000)), reach, "nearer the thing"),
         (
             Some(Vec3::new(0, 2_800_000, 0)),
             reach - 300_000,
             "on the floor above",
         ),
     ] {
-        assert_eq!(put(sure, here), PutReach::Sure, "{why}");
-        let spot = reach - 50_000;
-        if sure < spot {
-            assert_eq!(put(sure + 1, here), PutReach::OnSpot, "{why}");
-            assert_eq!(put(spot, here), PutReach::OnSpot, "{why}");
-            assert_eq!(put(spot + 1, here), not(spot + 1), "{why}");
-        } else {
-            assert_eq!(put(sure + 1, here), not(sure + 1), "{why}");
+        assert_eq!(put(usual, here), PutReach::Usual, "{why}");
+        assert!(matches!(put(usual + 1, here), PutReach::At(_)), "{why}");
+        for (off, ends) in [
+            (reach - 55_000, 0),
+            (reach, 55_000),
+            (reach + 245_000, 300_000),
+            (reach + 300_000, 300_000),
+        ] {
+            if off > usual {
+                assert_eq!(put(off, here), PutReach::At(at(ends)), "{why}: {off}");
+            }
         }
+        assert_eq!(
+            put(reach + 300_001, here),
+            PutReach::Not(i128::from(reach + 300_001), i128::from(reach)),
+            "{why}"
+        );
     }
 }
 
