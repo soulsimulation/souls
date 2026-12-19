@@ -130,8 +130,9 @@ enum At {
     Hand(Id),
 }
 
-/// A world of `put`'s place and its thing `at`, the first walker nearest the place, its client ready.
-fn put_world(put: &Put, at: At, wall: Option<i64>, tag: &str) -> (Run, Client) {
+/// A world of `put`'s place and its thing `at`, the first walker nearest the place: the world run, that walker's client,
+/// and the world as it was made, which its log is read back on.
+fn put_world(put: &Put, at: At, wall: Option<i64>, tag: &str) -> (Run, Client, Replica) {
     let g = ground();
     let (on, mut moved) = match at {
         At::Off(off) => create(thing(), PLANK, g, spot(put.stand * 1_000 + off)),
@@ -156,14 +157,9 @@ fn put_world(put: &Put, at: At, wall: Option<i64>, tag: &str) -> (Run, Client) {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| walkers(wall)));
     cfg.engine = Some((tree_rules(), Vec::new()));
-    let (run, a, _) = serve_world(
-        tag,
-        world_of(zone_place(), all),
-        with_these(),
-        cfg,
-        Mem::with(Vec::new()),
-    );
-    (run, a)
+    let made = world_of(zone_place(), all);
+    let (run, a, _) = serve_world(tag, made.frozen(), with_these(), cfg, Mem::with(Vec::new()));
+    (run, a, made)
 }
 
 /// The put asked with nothing named: the answer with its words.
@@ -192,14 +188,19 @@ fn named(words: &str) -> (i64, i64) {
     (x.parse().unwrap(), z.parse().unwrap())
 }
 
-/// The thing brought within reach as the words say: the walk to the point they name, then the same put from there, is
+/// How far from the stand point a Soul may stand when it puts, µm: the point named is at most 300 mm from it, and a walk
+/// ends at most 300 mm from that. The put measures its reach from where the Soul stands.
+const WALK_ENDS: i64 = 600_000;
+
+/// The thing brought nearer as the words say: the walk to the point they name, then the same put from there, is
 /// done, and the thing is in the place.
 fn put_from(put: &Put, at: (i64, i64), wall: Option<i64>, tag: &str) {
-    let (run, mut a) = put_world(put, At::Off(put.reach * 1_000), wall, tag);
+    let near = At::Off(put.reach * 1_000 - WALK_ENDS);
+    let (run, mut a, made) = put_world(put, near, wall, tag);
     walk_to(&mut a, at);
     let (got, words) = ask(&mut a, put);
     assert_eq!(got, Ok(()), "{} from {at:?}: {words}", put.verb);
-    assert_eq!(parent(&run.replay(), thing()).0, Some(place()));
+    assert_eq!(parent(&run.replay_on(made), thing()).0, Some(place()));
     run.stop();
 }
 
@@ -220,7 +221,7 @@ fn i8744_a_thing_too_far_to_put_says_how_far_and_where_to_stand() {
     each(
         |_| [At::Off(9_000_000)],
         |put, at, tag| {
-            let (run, mut a) = put_world(put, at, None, tag);
+            let (run, mut a, _) = put_world(put, at, None, tag);
             let (got, words) = ask(&mut a, put);
             assert_eq!(got, Err("out-of-reach".to_owned()));
             let stand = (-54_000, 40_000 + put.stand);
@@ -262,7 +263,7 @@ fn i8744_by_a_thin_wall_the_put_works_from_the_point_named() {
     let put = &PUTS[1];
     let told = |gap: i64, tag: &str| {
         let wall = put.stand + gap;
-        let (run, mut a) = put_world(put, At::Off(-9_000_000), Some(wall), tag);
+        let (run, mut a, _) = put_world(put, At::Off(-9_000_000), Some(wall), tag);
         let (got, words) = ask(&mut a, put);
         assert_eq!(got, Err("out-of-reach".to_owned()));
         run.stop();
@@ -297,7 +298,7 @@ fn i8744_a_thing_too_far_off_in_anothers_hand_is_said_to_be_held() {
     each(
         |_| [At::Hand(w2())],
         |put, at, tag| {
-            let (run, mut a) = put_world(put, at, None, tag);
+            let (run, mut a, _) = put_world(put, at, None, tag);
             let (got, words) = ask(&mut a, put);
             assert_eq!(got, Err("out-of-reach".to_owned()));
             assert_eq!(
@@ -324,7 +325,7 @@ fn i8744_what_is_refused_out_of_reach_is_as_before() {
             [At::Off(reach), At::Hand(w1()), At::Off(reach + 1)]
         },
         |put, at, tag| {
-            let (run, mut a) = put_world(put, at, None, tag);
+            let (run, mut a, _) = put_world(put, at, None, tag);
             let (got, words) = ask(&mut a, put);
             if at == At::Off(put.reach * 1_000 + 1) {
                 assert_eq!(got, Err("out-of-reach".to_owned()));
