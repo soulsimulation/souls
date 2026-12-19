@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 
 const GROUND = 'v2/crates/worldd/tests/fixtures/party-benches.facts.json';
-const ENTRY = { chair: 'seating/chair', bench: 'seating/bench', table: 'furniture/table', bowl: 'kitchen/bowl', lamp: 'lights/floor_lamp', crates: 'construction/pallet_crates', counter: 'furniture/shop_counter' };
+const ENTRY = { chair: 'seating/chair', bench: 'seating/bench', table: 'furniture/table', bowl: 'kitchen/bowl', lamp: 'lights/floor_lamp', crates: 'construction/pallet_crates', counter: 'furniture/shop_counter',
+  workbench: 'furniture/workbench', desk: 'furniture/office_desk', longtable: 'furniture/long_table', picnic: 'furniture/picnic_table', bed: 'rest/bed' };
 const entryOf = (k) => JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds', `${ENTRY[k]}.json`), 'utf8'));
 
 /** Where each thing starts: [x, z] metres and degrees about +y. */
@@ -33,14 +34,24 @@ export const LAYOUT = [
 /** Inside the pocket, and its mouth. */
 export const POCKET = { inside: [0, 12.2], mouth: [0, 10.6] };
 
+/** What a crew of two carries (`room.mjs carry`, #8802): each alone in its own lane of open ground, its long side along x. */
+export const CARRIED = [
+  { name: 'stock bench', is: 'bench', at: [-6, 0] },
+  { name: 'stock longtable', is: 'longtable', at: [-6, -5] },
+  { name: 'stock bed', is: 'bed', at: [-6, 5], yaw: 90 },
+  { name: 'stock workbench', is: 'workbench', at: [-6, -10] },
+  { name: 'stock desk', is: 'desk', at: [-6, 10] },
+  { name: 'stock picnic', is: 'picnic', at: [-6, 15] },
+];
+
 /** A thing walked round has one box, its entry's bounds, as the world gives a thing its creator places. The bowl has none. */
 const solidsOf = (k, e) => (k === 'bowl' ? [] : [[0, 0, Math.round(e.geometry.bounds_mm[0] / 2), Math.round(e.geometry.bounds_mm[2] / 2), 0, 0, e.geometry.bounds_mm[1], 0, 0]]);
 const slotsOf = (e) => Object.entries(e.slots ?? {}).map(([id, s], i) => ({ n: i + 1, id, kind: s.posture === 'sit' ? 'seat' : s.admits, at: s.at_mm, yaw: s.yaw_mdeg ?? 0, capacity: s.most ?? 1 }));
 
-export function stockFacts() {
-  const base = JSON.parse(readFileSync(join(REPO_ROOT, GROUND), 'utf8')), used = [...new Set(STOCK.map((s) => s.is))];
+export function stockFacts(stock = STOCK) {
+  const base = JSON.parse(readFileSync(join(REPO_ROOT, GROUND), 'utf8')), used = [...new Set(stock.map((s) => s.is))];
   const entries = Object.fromEntries(used.map((k) => [k, entryOf(k)])), ref = (k) => `room-${k}@1`;
-  const things = STOCK.map((s, i) => {
+  const things = stock.map((s, i) => {
     const e = entries[s.is], pose = [s.at[0] * 1000, 0, s.at[1] * 1000, (s.yaw ?? 0) * 1000], solids = solidsOf(s.is, e), slots = slotsOf(e);
     return { id: `e_${String(i + 1).padStart(8, '0')}`, def: ref(s.is), ref: ref(s.is), parent: null, pose, world: pose, scale_ppm: 1_000_000, name: s.name, entry: e.kind, ...(solids.length ? { solids } : {}), ...(slots.length ? { slots } : {}) };
   });
