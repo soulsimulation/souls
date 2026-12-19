@@ -1321,7 +1321,7 @@ fn leaves_from_a_seat(tag: &str, retired: bool, restarted: bool) {
     let lies = in_root(&r, vessel());
     println!("#8813 {tag}: she sat at {sat:?}, the thing at {lies:?}");
     assert_eq!(at(&r, vessel()).1, None, "{tag}: in no slot");
-    assert_eq!((lies.x, lies.z), (sat.x, sat.z), "{tag}: where she sat");
+    assert_eq!(lies, sat, "{tag}: where she sat, at the seat's height");
     let bytes = run.bytes();
     run.stop();
     let (again, _a, _b) = built(&format!("i8813-{tag}-after"), Mem::with(bytes));
@@ -1389,6 +1389,48 @@ fn i8813_a_soul_its_owner_retires_in_the_middle_of_a_walk_puts_what_it_holds_whe
     leaves_in_a_walk(true);
 }
 
+/// #8813: the same on the way upstairs: the thing lies at the height the body was at, not on the floor below it.
+#[test]
+fn i8813_a_soul_that_leaves_on_a_stair_puts_what_it_holds_at_its_height() {
+    let im = import_eden::load(&testworld::generate(1, 0).expect("the test world").text)
+        .expect("the test world loads");
+    let above = im.nodes["building/floor-1"];
+    let (run, mut a, _b) = serve("i8813-stair");
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    a.act("test:take", Some(vessel()), BTreeMap::new())
+        .expect("the take lands");
+    let to = Value::Array(vec![
+        Value::Nint(5_000_000 - 1),
+        Value::Uint(3_000_000),
+        Value::Uint(3_000_000),
+    ]);
+    a.send("eden:walk", Some(above), p(&[(1, to)]));
+    // At most 1,200 looks, 50 ms apart, until she is 1 m up.
+    let up = |run: &Run| {
+        poses(run, body)
+            .last()
+            .copied()
+            .filter(|p| p.position.y > 1_000_000)
+    };
+    assert!(
+        (0..1_200).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            up(&run).is_some()
+        }),
+        "she climbs; last at {:?}",
+        poses(&run, body).last()
+    );
+    gone(&run, &mut a, false);
+    let me = poses(&run, body).last().copied().expect("where she was");
+    let (parent, slot, lies) = at(&run.replay(), vessel());
+    println!("#8813 stair: last at {me:?}, the thing on {parent:?} at {lies:?}");
+    assert_ne!(me.frame.node, ground(), "in the building");
+    assert_eq!((parent, slot), (Some(me.frame.node), None), "on her floor");
+    assert_eq!(lies, me.position, "where she was, at her height");
+    run.stop();
+}
+
 /// `[[name, value], ...]`: a form's arguments by name.
 fn named(pairs: &[(&str, Value)]) -> BTreeMap<u64, Value> {
     let a = pairs
@@ -1434,8 +1476,13 @@ fn i7246_a_put_that_names_a_place_is_done_as_a_set_down() {
     run.stop();
 }
 
-/// Each position `body` was logged at, in order (the tick parts' moved bodies, K18), on the open ground, µm.
+/// Each position `body` was logged at, in order, on the open ground, µm.
 fn track(run: &Run, body: Id) -> Vec<Vec3> {
+    poses(run, body).iter().map(|p| p.position).collect()
+}
+
+/// Each pose `body` was logged at, in order (the tick parts' moved bodies, K18).
+fn poses(run: &Run, body: Id) -> Vec<replica::pose::Pose> {
     run.log()
         .iter()
         .filter_map(|p| match p.rest.get(&answers::BODIES) {
@@ -1445,7 +1492,7 @@ fn track(run: &Run, body: Id) -> Vec<Vec3> {
         .flatten()
         .filter_map(|r| worldd::bodies::read_row(&r))
         .filter(|(b, _, _)| *b == body)
-        .map(|(_, pose, _)| pose.position)
+        .map(|(_, pose, _)| pose)
         .collect()
 }
 
