@@ -16565,7 +16565,9 @@ mod tests {
         let newest = checkpointed(&dir).last().copied().unwrap_or(0);
         world.stop();
         let total = recover(&store.bytes()).unwrap().records.len();
-        println!("#8770: {logged} records logged at the release, checkpoint {newest} next, {total} in all");
+        println!(
+            "#8770: {logged} records logged at the release, checkpoint {newest} next, {total} in all"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(
             newest >= logged,
@@ -16595,8 +16597,9 @@ mod tests {
 
     /// #5739: under steady load on a disk whose sync is slower than a tick, the log is behind at the start of every
     /// tick. A1: checkpoints are still taken, at least one per interval and one sync, or the last is still being written
-    /// (#8770: how long that takes is the speed of the machine's own disk). A2: none holds a change the log lacks: with the sync held, every checkpoint on the disk is within the synced log. Prints the measure (A3):
-    /// checkpoints taken under the load, and how many records a restart then reads.
+    /// (#8770: how long that takes is the speed of the machine's own disk). A2: none holds a change the log lacks:
+    /// with the sync held, every checkpoint on the disk is within the synced log. Prints the measure (A3): checkpoints
+    /// taken under the load, and how many records a restart then reads.
     #[test]
     fn a5739_a_busy_world_on_a_slow_disk_takes_checkpoints() {
         let store = Slow {
