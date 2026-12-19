@@ -8,7 +8,13 @@
 //!    so [`is_input`] tells the two apart from the first bytes, and K5's replay passes input records by.
 //! 2. **The inputs** ([`Input`]): T5's mapping to real time, a birth, an edit, an intent, and where a free-running
 //!    clock read the bodies' planner batches late (K18b, #3175: a replay in lockstep takes them at the same body
-//!    tick, so the planner's timing is part of the record). **Words are never
+//!    tick, so the planner's timing is part of the record), where it counted an act's open time from past a late
+//!    tick's start (`Late`, #8614), and the gateway's word of whose clients are connected (`Presence`, #5378).
+//!    **Not written** (#8711; the contract is `docs/architecture/engine-contract.md`, "Replay"): the tick at which
+//!    the clock takes a result it asked another thread for (a check, prepared maps, a way); what that check read
+//!    (the bodies of which tick, which published copy); and a refusal that comes from the checker's own waiting or
+//!    its line (`edit.stale`, `edit.checker-busy`). So a replay of a free-running world's recording is exact only
+//!    up to the first tick that went on without such a result. **Words are never
 //!    recorded:** an intent's words are their reference (T8, K16: `{21: reference}`), so the type has no place for
 //!    text, and an edit whose value holds words holds their reference too.
 //! 3. **The log hash** ([`effect_hash`]) covers effect records only: input records and measures stay out of it, so
