@@ -373,10 +373,8 @@ fn i7773_a_crew_standing_with_a_rail_for_a_join_is_answered_for_after_a_restart(
     none_wrong(compare(&y, &s, tag), tag);
 }
 
-/// The rail in its place and joined to both bents, its crew still holding it, and the bents' crews theirs.
-#[test]
-fn i7773_three_crews_holding_a_joined_rail_and_its_bents_hold_them_after_a_restart() {
-    let tag = "k7773-jh";
+/// A yard with the rail in its place, joined to both bents: the rail, and the crews holding bent 1, bent 2 and the rail.
+fn joined(tag: &str) -> (Yard, Id, [Id; 3]) {
     let (mut y, site, stock, slot) = supported(tag, true);
     let [a, b] = holders(&y, true);
     let (c, ends) = taken(&mut y, true, stock);
@@ -385,6 +383,14 @@ fn i7773_three_crews_holding_a_joined_rail_and_its_bents_hold_them_after_a_resta
     y.ok(0, "part:put", c, into, "seated");
     pass(&y.w, Duration::from_secs(3));
     assert_eq!(joints_at(&y.w, stock), 2, "SETUP: joined to both bents");
+    (y, stock, [a, b, c])
+}
+
+/// The rail in its place and joined to both bents, its crew still holding it, and the bents' crews theirs.
+#[test]
+fn i7773_three_crews_holding_a_joined_rail_and_its_bents_hold_them_after_a_restart() {
+    let tag = "k7773-jh";
+    let (mut y, _, [a, b, c]) = joined(tag);
     let s = stop(&mut y, &[a, b, c]);
     let said = start(&mut y, &s);
     let mut wrong = compare(&y, &s, tag);
@@ -399,13 +405,7 @@ fn i7773_three_crews_holding_a_joined_rail_and_its_bents_hold_them_after_a_resta
 #[test]
 fn i7773_a_kept_hold_whose_member_has_left_is_kept_after_a_restart() {
     let tag = "k7773-kl";
-    let (mut y, site, stock, slot) = supported(tag, true);
-    let [a, b] = holders(&y, true);
-    let (c, ends) = taken(&mut y, true, stock);
-    beside(&mut y, true, ends);
-    let into = BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slot))]);
-    y.ok(0, "part:put", c, into, "seated");
-    pass(&y.w, Duration::from_secs(3));
+    let (mut y, _, [a, b, c]) = joined(tag);
     y.hands[1].send_to(answers::LEAVE, None, BTreeMap::new());
     let got = socket_end(&mut y.hands[1].s);
     assert_eq!(got.kind, 1, "SETUP: the holder leaves the world: {got:?}");
@@ -443,14 +443,44 @@ fn claims_spoiled(w: &Seeded, crew: Id) {
     plant(w, &[crew], F_MEMBERS, Value::Array(ms));
 }
 
+/// [`claims_spoiled`] on `crew`, what was true before the start read again: the planted role is not a change the
+/// restart made.
+fn spoil(w: &Seeded, s: &mut Stopped, crew: Id) {
+    claims_spoiled(w, crew);
+    s.from = logged(w).len();
+    for (c, h) in &mut s.holds {
+        *h = hold(w, *c).expect("SETUP: a hold before the restart");
+    }
+}
+
 /// One of two holds cannot take its claims back: it is released with a reason, its part never left standing held by
 /// nobody, and the other hold is as it was.
 fn unclaimed(tag: &str, shade: bool) {
     let (mut y, ..) = supported(tag, shade);
     let crews = holders(&y, shade);
     let mut s = stop(&mut y, &crews);
-    claims_spoiled(&y.w, crews[1]);
-    s.from = logged(&y.w).len();
+    spoil(&y.w, &mut s, crews[1]);
+    let said = start(&mut y, &s);
+    assert!(
+        said.iter().any(|l| l.contains("role-unknown")),
+        "SETUP: its claims are not taken back: {said:?}"
+    );
+    let mut wrong = compare(&y, &s, tag);
+    // One kept as it was holds with no claim: it keeps a holder's room all the same.
+    if hold(&y.w, crews[1]).is_some() {
+        let holder = s.holds[1].1.members[0].1;
+        wrong.extend(sent_onto(&mut y, 6, holder, tag));
+    }
+    none_wrong(wrong, tag);
+}
+
+/// The same with a part that stands without its crew, joined to what holds it up: its crew of two ends, named.
+#[test]
+fn i7773_a_hold_on_a_joined_rail_whose_claims_are_not_taken_back_is_released_by_name() {
+    let tag = "k7773-uj";
+    let (mut y, _, crews) = joined(tag);
+    let mut s = stop(&mut y, &crews);
+    spoil(&y.w, &mut s, crews[2]);
     let said = start(&mut y, &s);
     assert!(
         said.iter().any(|l| l.contains("role-unknown")),
@@ -478,8 +508,7 @@ fn held_over(tag: &str, spoiled: bool) {
     y.walk(&[(6, (-4_000, 0))], "a stranger under the rail");
     let mut s = stop(&mut y, &[c]);
     if spoiled {
-        claims_spoiled(&y.w, c);
-        s.from = logged(&y.w).len();
+        spoil(&y.w, &mut s, c);
     }
     let said = start(&mut y, &s);
     assert_eq!(
