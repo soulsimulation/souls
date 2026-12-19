@@ -126,8 +126,8 @@ fn inside(thing: Id, kind: &str, on: Id, slot: u64) -> (Id, Change) {
 }
 
 /// The test world with two boards, two papers, the hooks, the table and two tags, the nearer board private to the
-/// second walker's Soul when `private`, and `full` things in places.
-fn laid_out(private: bool, full: &[(Id, &str, Id, u64)]) -> Replica {
+/// second walker's Soul when `private`, `full` things in places, and `more`.
+fn laid_out(private: bool, full: &[(Id, &str, Id, u64)], more: Vec<(Id, Change)>) -> Replica {
     let g = ground();
     let near = |i: usize, dx: i64| {
         let s = stands()[i];
@@ -161,6 +161,7 @@ fn laid_out(private: bool, full: &[(Id, &str, Id, u64)]) -> Replica {
         create(tags()[1], TAG, g, near(1, -300_000)),
     ]);
     all.extend(full.iter().map(|(t, k, on, s)| inside(*t, k, *on, *s)));
+    all.extend(more);
     world_of(zone_place(), all)
 }
 
@@ -172,7 +173,7 @@ struct Laid {
 
 impl Laid {
     fn new(private: bool, full: &[(Id, &str, Id, u64)]) -> Laid {
-        let made = laid_out(private, full);
+        let made = laid_out(private, full, Vec::new());
         Laid::from(made, Mem::with(Vec::new()))
     }
 
@@ -351,4 +352,149 @@ fn i8745_paper_is_mounted_on_the_nearest_boards_nearest_free_patch() {
         );
         w.run.stop();
     }
+}
+
+/// A full board is passed over for the next one; with every board full the refusal says what was sought and what to
+/// do, and the paper stays in the hand. A board private to someone else is never given, as it is never a seat.
+#[test]
+fn i8745_a_full_or_private_board_is_passed_over_and_none_free_says_what_was_sought() {
+    let filled = |on: Id, from: u64| (1..=6).map(move |s| (id(from + s), PAPER, on, s));
+    let nearer: Vec<_> = filled(board(), 130).collect();
+    for (private, full) in [(false, nearer.clone()), (true, Vec::new())] {
+        let mut w = Laid::new(private, &full);
+        take_then(&mut w, w1(), papers()[0], "eden:mount", papers()[0], none())
+            .expect("mounted on the other board");
+        assert_eq!(
+            parent(&w.now(), papers()[0]).0,
+            Some(far_board()),
+            "private {private}"
+        );
+        w.run.stop();
+    }
+    let all: Vec<_> = nearer.into_iter().chain(filled(far_board(), 140)).collect();
+    let mut w = Laid::new(false, &all);
+    let got = take_then(&mut w, w1(), papers()[0], "eden:mount", papers()[0], none());
+    assert_eq!(
+        got,
+        Err((
+            "thing.none-selected".to_owned(),
+            "patch: no eden:collage_board with a place free to you within 20 m; next: empty a place on one, or stand \
+             within 20 m of one with a free place"
+                .to_owned()
+        ))
+    );
+    assert_eq!(parent(&w.now(), papers()[0]).0, Some(w1()), "in the hand");
+    w.run.stop();
+}
+
+/// The made-up table: a held tag goes onto the hook nearest the Soul, or onto the one the argument lists; a place the
+/// form does not say how to choose is still the caller's to name; with both hooks full it says what it sought.
+#[test]
+fn i8745_a_made_up_tables_place_is_filled_by_its_select_alone() {
+    let hooks = |n: u64| -> Vec<_> { (1..=n).map(|s| (id(130 + s), TAG, pegs(), s)).collect() };
+    for (form, full, then) in [
+        ("test:sort", 0, Ok(1)),
+        ("test:sort", 1, Ok(2)),
+        ("test:sort_second", 0, Ok(2)),
+        ("test:sort_unsaid", 0, Err(("arg-missing", "hook"))),
+        (
+            "test:sort",
+            2,
+            Err((
+                "thing.none-selected",
+                "hook: no test:pegs with a place free to you beside it; next: empty a place on one, or put one with \
+                 a free place beside it",
+            )),
+        ),
+    ] {
+        let mut w = Laid::new(false, &hooks(full));
+        let got = take_then(&mut w, w1(), tags()[0], form, sorter(), none());
+        let at = parent(&w.now(), tags()[0]);
+        match then {
+            Ok(slot) => {
+                got.expect("sorted");
+                assert_eq!(at, (Some(pegs()), Some(slot)), "{form}, {full} full");
+            }
+            Err((name, words)) => {
+                let (n, said) = got.expect_err("refused");
+                assert_eq!(n, name, "{form}, {full} full");
+                assert!(said.contains(words), "{form}: {said}");
+                assert_eq!(at.0, Some(w1()), "still in the hand");
+            }
+        }
+        w.run.stop();
+    }
+}
+
+/// Two racks of hooks as near the Soul, each stood at as near it: the choice is not the world's, as for two benches.
+#[test]
+fn i8745_two_things_as_near_are_refused_ambiguous() {
+    // The first walker stands at x -100 mm, its tag in hand: the hooks at x 0 mirrored about it.
+    let twin = create(id(131), PEGS, ground(), spot(-200_000, 5_000_000));
+    let made = laid_out(false, &[(id(130), TAG, w1(), 1)], vec![twin]);
+    let mut w = Laid::from(made, Mem::with(Vec::new()));
+    let got = w.one(1, 400, w1(), "test:sort", sorter(), none());
+    println!("#8745 two as near: {got:?}");
+    assert_eq!(got.map_err(|e| e.0), Err("arg-ambiguous".to_owned()));
+    w.run.stop();
+}
+
+/// Two Souls who leave the place out in one tick, with one patch free on the nearer board: both are given it, the
+/// first mounts, the second is refused by name when it comes to put, its paper in its hand, and asked again it is
+/// given a patch of the other board. Run twice from the start, and read back from its log, it is the same world.
+#[test]
+fn i8745_two_souls_given_one_place_at_once_never_share_it_and_a_replay_is_the_same() {
+    use replica::hash::state_hash;
+    let full: Vec<_> = [1, 2, 3, 4, 6]
+        .map(|s| (id(130 + s), PAPER, board(), s))
+        .to_vec();
+    let [one, two] = papers();
+    let once = || {
+        let mut w = Laid::new(false, &full);
+        for got in w.acts(
+            1,
+            200,
+            &[
+                (w1(), "test:take", one, none()),
+                (w2(), "test:take", two, none()),
+            ],
+        ) {
+            got.expect("taken");
+        }
+        let got = w.acts(
+            201,
+            1_000,
+            &[
+                (w1(), "eden:mount", one, none()),
+                (w2(), "eden:mount", two, none()),
+            ],
+        );
+        println!("#8745 two at once: {got:?}");
+        let r = w.now();
+        let at = [parent(&r, one), parent(&r, two)];
+        let there = at.iter().filter(|p| p.0 == Some(board())).count();
+        assert_eq!(there, 1, "the one free patch holds one paper: {at:?}");
+        let lost = usize::from(got[0].is_ok());
+        assert!(got[1 - lost].is_ok(), "one mounts: {got:?}");
+        let (name, words) = got[lost].clone().expect_err("the other is refused");
+        assert_eq!(name, "slot-occupied");
+        assert!(words.contains("next: "), "with a next step: {words}");
+        let who = [w1(), w2()][lost];
+        assert_eq!(at[lost].0, Some(who), "its paper still in its hand");
+        w.one(1_001, 1_800, who, "eden:mount", papers()[lost], none())
+            .expect("asked again: mounted");
+        let r = w.now();
+        assert_eq!(parent(&r, papers()[lost]).0, Some(far_board()));
+        let hash = state_hash(r.tree()).expect("a hash");
+        let Laid { run, made, .. } = w;
+        let store = run.store.clone();
+        run.stop();
+        // Started again on its log.
+        let again = Laid::from(made, store);
+        let read = state_hash(again.now().tree()).expect("a hash");
+        again.run.stop();
+        assert_eq!(hash, read, "the log reads back to the same world");
+        hash
+    };
+    assert_eq!(once(), once(), "the same acts choose the same places");
 }
