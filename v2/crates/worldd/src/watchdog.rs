@@ -10,8 +10,10 @@
 //! - **The watchdog** ([`watch`]): a second thread reads the heartbeat. When no tick has ended for the soft limit
 //!   ([`LIMIT_MS`]) the world is **stalled**: the watchdog says so by name (`watchdog: stalled`), counts it in
 //!   `health.json` (`stalled`, [`worldd::measures::STALLS`]) and keeps running, and it says when ticks come again (a
-//!   busy host's pause is not a reason to restart a world with hundreds of Souls in it). Only when no tick has ended
-//!   for the hard limit ([`HARD_MS`]) is the clock **wedged**: it says so (`tick-stalled`) and ends the process with
+//!   busy host's pause is not a reason to restart a world with hundreds of Souls in it). A served world that is still
+//!   loading owes no tick, so its loading is never a stall, however long (#8792): the count starts as its loop begins,
+//!   and a loading longer than the soft limit is said once. Only when no tick has ended for the hard limit
+//!   ([`HARD_MS`]), or a world has loaded for that long, is the clock **wedged**: it says so (`tick-stalled`) and ends the process with
 //!   [`EXIT_TICK_STALLED`], and a supervisor restarts it (`v2/tools/stall-test` in the test; systemd in production).
 //!   Through a stall it still tells systemd it is alive, so systemd's own 5 s watchdog ends only a process whose
 //!   watchdog thread is frozen too. It ends the process with `exit`, not `abort`: a memory dump could eat the two
@@ -58,6 +60,8 @@ enum Verdict {
     Stalled,
     /// Ticks again after a stall of this many ms.
     Again(i64),
+    /// The loop began after loading for this many ms, more than the soft limit: said, and no stall.
+    Loaded(i64),
     /// No tick for the hard limit: the process ends.
     Wedged,
 }
@@ -69,6 +73,8 @@ struct Watch {
     hard: i64,
     stalled: bool,
     longest: i64,
+    /// How long the world has been loading, ms; 0 once its loop has begun.
+    loading: i64,
 }
 
 impl Watch {
@@ -78,13 +84,23 @@ impl Watch {
             hard: hard.max(soft),
             stalled: false,
             longest: 0,
+            loading: 0,
         }
     }
 
-    /// One look: `quiet` ms since the last tick ended.
-    fn look(&mut self, quiet: i64) -> Verdict {
+    /// One look: whether the loop has begun, and `quiet` ms since the last tick ended, or since the loop began, or
+    /// since the world started to load.
+    fn look(&mut self, begun: bool, quiet: i64) -> Verdict {
         if quiet > self.hard {
             return Verdict::Wedged;
+        }
+        if !begun {
+            self.loading = quiet;
+            return Verdict::Quiet;
+        }
+        let loaded = std::mem::take(&mut self.loading);
+        if loaded > self.soft {
+            return Verdict::Loaded(loaded);
         }
         if quiet > self.soft {
             self.longest = self.longest.max(quiet);
@@ -117,10 +133,11 @@ pub fn watch_to(beat: Arc<Heartbeat>, mut real: Real, limit_ms: i64, hard_ms: i6
         let mut said = ahead_ms.load(std::sync::atomic::Ordering::Relaxed);
         for k in 1u64.. {
             std::thread::sleep(Duration::from_millis(10));
+            let begun = beat.begun();
             let (tick, at) = beat.read();
             let quiet = (real.now() - at) / 1000;
             // #5634: its lines never hold it up (`worldd::said`), so no print keeps it from the exit.
-            match w.look(quiet) {
+            match w.look(begun, quiet) {
                 Verdict::Wedged => {
                     use worldd::said::To;
                     worldd::said::exit(
@@ -157,6 +174,9 @@ pub fn watch_to(beat: Arc<Heartbeat>, mut real: Real, limit_ms: i64, hard_ms: i6
                     ));
                     worldd::said::err(format!("worldd: ticking again after a stall of {ms} ms"));
                     stalls.ended(ms);
+                }
+                Verdict::Loaded(ms) => {
+                    worldd::said::err(format!("worldd: the clock began after {ms} ms of loading"))
                 }
                 Verdict::Quiet if w.stalled => stalls.now(quiet),
                 Verdict::Quiet => {}
@@ -301,31 +321,51 @@ mod tests {
     #[test]
     fn a_stall_past_the_soft_limit_is_said_once_and_runs_on() {
         let mut w = Watch::new(500, HARD_MS);
-        assert_eq!(w.look(10), Verdict::Quiet);
-        assert_eq!(w.look(501), Verdict::Stalled);
-        assert_eq!(w.look(600), Verdict::Quiet, "said once");
+        assert_eq!(w.look(true, 10), Verdict::Quiet);
+        assert_eq!(w.look(true, 501), Verdict::Stalled);
+        assert_eq!(w.look(true, 600), Verdict::Quiet, "said once");
         assert_eq!(
-            w.look(14_999),
+            w.look(true, 14_999),
             Verdict::Quiet,
             "short of the hard limit it runs on"
         );
-        assert_eq!(w.look(3), Verdict::Again(14_999));
-        assert_eq!(w.look(3), Verdict::Quiet);
+        assert_eq!(w.look(true, 3), Verdict::Again(14_999));
+        assert_eq!(w.look(true, 3), Verdict::Quiet);
         assert_eq!(
-            w.look(700),
+            w.look(true, 700),
             Verdict::Stalled,
             "a second stall is said again"
+        );
+    }
+
+    /// #8792: a world still loading owes no tick. What it takes is said once, as loading, and is no stall; from the
+    /// loop's beginning a held tick is one, the first as any other. A loading past the hard limit still ends it.
+    #[test]
+    fn a_world_still_loading_is_not_stalled_and_its_first_tick_held_is() {
+        let mut w = Watch::new(500, HARD_MS);
+        assert_eq!(w.look(false, 501), Verdict::Quiet);
+        assert_eq!(w.look(false, 14_999), Verdict::Quiet);
+        assert_eq!(w.look(true, 3), Verdict::Loaded(14_999));
+        assert_eq!(w.look(true, 13), Verdict::Quiet, "said once");
+        assert_eq!(w.look(true, 501), Verdict::Stalled, "the first tick held");
+        assert_eq!(w.look(true, 3), Verdict::Again(501));
+        let mut quick = Watch::new(500, HARD_MS);
+        assert_eq!(quick.look(false, 130), Verdict::Quiet);
+        assert_eq!(quick.look(true, 3), Verdict::Quiet, "not worth saying");
+        assert_eq!(
+            Watch::new(500, HARD_MS).look(false, HARD_MS + 1),
+            Verdict::Wedged
         );
     }
 
     #[test]
     fn no_tick_past_the_hard_limit_ends_it() {
         let mut w = Watch::new(500, HARD_MS);
-        assert_eq!(w.look(501), Verdict::Stalled);
-        assert_eq!(w.look(HARD_MS + 1), Verdict::Wedged);
+        assert_eq!(w.look(true, 501), Verdict::Stalled);
+        assert_eq!(w.look(true, HARD_MS + 1), Verdict::Wedged);
         // A hard limit under the soft one is the soft one: the old behaviour, ended at the first stall.
         let mut old = Watch::new(500, 0);
-        assert_eq!(old.look(500), Verdict::Quiet);
-        assert_eq!(old.look(501), Verdict::Wedged);
+        assert_eq!(old.look(true, 500), Verdict::Quiet);
+        assert_eq!(old.look(true, 501), Verdict::Wedged);
     }
 }
