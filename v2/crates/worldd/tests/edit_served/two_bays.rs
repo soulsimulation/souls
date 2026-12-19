@@ -1355,9 +1355,23 @@ const DECK_JOIST: &str = r#"{"format": "souls-entry/1", "kind": "mars:deck_joist
 /// and Souls 1 and 2 at its raise stations (the lifter beside its top, the footer beside its foot), a crew: its raise
 /// asked, stood up on the ground at its foot. The row, the crew and the beam.
 fn deck_beam_raised(tag: &str) -> (Row, Id, Id) {
+    let (mut r, crew, beam, _) = deck_beam_lying(tag);
+    let got = r.hands[0].act("part:raise", crew, BTreeMap::from([(1, beam.to_value())]));
+    r.ok(&got, "the deck beam raised");
+    (r, crew, beam)
+}
+
+/// [`deck_beam_raised`] before the raise is asked, and two joists that a Soul may take in both hands (`mars:take`): one
+/// lying by the lifter, one by where the raise takes it. The row, the crew, the beam and the joists.
+fn deck_beam_lying(tag: &str) -> (Row, Id, Id, [Id; 2]) {
     let mut r = Row::serve_with(tag, 2, |entries| {
         std::fs::write(entries.join("deck_beam.json"), DECK_BEAM).unwrap();
-        std::fs::write(entries.join("deck_joist.json"), DECK_JOIST).unwrap();
+        let joist = DECK_JOIST.trim_end().strip_suffix('}').unwrap();
+        let take = r#""take": {"who": "anyone", "starts": "act", "needs": [{"need": "hand", "free": true}],
+            "steps": [{"step": "take"}],
+            "effects": [{"change": "reparent", "what": "this", "into": "actor_hand", "event": "taken"}]}"#;
+        let joist = format!("{joist}, \"forms\": {{{take}}}}}");
+        std::fs::write(entries.join("deck_joist.json"), joist).unwrap();
     });
     let spec = Spec::of(&json::parse(DECK_BEAM).unwrap()).unwrap();
     let p = Row::at(-7_000, 2_000);
@@ -1370,6 +1384,14 @@ fn deck_beam_raised(tag: &str) -> (Row, Id, Id) {
     );
     let beam = got.names[&1];
     let beside = spec.half_width + SIDE;
+    let joists = [foot.z - spec.height, foot.z].map(|z| {
+        let by = v3(foot.x + beside + 700_000, 0, z);
+        let got = r.conjure(
+            vec![r.lying(1, "mars:deck_joist", by, Quat::IDENTITY)],
+            "a joist on the lifter's side",
+        );
+        got.names[&1]
+    });
     r.walk(
         &[
             (0, v3(foot.x + beside, 0, foot.z - spec.height)),
@@ -1378,9 +1400,61 @@ fn deck_beam_raised(tag: &str) -> (Row, Id, Id) {
         "the deck beam's raise stations",
     );
     let crew = r.crew(0, &[1]);
+    (r, crew, beam, joists)
+}
+
+/// #8800: a raise takes both hands of each, as a lift does: with the lifter's hands full it is refused by name and the
+/// beam stays where it lies.
+#[test]
+fn i8800_a_raise_waits_for_the_lifters_hands() {
+    let (mut r, crew, beam, [joist, _]) = deck_beam_lying("i8800-raise-full");
+    let lifter = body_of(&r.w, r.w.souls[0]);
+    let got = r.hands[0].act("mars:take", joist, BTreeMap::new());
+    r.ok(&got, "the lifter takes the joist in both hands");
+    let lay = where_is(&r.w, beam);
+    let got = r.hands[0].act("part:raise", crew, BTreeMap::from([(1, beam.to_value())]));
+    println!("#8800 a raise with full hands: {got:?}");
+    assert_eq!((got.kind, got.reason.as_str()), (2, "hands-full"));
+    pass(&r.w, Duration::from_secs(1));
+    assert_eq!(where_is(&r.w, beam), lay, "the beam lies where it lay");
+    assert_eq!(
+        where_is(&r.w, joist).0,
+        Some(lifter),
+        "the joist is still held"
+    );
+}
+
+/// #8800: the hands that hold a part up are on it, while it turns and once it stands held: the lifter takes nothing up.
+/// Its crew can leave all the same, and then it takes the joist.
+#[test]
+fn i8800_hands_that_hold_a_part_up_take_nothing_else() {
+    let (mut r, crew, beam, joists) = deck_beam_lying("i8800-raise-take");
+    let lifter = body_of(&r.w, r.w.souls[0]);
     let got = r.hands[0].act("part:raise", crew, BTreeMap::from([(1, beam.to_value())]));
     r.ok(&got, "the deck beam raised");
-    (r, crew, beam)
+    for (phase, joist) in [RAISE, HELD].into_iter().zip(joists) {
+        run_until(
+            &r,
+            crew,
+            |h| h.phase == phase,
+            "the raise never came so far",
+        );
+        let got = r.hands[0].act("mars:take", joist, BTreeMap::new());
+        println!("#8800 a take in {phase}: {got:?}");
+        assert_eq!(
+            (got.kind, got.reason.as_str()),
+            (2, "hands-full"),
+            "{phase}"
+        );
+        assert_ne!(where_is(&r.w, joist).0, Some(lifter), "{phase}: not taken");
+    }
+    for k in [1, 0] {
+        let got = r.hands[k].act("activity:leave", crew, BTreeMap::new());
+        r.ok(&got, "a holder leaves");
+    }
+    pass(&r.w, Duration::from_secs(3));
+    let got = r.hands[0].act("mars:take", joists[1], BTreeMap::new());
+    r.ok(&got, "its hands are its own again");
 }
 
 /// Runs the row's world on until crew `crew`'s contacts say `until`, at most 60 s of the world's time.

@@ -46,7 +46,7 @@ use replica::rules::json::{self, Value as Json};
 use worldd::answers::{self, JOIN};
 
 mod body_steps;
-use body_steps::{Row, STEP, flat, in_world, jumps, parts, rows};
+use body_steps::{Row, STEP, flat, in_world, jumps, jumps_over, parts, rows};
 mod world_child;
 use world_child::SpawnWorld;
 
@@ -540,15 +540,30 @@ fn reopened(
     play: impl FnOnce(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path),
     again: Option<impl FnOnce(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path)>,
 ) {
-    let text = world();
-    let im = import_eden::load(&text).expect("the world loads");
+    reopened_in(
+        (&world(), &["chair", "table", "bench", "bicycle"], STEP),
+        name,
+        play,
+        again,
+    );
+}
+
+/// [`reopened`], in the world of the facts `text`, its bodies in the places of the things `used`, and no step of one
+/// longer than `most`, µm.
+fn reopened_in(
+    (text, used, most): (&str, &[&str], i64),
+    name: &str,
+    play: impl FnOnce(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path),
+    again: Option<impl FnOnce(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path)>,
+) {
+    let im = import_eden::load(text).expect("the world loads");
     let lineage = im.nodes["world"].scope();
     let base = std::env::var_os("MOVED_PLACES_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
     let tmp = base.join(format!("moved-places-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
     let facts = tmp.join("facts.json");
-    std::fs::write(&facts, &text).unwrap();
+    std::fs::write(&facts, text).unwrap();
     let dir = tmp.join("w");
     let seeded = Command::new(env!("CARGO_BIN_EXE_worldd"))
         .args(["seed", "--facts"])
@@ -593,16 +608,16 @@ fn reopened(
         }
     }));
     let (me, other) = souls.get().expect("both Souls were born");
-    let things = ["chair", "table", "bench", "bicycle"].map(|n| im.nodes[n]);
+    let things: Vec<Id> = used.iter().map(|n| im.nodes[*n]).collect();
     let mut all = Vec::new();
     for (who, body) in [("the first Soul", me), ("the second Soul", other)] {
         let rows = rows(&dir, &im.tree, &things, body);
-        let (found, longest) = jumps(&rows);
+        let (found, longest) = jumps_over(&rows, most);
         println!(
             "{name}: {who}: {} rows; longest step {:.3} m (bound {:.1} m); jumps {}",
             rows.len(),
             longest as f64 / 1e6,
-            STEP as f64 / 1e6,
+            most as f64 / 1e6,
             found.len()
         );
         for j in &found {
@@ -797,6 +812,93 @@ fn a_thing_held_and_a_body_seated_are_the_same_when_the_world_is_opened_again() 
                 let pushed = a.act("eden:push", Some(me), thing_arg(table));
                 in_use("a push from under a member", &pushed);
                 b.form("leave", table);
+            },
+        ),
+    );
+}
+
+/// [`world`] with a second card table on the far side of the square, pushed into an alcove of a thick block: 150 mm from
+/// its back and 350 mm from each side, so nobody fits behind it, and open ground before it.
+fn against_a_wall() -> String {
+    let mut f = json::parse(&world()).unwrap();
+    let Json::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    let on_ground = |id: &str, kind: &str, (x, z): (i64, i64), solids: &str| {
+        json::parse(&format!(
+            r#"{{"id": "{id}", "def": "{kind}@1", "ref": "{kind}@1", "parent": null,
+                "pose": [{x}, 0, {z}, 0], "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "{id}",
+                "solids": [{solids}]}}"#
+        ))
+        .unwrap()
+    };
+    for (k, v) in top.iter_mut() {
+        if let ("things", Json::Arr(a)) = (k.as_str(), v) {
+            for (id, at, half) in [
+                ("behind", (-20_000, -1_500), [4_000, 1_500]),
+                ("beside", (-21_800, 525), [1_000, 525]),
+                ("beyond", (-18_200, 525), [1_000, 525]),
+            ] {
+                let solid = format!("[0, 0, {}, {}, 0, 0, 2000, 5, 0]", half[0], half[1]);
+                a.push(on_ground(id, "testworld-box", at, &solid));
+            }
+            let table = "[0, 0, 450, 450, 0, 0, 740, 0, 0]";
+            a.push(on_ground(
+                "walled",
+                "core-card_table",
+                (-20_000, 600),
+                table,
+            ));
+        }
+    }
+    f.to_json()
+}
+
+/// The place named `seat`, as the argument of a form that takes one.
+fn seat(seat: &str) -> BTreeMap<u64, Value> {
+    BTreeMap::from([(
+        1,
+        Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"seat".to_vec()),
+            Value::Bytes(seat.as_bytes().to_vec()),
+        ])]),
+    )])
+}
+
+/// #8794 in a served world: a card table with one side against a wall. Asked for by name, that side's place is refused
+/// at once with the way out; a join that names none is given another. The same after the world was killed and opened
+/// again. Then the table is pushed into the open, and that place is taken by name and left.
+///
+/// Main before this: the named join is refused `souls:no-way`, as a way that was not found.
+#[test]
+fn a_place_nobody_can_stand_at_is_refused_by_name_until_the_table_is_moved_away() {
+    let refused = |a: &mut Client, im: &import_eden::Import| {
+        let named = a.act("eden:sit_in", Some(im.nodes["walled"]), seat("north"));
+        let why = named.expect_err("nobody can stand at the wall's side");
+        assert!(
+            why.starts_with("place-no-ground") && why.contains("next: move the thing away"),
+            "{why}"
+        );
+        a.form("sit_in", im.nodes["walled"]);
+        a.form("leave", im.nodes["walled"]);
+        why
+    };
+    let before = std::cell::RefCell::new(None);
+    // A body at the table is put at its middle, up to 1.46 m from where this one's places are taken from.
+    reopened_in(
+        (&against_a_wall(), &["walled"], 1_500_000),
+        "against-a-wall",
+        |a, _, _, _, im, _| *before.borrow_mut() = Some(refused(a, im)),
+        Some(
+            |a: &mut Client, _: &mut Client, me, _, im: &import_eden::Import, _: &Path| {
+                assert_eq!(Some(refused(a, im)), before.take(), "the same again");
+                let (table, ground) = (im.nodes["walled"], im.nodes["ground"]);
+                a.walk(table);
+                a.done("eden:push", me, thing_arg(table));
+                a.done("eden:walk", ground, ground_point(-20_000, 10_000));
+                a.done("hands:set-down", table, word("here"));
+                a.done("eden:sit_in", table, seat("north"));
+                a.form("leave", table);
             },
         ),
     );

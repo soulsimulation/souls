@@ -1138,7 +1138,8 @@ impl Asked<'_> {
 /// #8721: where a need on this thing's own whole-number field is short of its `at_least` or over its `at_most` and R2
 /// names no fix: the one form of `entry` that moves the field that way, with the link its `who` names, the field and
 /// whether it must rise. None where a second form may move it too (a field an argument names counts), where the one
-/// does not surely move this thing's own (a transfer, another thing's, a rate), or where the field changes by itself.
+/// does not surely move this thing's own (another thing's, a rate), or where the field changes by itself. A transfer
+/// raises the field it lands in and lowers the one it comes out of (#8854).
 fn sole_mover<'a>(
     entry: &'a Value,
     need: Option<&Value>,
@@ -1172,12 +1173,30 @@ fn sole_mover<'a>(
         _ => None,
     };
     let effects = |f: &'a Value| f.get("effects").and_then(Value::arr).unwrap_or(&[]);
-    let may = |e: &Value| {
-        ["field", "into_field"].iter().any(|k| {
-            e.get(k)
-                .is_some_and(|v| v.str() == Some(field) || v.get("arg").is_some())
-        }) && way(e) != Some(false)
+    // Whether an effect moves this thing's own field that way: surely, surely not, or not said (none).
+    let moves = |e: &Value| -> Option<bool> {
+        let change = e.get("change").and_then(Value::str);
+        let mut named = e.get("field");
+        let mut own = change == Some("set")
+            && ["of", "node", "on", "rate"]
+                .iter()
+                .all(|k| e.get(k).is_none());
+        let mut that_way = way(e);
+        if change == Some("transfer") {
+            let end = if up { "into" } else { "from" };
+            if up {
+                named = e.get("into_field").or(named);
+            }
+            own = e.get(end).and_then(Value::str) == Some("this");
+            that_way = Some(true);
+        }
+        let named = named?;
+        if named.str().is_some_and(|n| n != field) || that_way == Some(false) {
+            return Some(false);
+        }
+        (own && named.str().is_some() && that_way == Some(true)).then_some(true)
     };
+    let may = |e: &Value| e.get("field").is_some() && moves(e) != Some(false);
     let mut movers = entry
         .get("forms")?
         .obj()?
@@ -1186,14 +1205,7 @@ fn sole_mover<'a>(
     let (Some((name, f)), None) = (movers.next(), movers.next()) else {
         return None;
     };
-    let surely = effects(f).iter().any(|e| {
-        e.get("change").and_then(Value::str) == Some("set")
-            && e.get("field").and_then(Value::str) == Some(field)
-            && ["of", "node", "on", "rate"]
-                .iter()
-                .all(|k| e.get(k).is_none())
-            && way(e) == Some(true)
-    });
+    let surely = effects(f).iter().any(|e| moves(e) == Some(true));
     (surely && f.get("starts")?.str()? == "act").then_some((
         name.as_str(),
         f.get("who")?.get("link")?.str()?,
@@ -1964,6 +1976,16 @@ mod tests {
         );
         let out = r#"{"change": "transfer", "field": "n", "from": "this", "into": {"arg": "to"}}"#;
         assert_eq!(of("int", out, ""), None, "an amount that leaves it");
+        // #8854: between two fields of this thing, the one it lands in rises and the one it comes out of does not.
+        let lands = r#"{"change": "transfer", "field": "m", "from": "this", "into": "this", "into_field": "n"}"#;
+        assert_eq!(of("int", lands, ""), one, "an amount that lands in it");
+        let leaves = r#"{"change": "transfer", "field": "n", "from": "this", "into": "this", "into_field": "m"}"#;
+        assert_eq!(
+            of("int", lands, &other(leaves)),
+            one,
+            "one that comes out of it raises nothing"
+        );
+        assert_eq!(of("int", step, &other(lands)), None, "a second mover");
         let theirs = r#"{"change": "set", "of": {"arg": "to"}, "field": "n", "by": 1}"#;
         assert_eq!(of("int", theirs, ""), None, "another thing's");
     }

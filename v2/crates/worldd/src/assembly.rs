@@ -470,6 +470,13 @@ pub struct Carrier {
     pub hands: Option<[Vec3; 2]>,
 }
 
+impl Carrier {
+    /// The hands its grip takes (#8800), as the hold it is said to have does ([`grips::Hold::needs`]).
+    pub fn needs(&self) -> usize {
+        self.hands.map_or(2, grips::hands_of)
+    }
+}
+
 /// Whether hold `h`'s two hands are its grip's authored pair (`hand_offsets_mm`, #7755). Only an authored pair is
 /// judged hand by hand ([`Carrier::hands`]); default contacts, 0.1 m either side along the load, are judged at their
 /// middle, as the load's own places are made (`Load::reach`, `Load::hold_along`), so a crew at them is not refused.

@@ -4,7 +4,7 @@
 // against the live delay the page means to keep.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CUT_S, LiveClock, MAX_RATE } from './live-clock.ts';
+import { CUT_S, LiveClock, MAX_RATE, MIN_RATE } from './live-clock.ts';
 
 const TPS = 20;
 const DELAY = 12;
@@ -59,4 +59,19 @@ test('far behind (a hidden tab) is one cut to the live point, not minutes of fas
   const tick = clock.step(1 / 30, 1000 + (CUT_S + 5) * TPS, TPS, 0, 1e9);
   assert.equal(tick, 1000 + (CUT_S + 5) * TPS);
   assert.equal(clock.cuts, 1);
+});
+
+test('#8093 ahead of its target it never plays below MIN_RATE, and 0.9 s ahead, the furthest it can be, is played off in 10 s', () => {
+  const clock = new LiveClock();
+  clock.step(1 / 60, 1000, TPS, 0, 1000);
+  let target = 1000 - 0.9 * TPS, slowest = 1, back = 0;
+  for (let t = 1 / 60; t < 30; t += 1 / 60) {
+    target += TPS / 60;
+    const was = clock.tick!, tick = clock.step(1 / 60, target, TPS, 0, 1e9);
+    slowest = Math.min(slowest, clock.rate);
+    assert.ok(tick > was, 'it never stands');
+    if (!back && tick - target < 1) back = t;
+  }
+  assert.equal(slowest, MIN_RATE);
+  assert.ok(back > 6 && back <= 10.5, `within a tick of its target after ${back.toFixed(1)} s`);
 });

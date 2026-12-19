@@ -12,7 +12,9 @@
 //!   section 18). A two-handed thing is a child of one hand's slot, and the other hand counts as full while it is held
 //!   ([`free_hands`]). A thing whose kind says neither is not taken (`thing-not-carried`).
 //! - **Refusals by name.** A body with no hands asking to take: `take-needs-hands`, before any claim, so it never gets
-//!   an imaginary grip (`docs/design/custom-bodies.md`). Not enough free hands: `hands-full`. A put of a thing the body
+//!   an imaginary grip (`docs/design/custom-bodies.md`). Not enough free hands: `hands-full`, also for a hand on a
+//!   crew's load ([`on_load`]) and for a carrier whose grip takes more than it has free ([`free_for_grip`], #8800). A
+//!   put of a thing the body
 //!   does not hold: `not-held`. A put target filled at the check, or filled since (at contact): `slot-occupied`, and
 //!   the thing stays in the hand. A thing a body sits in (a vehicle and its rider): `thing-occupied`, at the take and
 //!   again at contact. A filled slot is asked of the one slot model ([`super::Slots::occupant`]): a seat a
@@ -33,9 +35,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use replica::activity::MEMBER;
 use replica::bodies::{Class, Family, Want};
 use replica::effects::{
-    Actor, Body, Cause, Effect, Envelope, Header, Part, Refusal, Rest, TransferRec,
+    Actor, Body, Cause, Change, Effect, Envelope, Header, Part, Refusal, Rest, TransferRec,
 };
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter};
@@ -46,6 +49,7 @@ use replica::tree::{Rules, Tree};
 use replica::world_model::{Audience, show};
 
 use super::Slots;
+use crate::activity::carry::grips::{F_GRIPS, Holds, RELEASED};
 use crate::controller::Controller;
 use crate::moves::{Fired, Instance, Moves, Reach};
 use crate::timers::DueList;
@@ -113,6 +117,156 @@ pub fn free_hands(tree: &Tree, rules: &Rules, body: Id, all: &[Hand]) -> Vec<Han
     }
     free.truncate(free.len().saturating_sub(second));
     free
+}
+
+/// What a body's hands are on when it carries with others (#8800): the crew, its load, and how many of the body's hands
+/// its grip takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OnLoad {
+    pub activity: Id,
+    pub load: Id,
+    pub hands: usize,
+}
+
+/// The crew's load `body` has its hands on, if any (#8800): it is in the slot of an activity the body is a member of,
+/// or it stands held with that activity's node under it (a part raised, or set in and held), and the holds kept there
+/// name the body. A load that is no body's child is in no hand's slot, so [`free_hands`] does not count it.
+pub fn on_load(tree: &Tree, body: Id) -> Option<OnLoad> {
+    tree.links_at(body)
+        .iter()
+        .filter(|e| tree.ty(e).as_str() == MEMBER)
+        .find_map(|e| {
+            let n = tree.handle(e.other).and_then(|h| tree.node(h))?;
+            let holds = Holds::read(n.fields().get(&F_GRIPS)?)?;
+            let on = holds.phase != RELEASED
+                && (n.parent() == Some(holds.load)
+                    || in_slot(tree, e.other, crate::activity::carry::SLOT) == Some(holds.load));
+            on.then_some(OnLoad {
+                activity: e.other,
+                load: holds.load,
+                hands: holds.of(body)?.needs(),
+            })
+        })
+}
+
+/// `hands-full` for a body whose hands are on a crew's load (#8800), with the way out.
+fn hands_on_load(body: Id, on: OnLoad) -> Refusal {
+    Refusal {
+        name: "hands-full",
+        detail: format!(
+            "{} holds {} with its crew, which takes {} of its hands, and this needs more than it has left; next: \
+             activity:leave {}, then ask again",
+            show(body),
+            show(on.load),
+            on.hands,
+            show(on.activity)
+        ),
+    }
+}
+
+/// Whether carrier `body`, whose hands are `all`, has the `need` hands free that its grip of `load` takes (#8800):
+/// `hands-full` otherwise, naming the carrier, what it holds and the way out. Read from what its hands hold alone: a
+/// thing worn is in no hand, and one held in the other hand leaves a grip of one hand free. Another crew's load is not
+/// asked for: a body is in one started crew at a time (`body-in-activity`). A body of fewer hands than the grip takes is
+/// asked for those it has. One whose hands are on `load` already is asked for nothing: an unseat or a lowering is how its
+/// crew ends the hold, and how a kept leave does, so it is never refused for what a hand holds beside it.
+pub fn free_for_grip(
+    tree: &Tree,
+    rules: &Rules,
+    body: Id,
+    all: &[Hand],
+    need: usize,
+    load: Id,
+) -> R<()> {
+    let need = need.min(all.len());
+    let free = free_hands(tree, rules, body, all).len();
+    if free >= need || on_load(tree, body).is_some_and(|on| on.load == load) {
+        return Ok(());
+    }
+    let held: Vec<String> = all
+        .iter()
+        .filter_map(|h| in_slot(tree, body, h.slot))
+        .map(show)
+        .collect();
+    // One hand short, any one of the things held is enough to put down.
+    let down = held.join(if need - free == 1 { " or " } else { " and " });
+    refuse(
+        "hands-full",
+        format!(
+            "{} holds {}; its grip of {} takes {need} free, it has {free}; next: {} puts {down} down, then ask again",
+            show(body),
+            held.join(" and "),
+            show(load),
+            show(body),
+        ),
+    )
+}
+
+/// Refuses `hands-full` when `effects` would put into a hand of a body more than the hands it has beside those on a
+/// crew's load (#8800). Asked where they are written, over `tree` as they find it: what a body asks while it carries is
+/// refused as it is asked (the crew's own steps aside), but a take begun before the lift may be written after it.
+pub fn still_off_load(c: &Controller, tree: &Tree, rules: &Rules, effects: &[Effect]) -> R<()> {
+    let mut moved: Vec<(Id, Option<Frame>, Option<&str>)> = Vec::new();
+    for e in effects {
+        match &e.body {
+            Body::Transfer(TransferRec::Leave { node, pose, .. }) => {
+                moved.push((*node, Some(pose.frame), None));
+            }
+            Body::Changes(changes) => {
+                moved.extend(changes.iter().filter_map(|c| match &c.change {
+                    Change::Create {
+                        node, kind, pose, ..
+                    } => Some((*node, Some(pose.frame), Some(kind.as_str()))),
+                    Change::Reparent { node, pose, .. } => Some((*node, Some(pose.frame), None)),
+                    Change::Remove { node } => Some((*node, None, None)),
+                    _ => None,
+                }));
+            }
+            _ => {}
+        }
+    }
+    for to in moved.iter().filter_map(|m| m.1) {
+        let all = match (to.slot, c.claims(to.node)) {
+            (Some(slot), Some(b)) => {
+                let all = hands(b.family());
+                if !all.iter().any(|h| h.slot == slot) {
+                    continue;
+                }
+                all
+            }
+            _ => continue,
+        };
+        let Some(on) = on_load(tree, to.node) else {
+            continue;
+        };
+        // What its hands hold once all of these are written, each thing by the hands it takes.
+        let takes = |thing: Id, made: Option<&str>| {
+            let hands = match made {
+                Some(kind) => occupies(rules, kind),
+                None => tree
+                    .handle(thing)
+                    .and_then(|h| tree.node(h))
+                    .and_then(|n| occupies(rules, n.kind().as_str())),
+            };
+            usize::from(hands.unwrap_or(1).max(1))
+        };
+        let in_hand = |f: Frame| f.node == to.node && all.iter().any(|h| f.slot == Some(h.slot));
+        let mut held: BTreeMap<Id, usize> = all
+            .iter()
+            .filter_map(|h| in_slot(tree, to.node, h.slot))
+            .map(|t| (t, takes(t, None)))
+            .collect();
+        for (thing, at, made) in &moved {
+            match at {
+                Some(f) if in_hand(*f) => held.insert(*thing, takes(*thing, *made)),
+                _ => held.remove(thing),
+            };
+        }
+        if held.values().sum::<usize>() + on.hands > all.len() {
+            return Err(hands_on_load(to.node, on));
+        }
+    }
+    Ok(())
 }
 
 /// The body other than `body` whose hand `at` is (#5275): a thing there is that body's, and only its give

@@ -11,7 +11,7 @@ use super::*;
 /// The table's links, by the name each has in the entry.
 const LINKS: [&str; 3] = [":player", ":turn", ":top"];
 
-fn member(k: usize) -> Id {
+pub(super) fn member(k: usize) -> Id {
     id(720 + k as u64)
 }
 
@@ -30,7 +30,7 @@ fn start_of(k: usize) -> Vec3 {
 }
 
 /// The table's hands `body` holds (things of the can's kind), by id.
-fn held_by(r: &Replica, body: Id) -> Vec<Id> {
+pub(super) fn held_by(r: &Replica, body: Id) -> Vec<Id> {
     let t = r.tree();
     let hand = fullname(CAN);
     t.children(t.handle(body).expect("the body"))
@@ -52,46 +52,129 @@ fn seated(r: &Replica, body: Id) -> bool {
 }
 
 /// Who holds the table's link `ty`, of the three players.
-fn holders(r: &Replica, ty: &str) -> Vec<usize> {
+pub(super) fn holders(r: &Replica, ty: &str) -> Vec<usize> {
     (0..3)
         .filter(|k| link_of(r, wheel(), ty, member(*k)).is_some())
         .collect()
 }
 
 /// An act: who, what, at what, with what.
-type Sent<'a> = (usize, &'a str, Option<Id>, BTreeMap<u64, Value>);
+pub(super) type Sent<'a> = (usize, &'a str, Option<Id>, BTreeMap<u64, Value>);
 
 /// The table's world, its three players seated.
-struct Game {
-    world: answers::World,
+pub(super) struct Game {
+    pub(super) world: answers::World,
     initial: Replica,
     store: Mem,
     seq: [u64; 3],
     t: i64,
 }
 
+/// The table's world on `store`'s log, from `initial`.
+fn opened(initial: &Replica, store: &Mem) -> answers::World {
+    const TABLE: &str = include_str!("../../../../../content/kinds/games/card_table.json");
+    const HAND: &str = include_str!("../../../../../content/kinds/games/table_hand.json");
+    let at = table_at();
+    let hand = fullname(CAN);
+    let table = parse(
+        &TABLE
+            .replace("\"eden:card_table\"", "\"test:wheel\"")
+            .replace(
+                "\"create\", \"kind\": \"eden:table_hand\"",
+                &format!("\"create\", \"kind\": \"{hand}\""),
+            )
+            .replace("\"eden:table_hand\"", "\"test:can\""),
+    )
+    .unwrap();
+    let held = parse(&HAND.replace("\"eden:table_hand\"", "\"test:can\"")).unwrap();
+    let Json::Obj(mut rules) = entries() else {
+        unreachable!()
+    };
+    for (kind, e) in &mut rules {
+        if kind == WHEEL {
+            *e = table.clone();
+        } else if kind == CAN {
+            *e = held.clone();
+        }
+    }
+    // The table's `create` names the hand by its full name; all else in an entry names a kind plainly.
+    rules.push((hand, held));
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = true;
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        let (town, ground) = town();
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let mut placed = Vec::new();
+        for k in 0..3 {
+            placed.push(town.surfaces[&ground].place(
+                member(k),
+                frame,
+                start_of(k),
+                Quat::IDENTITY,
+            )?);
+        }
+        let mut b = Bodies::new(town, 50_000)?;
+        for p in placed {
+            b.add_body(humanoid(), p)?;
+        }
+        // The table's four seats (north, east, south, west: slots 1 to 4), as a served world registers them.
+        for (slot, dx, dz) in [
+            (1, 0, -620_000),
+            (2, 620_000, 0),
+            (3, 0, 620_000),
+            (4, -620_000, 0),
+        ] {
+            b.add_place(sim::slots::PlaceAt {
+                thing: wheel(),
+                place: replica::moves::Place {
+                    slot,
+                    height: 460_000,
+                    stand: [0, 640_000],
+                },
+                point: Vec3::new(at.x + dx, 460_000, at.z + dz),
+                facing: Quat::IDENTITY,
+                floor: ground,
+                more: Vec::new(),
+                turns: Vec::new(),
+            })?;
+        }
+        Ok(b)
+    }));
+    cfg.engine = Some((tree_rules(), Vec::new()));
+    answers::start(
+        initial.frozen(),
+        Rules {
+            kinds: Json::Obj(rules).into(),
+            moves: Json::Obj(Vec::new()),
+        },
+        store.clone(),
+        cfg,
+    )
+    .expect("the world starts")
+}
+
 impl Game {
     /// With `private_top`, the first player's card is on top from the start by a link in an audience of its own: the
     /// table's `leave` passes it on in an entry for everyone, which the world refuses (`audience-mismatch`).
-    fn new(private_top: bool) -> Game {
-        const TABLE: &str = include_str!("../../../../../content/kinds/games/card_table.json");
-        let at = table_at();
-        let hand = fullname(CAN);
-        let entry = parse(
-            &TABLE
-                .replace("\"eden:card_table\"", "\"test:wheel\"")
-                .replace(", \"set\": [{\"field\": \"cards\", \"to\": 5}]", "")
-                .replace("\"eden:table_hand\"", &format!("\"{hand}\"")),
-        )
-        .unwrap();
-        let Json::Obj(mut rules) = entries() else {
-            unreachable!()
-        };
-        for (kind, e) in &mut rules {
-            if kind == WHEEL {
-                *e = entry.clone();
-            }
+    pub(super) fn new(private_top: bool) -> Game {
+        let mut game = Game::empty(private_top);
+        for k in 0..3 {
+            game.ok(k, "test:sit_in", 200);
         }
+        let r = game.now();
+        for k in 0..3 {
+            assert!(seated(&r, member(k)), "{k} sits at the table");
+            assert_eq!(held_by(&r, member(k)).len(), 1, "{k} holds its hand");
+        }
+        game
+    }
+
+    /// The table with nobody at it yet, the three standing off it.
+    pub(super) fn empty(private_top: bool) -> Game {
+        let at = table_at();
         let g = ground();
         let mut built = vec![
             create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
@@ -112,82 +195,50 @@ impl Game {
             private_link(&mut initial);
         }
         let store = Mem::with(Vec::new());
-        let mut cfg = Config::new(LINEAGE, 1);
-        cfg.lockstep = true;
-        cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
-            let (town, ground) = town();
-            let frame = Frame {
-                node: ground,
-                slot: None,
-            };
-            let mut placed = Vec::new();
-            for k in 0..3 {
-                placed.push(town.surfaces[&ground].place(
-                    member(k),
-                    frame,
-                    start_of(k),
-                    Quat::IDENTITY,
-                )?);
-            }
-            let mut b = Bodies::new(town, 50_000)?;
-            for p in placed {
-                b.add_body(humanoid(), p)?;
-            }
-            // The table's four seats (north, east, south, west: slots 1 to 4), as a served world registers them.
-            for (slot, dx, dz) in [
-                (1, 0, -620_000),
-                (2, 620_000, 0),
-                (3, 0, 620_000),
-                (4, -620_000, 0),
-            ] {
-                b.add_place(sim::slots::PlaceAt {
-                    thing: wheel(),
-                    place: replica::moves::Place {
-                        slot,
-                        height: 460_000,
-                        stand: [0, 640_000],
-                    },
-                    point: Vec3::new(at.x + dx, 460_000, at.z + dz),
-                    facing: Quat::IDENTITY,
-                    floor: ground,
-                    more: Vec::new(),
-                    turns: Vec::new(),
-                })?;
-            }
-            Ok(b)
-        }));
-        cfg.engine = Some((tree_rules(), Vec::new()));
-        let world = answers::start(
-            initial.frozen(),
-            Rules {
-                kinds: Json::Obj(rules).into(),
-                moves: Json::Obj(Vec::new()),
-            },
-            store.clone(),
-            cfg,
-        )
-        .expect("the world starts");
-        let mut game = Game {
-            world,
+        Game {
+            world: opened(&initial, &store),
             initial,
             store,
             seq: [0; 3],
             t: 0,
-        };
-        for k in 0..3 {
-            game.ok(k, "test:sit_in", 200);
         }
-        let r = game.now();
-        for k in 0..3 {
-            assert!(seated(&r, member(k)), "{k} sits at the table");
-            assert_eq!(held_by(&r, member(k)).len(), 1, "{k} holds its hand");
+    }
+
+    /// The world stopped, and started again on its own log.
+    pub(super) fn reopen(self) -> Game {
+        self.world.stop();
+        Game {
+            world: opened(&self.initial, &self.store),
+            initial: self.initial,
+            store: self.store,
+            seq: self.seq,
+            t: self.t + 5,
         }
-        game
+    }
+
+    /// `what` read on the world as built and after every part of its log (what is written in one step is in one part).
+    pub(super) fn after_each_part<T>(&self, what: impl Fn(&Replica) -> T) -> Vec<T> {
+        let mut r = self.initial.frozen();
+        let mut out = vec![what(&r)];
+        for rec in recover(&self.store.0.lock().unwrap().bytes)
+            .unwrap()
+            .records
+        {
+            if sim::recorder::is_input(&rec) {
+                continue;
+            }
+            let p = Part::read(&rec).unwrap();
+            if !p.effects.is_empty() {
+                r.apply(&p).expect("the log replays");
+                out.push(what(&r));
+            }
+        }
+        out
     }
 
     /// The acts `sent` all arriving at the next tick, the world then run `ticks` on:
     /// their final answers.
-    fn all(&mut self, sent: Vec<Sent>, ticks: i64) -> Vec<Result<Vec<u64>, String>> {
+    pub(super) fn all(&mut self, sent: Vec<Sent>, ticks: i64) -> Vec<Result<Vec<u64>, String>> {
         let (tx, rx) = std::sync::mpsc::channel();
         let n = sent.len();
         for (k, verb, target, args) in sent {
@@ -213,13 +264,13 @@ impl Game {
     }
 
     /// `k`'s act at the table, done.
-    fn ok(&mut self, k: usize, verb: &str, ticks: i64) {
+    pub(super) fn ok(&mut self, k: usize, verb: &str, ticks: i64) {
         let a = self.all(vec![(k, verb, Some(wheel()), BTreeMap::new())], ticks);
         assert!(a[0].is_ok(), "{k} {verb}: {a:?}");
     }
 
     /// Every one of `who` stands up by its body's own rise, all asked in one tick.
-    fn rise(&mut self, who: &[usize]) {
+    pub(super) fn rise(&mut self, who: &[usize]) {
         let sent = who
             .iter()
             .map(|k| (*k, "eden:rise", None, BTreeMap::new()))
@@ -228,7 +279,7 @@ impl Game {
         assert!(a.iter().all(Result::is_ok), "stood up: {a:?}");
     }
 
-    fn now(&self) -> Replica {
+    pub(super) fn now(&self) -> Replica {
         replay(&self.initial, &self.store)
     }
 

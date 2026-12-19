@@ -229,6 +229,17 @@ impl Hold {
         let [a, b] = self.hands;
         Vec3::new((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2)
     }
+
+    /// The hands this hold takes (#8800, [`hands_of`]).
+    pub fn needs(&self) -> usize {
+        hands_of(self.hands)
+    }
+}
+
+/// How many hands a grip with these two hand points takes (#8800): two, or one where its entry puts both at one point
+/// (`hand_offsets_mm` of two zero vectors).
+pub fn hands_of([a, b]: [Vec3; 2]) -> usize {
+    if a == b { 1 } else { 2 }
 }
 
 /// A carry's holds as said: its load, its phase, since when, until when (a track's end), and each carrier's hold.

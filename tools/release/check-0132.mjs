@@ -211,7 +211,7 @@ async function worldPage(video) {
 const probe = (page, soul, since = 0) => page.evaluate(({ soul, since }) => {
   const v = window.__soulsV2; if (!v) return null;
   const s = v.souls.get(soul), t = v.takes, chunks = t.chunks; if (!s || !chunks.length) return { doing: s?.doing ?? null, activity: null, acts: [], prop: null, said: 0, p: null };
-  const tick = Math.min(chunks.at(-1).toTick, t.serverTick + Math.min(2, (performance.now() - t.receivedAt) / 1000) * 20 - (t.playDelay ?? 30));
+  const tick = Math.min(chunks.at(-1).toTick, t.serverTick + Math.min(2, (performance.now() - t.receivedAt) / 1000) * 20 - (v.follow?.ticks ?? t.playDelay ?? 30));
   let activity = null, prop = null, said = 0, p = null; const acts = new Set();
   for (const c of chunks) {
     if (c.fromTick > tick) break;
@@ -242,7 +242,7 @@ const timeline = (page, soul, pt0) => page.evaluate(({ soul, pt0 }) => {
   return {
     move: of((p) => { const m = p.moves.find((m) => mine(m.body)); return m ? { at: m.start, what: `${m.name} to ${ms(m.end)}` } : undefined; }),
     framed: of((p) => { const n = p.framed.find((n) => mine(n.parent)); return n ? { at: p.from, what: `${n.id}, its record at ${n.at === undefined ? '?' : ms(n.at)}` } : undefined; }),
-    playDelayTicks: v.takes.playDelay,
+    playDelayTicks: v.follow?.ticks ?? v.takes.playDelay,
     // G-late: when the first part after the send that touches this Soul reached the page, on the machine's wall clock (ms)
     arrivedAt: after.find((p) => (p.touched ?? []).some(mine))?.at ?? null,
     // how long after its end each part of the step came, on the same mapping (worldd writes a quiet stretch's part 100 ms after its end)

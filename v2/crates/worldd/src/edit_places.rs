@@ -109,6 +109,23 @@ fn entry_of<'a>(
     }
 }
 
+/// Slot `slot` of `thing` in the thing's own axes, as the entry it reads its places from gives it: the point a body is
+/// held at there, whether or not the thing itself lists one (#8827), and the one it gets on and off at. None for a slot
+/// that holds no body.
+pub fn point_of(tree: &Tree, entries: &Json, thing: Id, slot: u64) -> Option<sim::setdown::Given> {
+    let n = tree.node(tree.handle(thing)?)?;
+    let (kind, fields) = (n.kind().as_str(), n.fields());
+    let entry = entry_of(tree, entries, kind, fields)?.into_owned();
+    let name = import_eden::entry_name(kind, fields).to_owned();
+    import_eden::body_slots_of(thing, kind, fields, &[(name, entry)])
+        .into_iter()
+        .find(|s| s.slot == slot)
+        .map(|s| sim::setdown::Given {
+            at: s.at,
+            stand: s.stand,
+        })
+}
+
 /// Each place's slot with its line of holds and its grips ([`declared`]).
 type Lines = Vec<(u64, Vec<Vec3>, Vec<Vec3>)>;
 
@@ -208,15 +225,28 @@ pub fn follow(
     entries: &Json,
     moved: &BTreeSet<Id>,
 ) -> BTreeSet<Id> {
-    let ground = Some(town.ground);
-    let mut done = BTreeSet::new();
-    let mut buildings = None;
     // What rests on a moved thing moved with it: every node under each, with its own places.
     let mut all: BTreeSet<Id> = slots.read_again(c).into_iter().collect();
     for &node in moved {
         subtree(tree, node, &mut all);
     }
-    for thing in all {
+    read_where_they_rest(slots, town, c, tree, entries, all)
+}
+
+/// Each of `things` that has places and rests under a floor has them registered again where it rests ([`follow`]).
+/// Returns those registered again.
+fn read_where_they_rest(
+    slots: &mut Slots,
+    town: &mut sim::walk::town::Town,
+    c: &sim::controller::Controller,
+    tree: &Tree,
+    entries: &Json,
+    things: BTreeSet<Id>,
+) -> BTreeSet<Id> {
+    let ground = Some(town.ground);
+    let mut done = BTreeSet::new();
+    let mut buildings = None;
+    for thing in things {
         if slots.place(thing).is_none() {
             continue;
         }
@@ -258,6 +288,91 @@ pub fn follow(
         done.insert(thing);
     }
     done
+}
+
+/// #8794: which places somebody can stand at to take them ([`crate::places::ground_at`]), told to `slots`
+/// ([`Slots::set_ground`]): of every thing with `every` (the world's first tick), else of `things` (moved or edited
+/// since) and of the places by ground the town cut again since the last call (`Town::take_recut`: where an obstacle
+/// left and where it came to, whatever moved it), found by that ground ([`Slots::on_ground`]).
+///
+/// A place by changed ground that nobody can stand at, or could not before, has its thing's places read again first, as
+/// a start reads them, so it is taken from wherever it now can be; one that still has its ground costs its lookups
+/// alone. Clear ground to board a place from is looked for at a start only ([`crate::places::register`]), so one with a
+/// boarding reach keeps its stand point and is offered or not as it was, until somebody can stand there. Nothing here is
+/// stored: a start works the same out from the same ground. Returns the things registered again or no longer offered as
+/// they were.
+pub fn judge_ground(
+    slots: &mut Slots,
+    town: &mut sim::walk::town::Town,
+    c: &sim::controller::Controller,
+    tree: &Tree,
+    entries: &Json,
+    things: &BTreeSet<Id>,
+    every: bool,
+) -> BTreeSet<Id> {
+    use crate::places::{Ground, ground_at};
+    let cut = town.take_recut();
+    let mut judge: BTreeSet<(Id, u64)> = BTreeSet::new();
+    let mut out = BTreeSet::new();
+    if every {
+        judge.extend(slots.every_place().map(|p| (p.thing, p.place.slot)));
+    } else {
+        let of = |t: &Id| {
+            let t = *t;
+            slots.places_of(t).map(move |p| (t, p.place.slot))
+        };
+        judge.extend(things.iter().flat_map(of));
+        let mut again = BTreeSet::new();
+        for key in slots.on_ground(town.ground, &cut) {
+            let (thing, slot) = key;
+            judge.insert(key);
+            if things.contains(&thing) || slots.withheld(thing) || slots.moves(thing) {
+                continue;
+            }
+            let Some(at) = slots.place_in(thing, slot).cloned() else {
+                continue;
+            };
+            if (slots.no_ground(thing, slot) || ground_at(town, &at) == Ground::Nothing)
+                && !boards(tree, entries, thing, None)
+            {
+                again.insert(thing);
+            }
+        }
+        out = read_where_they_rest(slots, town, c, tree, entries, again);
+        judge.extend(out.iter().flat_map(|t| {
+            let t = *t;
+            slots.places_of(t).map(move |p| (t, p.place.slot))
+        }));
+    }
+    for (thing, slot) in judge {
+        let Some(at) = slots.place_in(thing, slot).cloned() else {
+            continue;
+        };
+        let some = match ground_at(town, &at) {
+            Ground::Found | Ground::Unknown => true,
+            // Not looked at for a boarding: it stays as it was.
+            Ground::Nothing if !every && boards(tree, entries, thing, Some(slot)) => continue,
+            Ground::Nothing => false,
+        };
+        if slots.set_ground(thing, slot, some) {
+            out.insert(thing);
+        }
+    }
+    out
+}
+
+/// Whether `thing`'s place in `slot` (with none, any place of it) has a boarding reach by its entry (#8794).
+fn boards(tree: &Tree, entries: &Json, thing: Id, slot: Option<u64>) -> bool {
+    let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
+        return false;
+    };
+    let (kind, fields) = (n.kind().as_str(), n.fields());
+    entry_of(tree, entries, kind, fields).is_some_and(|entry| {
+        let named = import_eden::entry_name(kind, fields).to_owned();
+        import_eden::body_slots_of(thing, kind, fields, &[(named, entry.into_owned())])
+            .iter()
+            .any(|s| s.board > 0 && slot.is_none_or(|n| n == s.slot))
+    })
 }
 
 impl Projection {
@@ -642,6 +757,9 @@ impl Projection {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod ground_tests;
 
 #[cfg(test)]
 mod tests {

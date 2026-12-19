@@ -88,6 +88,24 @@ test('#6485: an unlink of the actor\'s may pass its link on ({"to": {"next": <ro
   const e5 = copy(table); e5.forms.play_card.effects[j].to = {next: 'player'}; refused(e5, `forms.play_card.effects.${j}.to`, '');
 });
 
+test('#8854: a transfer may come out of what the actor holds of a kind ({"held": <kind>}), into this thing', () => {
+  const table = load('content/kinds/games/card_table.json');
+  const i = table.forms.leave.effects.findIndex(e => e.change === 'transfer');
+  assert.deepEqual(table.forms.leave.effects[i].from, {held: 'eden:table_hand'});
+  const p = `forms.leave.effects.${i}`, with_ = (to) => { const e = copy(table); Object.assign(e.forms.leave.effects[i], to); return e; };
+  refused(with_({from: {held: 'table hand'}}), `${p}.from.held`, 'a kind');
+  refused(with_({from: {held: 'eden:table_hand', most: 1}}), `${p}.from.most`, '');
+  refused(with_({into_field: 'pile'}), `${p}.into`, 'same field');
+  refused(with_({amount: 0}), `${p}.amount`, 'above zero');
+  const counted = copy(table); counted.forms.leave.needs = [{need: 'enough'}]; refused(counted, `${p}.from`, 'do not count');
+  // a form that is no leave says it needs one held, so that holding none is refused in words
+  const give = copy(table);
+  give.forms.give_back = {who: {link: 'player'}, starts: 'act', needs: [], steps: [], effects: [{change: 'transfer', field: 'cards', from: {held: 'eden:table_hand'}, into: 'this', amount: 1, event: 'gave_a_card_back'}]};
+  refused(give, 'forms.give_back.effects.0.from', '"need": "hand"');
+  give.forms.give_back.needs = [{need: 'hand', holds: 'eden:table_hand'}];
+  assert.deepEqual(F.validateEntry(give), []);
+});
+
 test('#7028: a pass on (unlink with to: {next: <role>}) after the role\'s own unlink is refused: it would find no next holder', () => {
   for (const path of ['content/kinds/games/card_table.json', 'packages/form-rules/cases/kinds/test/story_circle.json']) {
     const entry = load(path);
