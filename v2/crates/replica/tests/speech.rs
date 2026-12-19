@@ -145,7 +145,10 @@ fn i8719_the_line_a_client_reads_ends_with_whether_the_named_soul_heard() {
     assert_eq!(none, None);
     let parts: Vec<&str> = line.split(' ').collect();
     assert_eq!(parts.len(), 6, "{line} (said by {speaker})");
-    assert_eq!((parts[0], parts[1], parts[4], parts[5]), ("heard", "7", "-", "6869"));
+    assert_eq!(
+        (parts[0], parts[1], parts[4], parts[5]),
+        ("heard", "7", "-", "6869")
+    );
     assert_eq!(read(Some(0)), (Some(false), format!("{line} 0")));
     assert_eq!(read(Some(1)), (Some(true), format!("{line} 1")));
 }

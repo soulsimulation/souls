@@ -639,10 +639,7 @@ fn i8719_a_say_to_a_named_soul_records_its_addressee() {
         (1, words("to a word")),
         (words::TO, Value::Text(n("eden:nobody"))),
     ];
-    let (k, a) = kind(&send(
-        &r.world,
-        &intent(b0, "eden:say", None, sequence, &p),
-    ));
+    let (k, a) = kind(&send(&r.world, &intent(b0, "eden:say", None, sequence, &p)));
     assert_eq!(k, 2, "a parameter 2 that is no id is refused, not {a}");
     assert!(a.contains(words::TO_NOT_A_BODY), "{a}");
     let (log, _) = r.end(|store, said| {

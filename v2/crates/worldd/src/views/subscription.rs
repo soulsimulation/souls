@@ -1170,11 +1170,9 @@ impl Hub {
             // said to heard it (#8719). Of one hidden from it that copy tells nothing: no field, and the count as if it
             // had not been named. A node that is no body is always "not heard", wherever it is.
             let unseen = u64::from(to.is_some_and(|t| t.hidden && t.added));
-            let others = speaker
-                .map(|sp| hearers.len() as u64 - u64::from(hearers.contains(&sp)) - unseen);
-            let heard_to = to
-                .filter(|t| !t.hidden)
-                .map(|t| hearers.contains(&t.node));
+            let others =
+                speaker.map(|sp| hearers.len() as u64 - u64::from(hearers.contains(&sp)) - unseen);
+            let heard_to = to.filter(|t| !t.hidden).map(|t| hearers.contains(&t.node));
             for s in self.subs.iter_mut().flatten() {
                 let hears = s.sees(readers)
                     && s.scopes
