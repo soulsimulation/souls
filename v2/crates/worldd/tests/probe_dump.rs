@@ -46,7 +46,7 @@ fn dump() {
             let v = town.view();
             if let Ok(e) = p.walk_end() {
                 let ok = v.stand_near(p.floor, e, 1, None).is_some() && !v.sealed(p.floor, e);
-                judged += &format!("{:?} {} stands={ok} passage={passage} at {e:?}\n", p.thing.counter, p.place.slot);
+                judged += &format!("{:?} {} stands={ok} passage={passage} at {e:?}\n", p.thing.counter(), p.place.slot);
             }
         }
         println!("{name}: {} places, {moved} moved", places.len());
