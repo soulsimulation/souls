@@ -169,6 +169,22 @@ pub mod io {
         /// Staged kill: the `n`th file this thread names, and every one after, is refused (0: none), as if the
         /// process died just before it.
         pub(super) static KILL_AT: Cell<u64> = const { Cell::new(0) };
+        /// The machine's wall clock as a test sets it, µs, shared with the part writer's thread; a slow disk moves it
+        /// on instead of waiting. None: the machine's own.
+        pub(super) static TEST_WALL: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicI64>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    /// The machine's wall clock now, µs, and how far the world's clock runs ahead of it, ms
+    /// ([`crate::measures::CLOCK_AHEAD_MS`]).
+    pub(super) fn wall() -> (i64, i64) {
+        #[cfg(test)]
+        if let Some(at) = TEST_WALL.with_borrow(|w| w.as_ref().map(|w| w.load(Relaxed))) {
+            return (at, 0);
+        }
+        (
+            crate::answers::now(),
+            crate::measures::CLOCK_AHEAD_MS.load(Relaxed),
+        )
     }
     /// A file is about to get its final name: refused from a staged kill on (tests only).
     pub(super) fn naming() -> std::io::Result<()> {
@@ -188,7 +204,11 @@ pub mod io {
     pub(super) fn sync(f: &std::fs::File) -> std::io::Result<()> {
         #[cfg(test)]
         if SLOW_SYNC_MS.get() > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(SLOW_SYNC_MS.get()));
+            let ms = SLOW_SYNC_MS.get();
+            match TEST_WALL.with_borrow(Clone::clone) {
+                Some(w) => _ = w.fetch_add(ms as i64 * 1000, Relaxed),
+                None => std::thread::sleep(std::time::Duration::from_millis(ms)),
+            }
         }
         let here = HERE.get();
         if here == 0 {
@@ -1481,6 +1501,8 @@ pub struct PublicWriter<S> {
     /// is behind the world is the wall time now less this (`stream_behind_ms` in `health.json`).
     /// Shared with the part writer's thread ([`PublicWriter::write_beside`]), which sets it once the pointer is named.
     shown_wall_ms: Arc<std::sync::atomic::AtomicI64>,
+    /// How late each part was named (#8091): the process's count, or a test's own.
+    named: Arc<crate::measures::Named>,
     /// Beside ([`PublicWriter::write_beside`]): the part writer's thread, which writes, syncs and names what this one
     /// cuts, in the order cut. None: written here, in turn, as before.
     files: Option<FilesThread>,
@@ -1932,8 +1954,8 @@ enum Op {
     TextAgain(PathBuf, Vec<u8>),
     /// Old generations' folders, removed on the stream's clean-up thread ([`backup::Spool::prune_folders`]).
     Prune(OldGenerations),
-    /// The pointer, whole, and the wall time (ms) at which the newest world time it names fell.
-    Pointer(PathBuf, Vec<u8>, Option<i64>),
+    /// The pointer, whole, and what it shows.
+    Pointer(PathBuf, Vec<u8>, Shown),
     /// The records before this are in published parts ([`PublicWriter::durable_cursor`]).
     Durable(u64),
     /// Answered once every step before it is done or refused ([`PublicWriter::wait_written`]).
@@ -1962,6 +1984,16 @@ impl Op {
     }
 }
 
+/// What a pointer shows, by its own anchor.
+#[derive(Clone, Copy)]
+struct Shown {
+    /// The wall time, ms, at which the newest world time it names fell; none before the first part or quiet time.
+    wall_ms: Option<i64>,
+    /// #8091: the pointer names a new part, whose half second ended at this wall time, µs. None: a still world's, or
+    /// one written again over parts already named.
+    part_ended: Option<i64>,
+}
+
 /// A part's files (#2803 follow-up): its recovery objects (spool keys, each once) and the chain's head, the part and
 /// its text file, and the pointer, written, synced together in one wait and named in that order ([`Group`]); then the
 /// part's text written again without the rows a removal took out while it was cut (W7), and the pointer named last.
@@ -1970,7 +2002,7 @@ struct PartFiles {
     objects: Vec<(String, Vec<u8>)>,
     head: Option<(String, Vec<u8>)>,
     files: Vec<(PathBuf, Vec<u8>)>,
-    pointer: Option<(PathBuf, Vec<u8>, Option<i64>)>,
+    pointer: Option<(PathBuf, Vec<u8>, Shown)>,
     text: Option<PartText>,
     /// The records before this are in published parts once it is named.
     durable: u64,
@@ -2041,6 +2073,7 @@ struct Disk<'a> {
     spool: Option<&'a backup::Spool>,
     text: Option<&'a Store>,
     shown: &'a std::sync::atomic::AtomicI64,
+    named: &'a crate::measures::Named,
     durable: &'a std::sync::atomic::AtomicU64,
 }
 
@@ -2089,9 +2122,13 @@ impl Disk<'_> {
         }
     }
 
-    /// A pointer naming `shown` is on the disk.
-    fn shown(&self, shown: Option<i64>) {
-        if let Some(at) = shown {
+    /// A pointer showing `shown` is in place, after every file it names: where a viewer stands, and how late the part
+    /// it names is (#8091).
+    fn shown(&self, shown: Shown) {
+        if let Some(ended) = shown.part_ended {
+            self.named.part(ended, self::io::wall().0);
+        }
+        if let Some(at) = shown.wall_ms {
             self.shown.store(at, std::sync::atomic::Ordering::Relaxed);
         }
     }
@@ -2437,6 +2474,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 spool: self.spool.as_ref(),
                 text: self.text.as_deref(),
                 shown: &self.shown_wall_ms,
+                named: &self.named,
                 durable: &std::sync::atomic::AtomicU64::new(0),
             }
             .run(op),
@@ -2460,12 +2498,14 @@ impl<S: ObjectStore> PublicWriter<S> {
         let spool = spool.clone();
         let text = self.text.clone();
         let shown = Arc::clone(&self.shown_wall_ms);
+        let named = Arc::clone(&self.named);
         let durable = Arc::new(std::sync::atomic::AtomicU64::new(self.chunk_start));
         // A test's slow disk or staged kill is the part writer's, not this thread's.
         #[cfg(test)]
         let staged = (
             self::io::SLOW_SYNC_MS.replace(0),
             self::io::KILL_AT.replace(0),
+            self::io::TEST_WALL.with_borrow(Clone::clone),
         );
         let refused: Arc<std::sync::Mutex<Option<Refusal>>> = Arc::default();
         let (durable_w, refused_w) = (Arc::clone(&durable), Arc::clone(&refused));
@@ -2477,11 +2517,13 @@ impl<S: ObjectStore> PublicWriter<S> {
                 {
                     self::io::SLOW_SYNC_MS.set(staged.0);
                     self::io::KILL_AT.set(staged.1);
+                    self::io::TEST_WALL.set(staged.2);
                 }
                 let disk = Disk {
                     spool: Some(&spool),
                     text: text.as_deref(),
                     shown: &shown,
+                    named: &named,
                     durable: &durable_w,
                 };
                 let mut stopped = false;
@@ -2667,6 +2709,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             quiet_from: None,
             reached: None,
             shown_wall_ms: Arc::new(std::sync::atomic::AtomicI64::new(i64::MIN)),
+            named: Arc::clone(&crate::measures::STREAM_NAMED),
             files: None,
             broken: false,
             closed_kinds: closed,
@@ -5065,7 +5108,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         }
         lap.mark(9);
         if !with_pointer {
-            self.pointer(None)?;
+            let (pointer, at) = self.pointer_bytes(None)?;
+            self.send(Op::Pointer(self.dir.join(POINTER), pointer, at))?;
         }
         self.quiet_from = self.last_to;
         self.broken = false;
@@ -5076,16 +5120,17 @@ impl<S: ObjectStore> PublicWriter<S> {
         prof::count(0, 1, 0);
         Ok(())
     }
+    /// The pointer written with no new part: at an open, a fresh generation, or a still world's quiet time.
     fn pointer(&self, quiet: Option<i64>) -> R<()> {
-        let (bytes, shown) = self.pointer_bytes(quiet)?;
+        let (bytes, mut shown) = self.pointer_bytes(quiet)?;
+        shown.part_ended = None;
         self.send(Op::Pointer(self.dir.join(POINTER), bytes, shown))
     }
-    /// The pointer's bytes now, and the wall time (ms) at which the newest world time it names fell, by its anchor.
-    fn pointer_bytes(&self, quiet: Option<i64>) -> R<(Vec<u8>, Option<i64>)> {
+    /// The pointer's bytes now, and what it shows by its anchor, taking the newest part for a new one.
+    fn pointer_bytes(&self, quiet: Option<i64>) -> R<(Vec<u8>, Shown)> {
         // The anchor pairs the world's time with the machine's wall clock, which viewers compare with their own: the
         // world's clock runs ahead of the machine's by a step (O10, `measures::CLOCK_AHEAD_MS`).
-        let wall = crate::answers::now();
-        let ahead = crate::measures::CLOCK_AHEAD_MS.load(std::sync::atomic::Ordering::Relaxed);
+        let (wall, ahead) = self::io::wall();
         let real = wall.saturating_add(ahead.saturating_mul(1000));
         let world =
             mapped_now(self.canonical.tree().time(), self.clock_seed, real).or_else(|_| {
@@ -5131,10 +5176,15 @@ impl<S: ObjectStore> PublicWriter<S> {
         if let Some(due) = self.asleep {
             value.insert(11, Value::Array(due.map(int).into_iter().collect()));
         }
-        let shown = self.last_to.max(quiet).map(|shown| {
-            wall.div_euclid(1000)
-                .saturating_sub(world.saturating_sub(shown).div_euclid(1000))
-        });
+        let shown = Shown {
+            wall_ms: self.last_to.max(quiet).map(|shown| {
+                wall.div_euclid(1000)
+                    .saturating_sub(world.saturating_sub(shown).div_euclid(1000))
+            }),
+            part_ended: self
+                .last_to
+                .map(|end| wall.saturating_sub(world.saturating_sub(end))),
+        };
         Ok((wire(Value::Map(value))?, shown))
     }
     /// The wall time, ms, at which the newest world time this stream's pointer names fell; none before its first.

@@ -7,6 +7,7 @@
 //! writes the undo through the history, whose rule finds the same effects and judges the bodies as they stand.
 
 use crate::buildsafe::{self, PreparedMaps, TownCopy};
+use crate::measures;
 use replica::apply::Replica;
 use replica::edit::{Refused, Unsafe};
 use replica::effects::{Actor, Effect, Part};
@@ -14,6 +15,7 @@ use replica::encode::{Value, encode};
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::world_model::Kind;
+use sim::edit::PlannedMap;
 use sim::edit::safety::{self, Guard, Known, Who};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -111,6 +113,8 @@ pub struct Ask<'a> {
     pub sizes: &'a BTreeMap<Id, Size>,
     pub source: Option<&'a buildsafe::MapBasis>,
     pub movers: &'a [sim::controller::BuildBasis],
+    /// Where its time goes, recorded as an edit's (#5216, #8714).
+    pub stages: &'a measures::EditStages,
 }
 
 /// Off the clock: the creator, G2's rule on `town` (or on the copy's whole ground without one) and the maps.
@@ -133,24 +137,37 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
     let unchecked = |e: String| refused("edit.unsafe-check", e);
     // Each body class on the town's kept basis, as an edit's (#6285): no class's whole ground cut.
     let sizes: BTreeSet<Size> = a.sizes.values().copied().collect();
-    let (guard, classes) = match town.on(a.copy, ground, false) {
-        Some(t) => safety::guard_kept_classes(a.copy.tree(), header, &part, &Known::of(t), sizes)
-            .map(|(g, classes, _)| (g, classes)),
+    a.stages.end(measures::EDIT_CHECK);
+    let t = town.on(a.copy, ground, false);
+    a.stages.end(measures::EDIT_TOWN);
+    // The ground the guard cut is kept for the walkers' maps, as an edit's is (#3743, #8714).
+    let (guard, classes, kept) = match t {
+        Some(t) => {
+            let known = Known::of(t);
+            safety::guard_kept_classes(a.copy.tree(), header, &part, &known, sizes)
+                .map(|(g, c, r)| (g, c, Some(PlannedMap::of(part.clone(), &known, r))))
+        }
         None => safety::guard(a.copy.tree(), header, ground, &part).and_then(|g| {
             let mut classes = BTreeMap::new();
             for size in sizes.into_iter().filter(|&s| s != Size::Standard) {
                 let c = safety::guard_for(a.copy.tree(), header, ground, &part, size)?;
                 classes.insert(size, c);
             }
-            Ok((g, classes))
+            Ok((g, classes, None))
         }),
     }
     .map_err(unchecked)?;
+    a.stages.end(measures::EDIT_PLAN);
     judge(&guard, &classes, a.sizes, &souls)?;
+    a.stages.end(measures::EDIT_PLACES);
     let maps = a
         .source
-        .map(|s| PreparedMaps::prepare_part(a.copy, Arc::new(part), s, a.movers))
+        .map(|s| PreparedMaps::prepare_undo(a.copy, Arc::new(part), kept, s, a.movers))
         .transpose()?;
+    a.stages.end(measures::EDIT_MAPS);
+    if let Some(m) = &maps {
+        a.stages.ground_of(&m.live);
+    }
     Ok(Checked {
         redo: a.redo,
         effects: a.effects,
@@ -160,3 +177,6 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
         maps,
     })
 }
+
+#[cfg(test)]
+mod tests;

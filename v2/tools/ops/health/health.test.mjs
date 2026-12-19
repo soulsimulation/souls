@@ -8,9 +8,9 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { directoryVerifier, serve } from './page.mjs';
-import { collector, report as historyReport, text as historyText, bytes, DEFAULTS } from './history.mjs';
+import { collector, reduce, sampleLines, report as historyReport, text as historyText, bytes, DEFAULTS } from './history.mjs';
 import { rollupDay, report as usageReport } from './usage.mjs';
-import { readWorlds } from './read.mjs';
+import { readWorlds, worldRow } from './read.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const V2 = join(HERE, '..', '..', '..');
@@ -281,6 +281,32 @@ test('a4: report --range 24h prints from the history, which stays under its decl
   assert.ok(bytes(small) <= 3_000_000);
 });
 
+test('#8091: a row and the history carry how late parts were named and ticks began; a still world has count 0, an old one null', () => {
+  const root = scratch(), t = Date.parse('2026-12-18T10:00:00Z');
+  const put = (w, more) => { mkdirSync(join(root, 'worlds', w), { recursive: true });
+    writeFileSync(join(root, 'worlds', w, 'health.json'), JSON.stringify({ at_unix_ms: t, ticks: { count: 9, p99_us: 900 }, over_budget: 0, ...more })); };
+  const named = (count, over, max_us) => ({ count, mean_us: 9000, p50_us: 8000, p99_us: 61_000, max_us, over_250_ms: over, over_500_ms: over ? 1 : 0 });
+  const lag = { count: 9, mean_us: 300, p50_us: 200, p99_us: 2100, max_us: 90_000, overruns: 2 };
+  put(W1, { stream_named: named(14_400, 12, 800_000), tick_lag: lag });
+  put(W2, { stream_named: named(0, 0, 0), tick_lag: lag });
+  put(SLEEPER, {});
+  const rows = [W1, W2, SLEEPER].map((w) => worldRow(root, w, t));
+  assert.deepEqual(rows.map((r) => r.parts), [{ count: 14_400, over_250: 12, over_500: 1, p99_ms: 61, max_ms: 800 },
+    { count: 0, over_250: 0, over_500: 0, p99_ms: 61, max_ms: 0 }, null]);
+  assert.deepEqual(rows.map((r) => r.tick_lag), [{ overruns: 2, p99_ms: 2.1, max_ms: 90 }, { overruns: 2, p99_ms: 2.1, max_ms: 90 }, null]);
+  const samples = sampleLines(rows, t).trim().split('\n').map((l) => JSON.parse(l)), late = ({ pn, p250, p500, pmax, tmax, to }) => [pn, p250, p500, pmax, tmax, to];
+  assert.deepEqual(samples.map(late), [[14_400, 12, 1, 800, 90, 2], [0, 0, 0, 0, 90, 2], Array(6).fill(undefined)]);
+  assert.ok(!('pn' in samples[2]), 'an old world\'s line is as it was');
+  // An hour keeps the most of each, a restart's counters among them; an old world's hour has none.
+  const hours = reduce([...samples, { ...samples[0], t: t + 60_000, pn: 5, p250: 0, p500: 0, pmax: 20, tmax: 4, to: 0 }]);
+  assert.deepEqual(hours.map(late), [[14_400, 12, 1, 800, 90, 2], [0, 0, 0, 0, 90, 2], Array(6).fill(undefined)]);
+  const dir = join(scratch(), 'history');
+  collector(dir).add(rows, t);
+  const r = historyReport(dir, '24h', t + 1000);
+  assert.deepEqual(r.worlds.map((w) => [w.parts_max, w.parts_over_250_max, w.part_late_ms_max, w.tick_late_ms_max]), [[14_400, 12, 800, 90], [0, 0, 0, 90], [null, null, null, null]]);
+  assert.match(historyText(r), /part late max ms  tick late max ms\n.* 14400 +12 +800 +90\n/);
+});
+
 test('a5: the page, the roll-up and the history wake no sleeping world; the page holds no Soul\'s words or token', async () => {
   const root = machine(), dir = await directory(), p = await page(root, dir);
   try {
@@ -303,7 +329,7 @@ test('a5: the page, the roll-up and the history wake no sleeping world; the page
     const walk = (v) => { if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (!Array.isArray(v)) keys.add(k); walk(x); } };
     walk(JSON.parse(body));
     assert.deepEqual([...keys].sort(), ['acts', 'at', 'awake', 'budget_ms', 'client', 'clients', 'cost', 'disk', 'failures', 'free_bytes', 'free_pct', 'health_age_s', 'in_5_min', 'lag_ms', 'last_exit', 'next_try',
-      'not_metered', 'over_budget', 'p99_ms', 'restarts', 'souls', 'state', 'tick', 'wake_at', 'watcher', 'where', 'world', 'worlds']);
+      'not_metered', 'over_budget', 'p99_ms', 'parts', 'restarts', 'souls', 'state', 'tick', 'tick_lag', 'wake_at', 'watcher', 'where', 'world', 'worlds']);
   } finally { p.close(); dir.close(); }
 });
 

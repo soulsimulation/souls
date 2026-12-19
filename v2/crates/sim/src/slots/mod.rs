@@ -74,7 +74,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use replica::bodies::{Class, SkillShape, Want};
-use replica::effects::Refusal;
+use replica::effects::{Body, Change, Effect, Refusal, TransferRec};
 use replica::encode::Name;
 use replica::ids::{Id, Minter};
 use replica::kinds::sizes::{Build, Size};
@@ -804,6 +804,48 @@ pub enum LetOut {
 /// The refusal of a restart's way out for a body held in a place with none ([`LetOut::Held`]).
 pub const NO_WAY_OUT: &str = "place-no-way-out";
 
+/// The refusal of a take or a lift of a thing a body uses a place of, or of what such a thing rests on (#8725,
+/// [`thing_in_use`]), and of a removal of the thing a form is done at with a body on or in it.
+pub const THING_IN_USE: &str = "thing-in-use";
+
+/// [`THING_IN_USE`] for `by`, who asks for what `thing` is or rests on while `user` uses a place of `thing`: it says the
+/// way out.
+pub fn thing_in_use(by: Option<Id>, thing: Id, user: Id) -> Refusal {
+    let next = if by == Some(user) {
+        "leave it first, then ask again".to_owned()
+    } else {
+        format!(
+            "ask {} to leave it, or wait until it is free, then ask again",
+            show(user)
+        )
+    };
+    Refusal {
+        name: THING_IN_USE,
+        detail: format!(
+            "{} uses a place of {}; next: {next}",
+            show(user),
+            show(thing)
+        ),
+    }
+}
+
+/// Refuses [`THING_IN_USE`] when one of `used` (a thing, its user) is `thing` or rests on it in `tree`.
+fn free_in(used: &[(Id, Id)], tree: &Tree, thing: Id, by: &[Id]) -> R<()> {
+    let on = |t: Id| {
+        let up = |n: &Id| tree.handle(*n).and_then(|h| tree.node(h)?.parent());
+        std::iter::successors(Some(t), up)
+            .take(64)
+            .any(|n| n == thing)
+    };
+    match used.iter().find(|(t, _)| on(*t)) {
+        Some(&(t, user)) => Err(thing_in_use(by.contains(&user).then_some(user), t, user)),
+        None => Ok(()),
+    }
+}
+
+/// #8726: the refusal of a sit, lie, join or rise on a thing that is carried ([`Slots::withhold`]).
+pub const THING_NOT_AT_REST: &str = "thing-not-at-rest";
+
 /// What a restart does with a body it finds on a line of holds (#7373, #7478, [`Slots::resume_on_holds`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OnHolds {
@@ -1185,6 +1227,12 @@ pub struct Slots {
     /// The courses the world gives at its start to rides on none yet ([`Slots::give_course`]), drained by its next
     /// tick ([`Slots::courses_given`]), which writes each and starts it moving.
     given: Vec<(Id, crate::courses::Course)>,
+    /// #8726: the things carried now (in a hand, on a crew's frame), whose places are not offered
+    /// ([`Slots::withhold`]).
+    withheld: BTreeSet<Id>,
+    /// #8726: the things that moved while a body was on its way into or out of one of their places, so those could not
+    /// follow ([`Slots::follow`]): read again once they can ([`Slots::to_read_again`]).
+    stale: BTreeSet<Id>,
 }
 
 impl Slots {
@@ -1609,16 +1657,17 @@ impl Slots {
 
     /// A thing moved by an ordinary act (#8385: set down from a hand, landed from a carry or a push): its places are
     /// `places`, where it rests now, in place of those registered where it stood before. Only the places change: its
-    /// lines of holds, its boxes and every other thing's places and holds stay. Nothing changes, and `false`, when
-    /// a body holds or is taking one of its places (an occupied place is never moved under its body), when it moves
-    /// on a course, its seats run with their cabin or its trips end somewhere (a ride's places are registered with
-    /// its runs, by an edit), or when `places` is empty, names another thing or names one slot twice.
+    /// lines of holds, its boxes and every other thing's places and holds stay. Nothing changes, and `false`, when it
+    /// moves on a course, its seats run with their cabin or its trips end somewhere (a ride's places are registered
+    /// with its runs, by an edit), or when `places` is empty, names another thing or names one slot twice.
+    ///
+    /// #8726: a body settled in one of its places was moved with the thing, in the thing's own frame, so the place is
+    /// registered where both now are and the body is not moved: its rise then steps off there, never back where the
+    /// thing stood before. While a body is on its way into a place or out of it (on the floor beside where the thing
+    /// was), or holds a place `places` no longer has, nothing changes and the thing is kept to be read again
+    /// ([`Slots::to_read_again`]).
     pub fn follow(&mut self, thing: Id, places: Vec<PlaceAt>) -> bool {
-        if places.is_empty()
-            || self.holder(thing).is_some()
-            || self.moves(thing)
-            || self.trips.contains_key(&thing)
-        {
+        if places.is_empty() || self.moves(thing) || self.trips.contains_key(&thing) {
             return false;
         }
         let mut next = BTreeMap::new();
@@ -1627,9 +1676,141 @@ impl Slots {
                 return false;
             }
         }
+        let kept = |(k, h): (&Spot, &Hold)| {
+            matches!(h.state, State::Seated(_))
+                && next.get(&seat_of(*k)).is_some_and(|p| k.2 < p.most())
+        };
+        if !self.held_on(thing).all(kept) {
+            self.stale.insert(thing);
+            return false;
+        }
         self.places.retain(|(id, _), _| *id != thing);
         self.places.extend(next);
+        self.stale.remove(&thing);
         true
+    }
+
+    /// Each hold of a place of `thing`.
+    fn held_on(&self, thing: Id) -> impl Iterator<Item = (&Spot, &Hold)> {
+        self.held.range((thing, 0, 0)..=(thing, u64::MAX, u32::MAX))
+    }
+
+    /// #8726: `thing` moved while a body climbs down its line of holds ([`Slots::climbing_on`]): its places are read
+    /// again once none does ([`Slots::to_read_again`]).
+    pub fn moved_in_use(&mut self, thing: Id) {
+        self.stale.insert(thing);
+    }
+
+    /// #8726: takes `thing`'s places back while it is carried (`held`: in a hand, on a crew's frame), or offers them
+    /// again. Taken back, a sit, a lie, a join and a rise there are refused [`THING_NOT_AT_REST`].
+    pub fn withhold(&mut self, thing: Id, held: bool) {
+        if held {
+            self.withheld.insert(thing);
+        } else {
+            self.withheld.remove(&thing);
+        }
+    }
+
+    /// Whether `thing`'s places are taken back while it is carried ([`Slots::withhold`]).
+    pub fn withheld(&self, thing: Id) -> bool {
+        self.withheld.contains(&thing)
+    }
+
+    /// Refuses [`THING_NOT_AT_REST`] while `thing` is carried, or in another thing at no point of it.
+    fn at_rest(&self, thing: Id) -> R<()> {
+        if self.withheld(thing) {
+            return refuse(
+                THING_NOT_AT_REST,
+                format!(
+                    "{} is not at rest: it is in a hand, on a crew's frame or packed in another thing. Its places are \
+                     offered once it is set down; next: ask again once it is set down",
+                    show(thing)
+                ),
+            );
+        }
+        Ok(())
+    }
+
+    /// #8726: the things moved while their places could not follow ([`Slots::follow`]) and that can now: no body is
+    /// on its way into or out of a place of theirs, or climbing down them.
+    pub fn to_read_again(&self, c: &Controller) -> Vec<Id> {
+        self.stale
+            .iter()
+            .copied()
+            .filter(|t| {
+                self.held_on(*t)
+                    .all(|(_, h)| matches!(h.state, State::Seated(_)))
+                    && self.climbing_on(c, *t).is_none()
+            })
+            .collect()
+    }
+
+    /// [`Slots::to_read_again`], each taken off the list as it is read: one that still cannot follow is put back by
+    /// [`Slots::follow`] or [`Slots::moved_in_use`], and one carried or gone meanwhile is not asked again each tick.
+    pub fn read_again(&mut self, c: &Controller) -> Vec<Id> {
+        let again = self.to_read_again(c);
+        for thing in &again {
+            self.stale.remove(thing);
+        }
+        again
+    }
+
+    /// #8725: refuses [`THING_IN_USE`] when a body uses a place of `thing` or of a thing that rests on it in `tree`,
+    /// for `by`, the bodies that ask: one of them that uses it is told to leave it.
+    pub fn not_in_use(&self, c: &Controller, tree: &Tree, thing: Id, by: &[Id]) -> R<()> {
+        free_in(&self.in_use(c), tree, thing, by)
+    }
+
+    /// #8725: the rule asked again where `effects` are written, over `tree` as they find it. Their own check
+    /// (`forms::amounts`, the crew's lift) can be ticks older, a walkers' map prepared between, and a body may have
+    /// taken a place since: each thing they move or remove that a body uses a place of, or that such a thing rests on,
+    /// is refused [`THING_IN_USE`], nothing written. Whoever is written first has it.
+    ///
+    /// A thing already carried is passed over: its places are taken back ([`Slots::withhold`]), so nobody took one
+    /// since the check, and a crew's landing or a put is never held up in its hands. `by`: the bodies that ask, besides
+    /// whoever a thing goes to.
+    pub fn still_free(&self, c: &Controller, tree: &Tree, effects: &[Effect], by: &[Id]) -> R<()> {
+        let mut moved: Vec<(Id, Option<Id>)> = Vec::new();
+        for e in effects {
+            match &e.body {
+                Body::Transfer(TransferRec::Leave { node, pose, .. }) => {
+                    moved.push((*node, Some(pose.frame.node)));
+                }
+                Body::Changes(changes) => moved.extend(changes.iter().filter_map(|c| {
+                    Some(match &c.change {
+                        Change::Reparent { node, pose, .. } => (*node, Some(pose.frame.node)),
+                        Change::Remove { node } => (*node, None),
+                        _ => return None,
+                    })
+                })),
+                _ => {}
+            }
+        }
+        if moved.is_empty() {
+            return Ok(());
+        }
+        let mut used = self.in_use(c);
+        used.retain(|(t, _)| !self.withheld(*t));
+        for (thing, to) in moved {
+            let by: Vec<Id> = by.iter().copied().chain(to).collect();
+            free_in(&used, tree, thing, &by)?;
+        }
+        Ok(())
+    }
+
+    /// #8725: every thing a body uses a place of, with that body: in it, on its way into it, or climbing down its line
+    /// of holds. A take or put of one, or of a thing it rests on, is refused `thing-in-use` (`forms::amounts`).
+    pub fn in_use(&self, c: &Controller) -> Vec<(Id, Id)> {
+        let mut out: Vec<(Id, Id)> = self.held.iter().map(|(k, h)| (k.0, h.body)).collect();
+        out.extend(
+            self.on_line
+                .iter()
+                .filter(|(b, (_, floor, at))| c.lands_at(**b) == Some((*floor, *at)))
+                .map(|(b, (t, ..))| (*t, *b)),
+        );
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// Gives `thing`'s place in `slot` its line of holds (#7373): each hold's offset from the slot's point in the slot's
@@ -2034,6 +2215,7 @@ impl Slots {
         now: Micros,
     ) -> R<Instance> {
         self.at_home(r.thing, now, crate::links::boarding::CROSSING)?;
+        self.at_rest(r.thing)?;
         let slot = match r.slot {
             Some(s) => s,
             // A slot that moves with its cabin and stands away from its own stop is not free to take now (N14).
@@ -2567,6 +2749,7 @@ impl Slots {
             return not_seated();
         };
         self.leavable(key.0, now)?;
+        self.at_rest(key.0)?;
         // From a seat that moves with its cabin, only at a stop, with time to stand up before it leaves (N14).
         let stop = self
             .stop_now(seat_of(key), now, crate::links::boarding::CROSSING)?

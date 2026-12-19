@@ -577,8 +577,12 @@ pub fn check(
             sim::slots::hands::holder_other_than(&bodies?.runner.controller, at, body)
         })
         .map(replica::world_model::show);
-    // The kinds the world itself defines (#7636), read only for a refused amount: its way out may be their act.
-    let own = if matches!(reason, "not_enough" | "no_room") {
+    // The kinds the world itself defines (#7636), read only for a refused amount, whose way out may be their act, and a
+    // count one act of this entry moves, which their act may move too (#8721).
+    let need = i.and_then(|i| needs.get(i));
+    let own = if matches!(reason, "not_enough" | "no_room")
+        || sole_mover(entry, need, reason, &verdict).is_some()
+    {
         Value::Obj(
             replica::kinds::defined::nodes(tree)
                 .into_iter()
@@ -592,7 +596,7 @@ pub fn check(
         Value::Null
     };
     let words = words(
-        i.and_then(|i| needs.get(i)),
+        need,
         reason,
         &verdict,
         &Asked {
@@ -734,7 +738,7 @@ struct Asked<'a> {
     act: &'a Value,
     state: &'a Value,
     /// The kinds by name: those R2 was given, every one the world is built with, and those the world itself defines
-    /// (#7636; read only for a refused amount, which looks for an act among them all).
+    /// (#7636; read only for a refused amount or a count one act moves, which look for an act among them all).
     kinds: [&'a Value; 3],
     /// The other body holding the thing R2's `take` fix names, by its short id.
     holder: Option<String>,
@@ -929,6 +933,25 @@ impl Asked<'_> {
         offered(entry, node, false).map(|name| format!("{name} on {}", said(node)))
     }
 
+    /// #8721: the one act that moves this thing's own count the way the refused need asks ([`sole_mover`]), and whose it
+    /// is, as a fact: "rises only by <form>, which is for its <link> (<ends>)". R2 names no fix there. Never that one of
+    /// them may start it now, which this input cannot say (it holds no node for a link's other end), nor that asking
+    /// again works. None where nobody holds the link, the actor does, or another kind's act moves it too.
+    fn others_move(&self, (name, link, field, up): (&str, &str, &str, bool)) -> Option<String> {
+        let this = self.act.get("this")?;
+        let ends = self.ends(Some(this), "links", link);
+        if ends.is_empty() || self.is_among(ends) || self.moved_elsewhere(this, field, up).is_ok() {
+            return None;
+        }
+        let who: Vec<String> = ends.iter().map(said).collect();
+        Some(format!(
+            "{} only by {name}, which is for its {} ({})",
+            if up { "rises" } else { "falls" },
+            link.replace('_', " "),
+            listed(&who)
+        ))
+    }
+
     /// #8531: where neither this thing nor `node` offers the act that moves `node`'s field `field` up or down
     /// ([`Self::moves_field`]), the act of another kind that does: one that takes a thing of `node`'s kind by an
     /// argument it selects by kind, and moves the amount into or out of it (a fire's toast of a skewer), said with the
@@ -1039,8 +1062,8 @@ impl Asked<'_> {
 
     /// What R2's fix for a refusal says to do next, as words: the same form with the arguments that differ, another
     /// form with the arguments it needs given (R2's `takes`, their names), or a hand or walk step by the client's own
-    /// command for it (`pick_up`, as the client's `take` step is asked). None where that step would be refused in
-    /// turn: a thing in another's hand, or more hands than the body has.
+    /// command for it (`pick_up`, as the client's `take` step is asked). A thing in another's hand names its holder's
+    /// give, or the wait, instead (#8721). None where the step would be refused in turn: more hands than the body has.
     fn next(&self, fix: Option<&Value>) -> Option<String> {
         let fix = fix?;
         if let Some(form) = fix.get("form").and_then(Value::str) {
@@ -1074,22 +1097,25 @@ impl Asked<'_> {
         Some(match step {
             "put" => "put down what you hold".to_owned(),
             "take" => {
-                if self.holder.is_some() {
-                    return None;
-                }
                 let thing = fix.get("thing");
                 let kind = fix
                     .get("kind")
                     .or_else(|| self.node(thing)?.get("kind"))
                     .and_then(Value::str);
                 let fills = kind.map_or(Some(1), |k| self.fills(k))?;
-                // A kind by its exact id, with no article, as every refusal names one.
-                let take = format!(
-                    "pick_up {}",
-                    of("thing")
-                        .or_else(|| of("kind"))
-                        .unwrap_or_else(|| "it".to_owned())
-                );
+                // In another body's hand: a pick up would be refused in turn, so the way out is the holder's give,
+                // in the words a take of the same thing is refused with (`held-by-another`, #8721); a give into
+                // hands too full is refused too, so they are emptied first.
+                let take = match &self.holder {
+                    Some(h) => format!("ask {h} to give it, or wait until it is free"),
+                    // A kind by its exact id, with no article, as every refusal names one.
+                    None => format!(
+                        "pick_up {}",
+                        of("thing")
+                            .or_else(|| of("kind"))
+                            .unwrap_or_else(|| "it".to_owned())
+                    ),
+                };
                 match self.hands() {
                     Some((_, all)) if all < fills => return None,
                     Some((free, _)) if free < fills => {
@@ -1107,6 +1133,73 @@ impl Asked<'_> {
             other => other.replace('_', " "),
         })
     }
+}
+
+/// #8721: where a need on this thing's own whole-number field is short of its `at_least` or over its `at_most` and R2
+/// names no fix: the one form of `entry` that moves the field that way, with the link its `who` names, the field and
+/// whether it must rise. None where a second form may move it too (a field an argument names counts), where the one
+/// does not surely move this thing's own (a transfer, another thing's, a rate), or where the field changes by itself.
+fn sole_mover<'a>(
+    entry: &'a Value,
+    need: Option<&Value>,
+    reason: &str,
+    verdict: &'a Value,
+) -> Option<(&'a str, &'a str, &'a str, bool)> {
+    let d = verdict.get("detail")?;
+    if reason != "field_differs"
+        || !matches!(verdict.get("fix"), None | Some(Value::Null))
+        || need.is_some_and(|n| n.get("link").is_some())
+        || d.get("node").is_some()
+    {
+        return None;
+    }
+    let field = d.get("field")?.str()?;
+    let (Value::Int(found), wanted) = (d.get("found")?, d.get("wanted")?) else {
+        return None;
+    };
+    let up = match (wanted.get("at_least"), wanted.get("at_most")) {
+        (Some(Value::Int(n)), _) if found < n => true,
+        (_, Some(Value::Int(n))) if found > n => false,
+        _ => return None,
+    };
+    if entry.get("state")?.get(field)?.get("type")?.str()? != "int" {
+        return None;
+    }
+    // Whether an effect moves the field that way: by the sign of a step or the size of a value.
+    let way = |e: &Value| match (e.get("by"), e.get("to")) {
+        (Some(Value::Int(b)), _) => Some(*b != 0 && (*b > 0) == up),
+        (_, Some(Value::Int(t))) => Some(t != found && (t > found) == up),
+        _ => None,
+    };
+    let effects = |f: &'a Value| f.get("effects").and_then(Value::arr).unwrap_or(&[]);
+    let may = |e: &Value| {
+        ["field", "into_field"].iter().any(|k| {
+            e.get(k)
+                .is_some_and(|v| v.str() == Some(field) || v.get("arg").is_some())
+        }) && way(e) != Some(false)
+    };
+    let mut movers = entry
+        .get("forms")?
+        .obj()?
+        .iter()
+        .filter(|(_, f)| effects(f).iter().any(may));
+    let (Some((name, f)), None) = (movers.next(), movers.next()) else {
+        return None;
+    };
+    let surely = effects(f).iter().any(|e| {
+        e.get("change").and_then(Value::str) == Some("set")
+            && e.get("field").and_then(Value::str) == Some(field)
+            && ["of", "node", "on", "rate"]
+                .iter()
+                .all(|k| e.get(k).is_none())
+            && way(e) == Some(true)
+    });
+    (surely && f.get("starts")?.str()? == "act").then_some((
+        name.as_str(),
+        f.get("who")?.get("link")?.str()?,
+        field,
+        up,
+    ))
 }
 
 /// An unmet need's refusal in words from the need (#8188): what is wrong, the kind's own words for it (its `says`, read
@@ -1340,6 +1433,12 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
             .and_then(Value::str)
             .unwrap_or(key);
         out.push_str(&format!(": {says}"));
+    }
+    // A count of this thing's own that one act moves, for others only, and R2 names no fix (#8721): said as a fact.
+    if let Some(mover) = sole_mover(asked.entry, need, reason, verdict)
+        && let Some(fact) = asked.others_move(mover)
+    {
+        out.push_str(&format!("; its {} {fact}", mover.2.replace('_', " ")));
     }
     if let Some(step) = way.or_else(|| asked.next(verdict.get("fix")))
         && !own_slot
@@ -1773,6 +1872,8 @@ mod tests {
                 include_str!("../../../../content/kinds/panel_drilling/drilling_panel.json"),
                 include_str!("../../../../content/kinds/food/tea_caddy.json"),
                 include_str!("../../../../content/kinds/games/chess_table.json"),
+                include_str!("../../../../content/kinds/games/card_table.json"),
+                include_str!("../../../../content/kinds/play/petanque_piste.json"),
                 include_str!("../../../../content/kinds/gathering/lecture.json"),
                 include_str!("../../../../content/kinds/kitchen/pot.json"),
                 include_str!("../../../../content/kinds/land/sand_garden.json"),
@@ -1830,6 +1931,41 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// #8721: one act is named as the only one that moves a count when the entry says so, never on less.
+    #[test]
+    fn i8721_the_sole_mover_is_read_from_the_entry() {
+        let p = |s: &str| replica::rules::json::parse(s).unwrap();
+        let verdict = p(
+            r#"{"reason": "field_differs", "detail": {"field": "n", "found": 1, "wanted": {"at_least": 3}}, "fix": null}"#,
+        );
+        let of = |ty: &str, effect: &str, more: &str| {
+            let entry = p(&format!(
+                r#"{{"state": {{"n": {{"type": "{ty}"}}}}, "forms": {{"add": {{"who": {{"link": "turn"}},
+                "starts": "act", "effects": [{effect}]}}{more}}}}}"#
+            ));
+            sole_mover(&entry, None, "field_differs", &verdict)
+                .map(|(name, link, field, up)| format!("{name} {link} {field} {up}"))
+        };
+        let step = r#"{"change": "set", "field": "n", "by": 1}"#;
+        let one = Some("add turn n true".to_owned());
+        assert_eq!(of("int", step, ""), one);
+        let other = |e: &str| format!(r#", "other": {{"starts": "act", "effects": [{e}]}}"#);
+        let falls = other(r#"{"change": "set", "field": "n", "to": 0}"#);
+        assert_eq!(of("int", step, &falls), one, "a reset to 0 raises nothing");
+        let named = other(r#"{"change": "set", "field": {"arg": "cell"}, "to": {"arg": "v"}}"#);
+        assert_eq!(of("int", step, &named), None, "a field an argument names");
+        assert_eq!(of("int", step, &other(step)), None, "a second mover");
+        assert_eq!(
+            of("timed", step, ""),
+            None,
+            "a field that changes by itself"
+        );
+        let out = r#"{"change": "transfer", "field": "n", "from": "this", "into": {"arg": "to"}}"#;
+        assert_eq!(of("int", out, ""), None, "an amount that leaves it");
+        let theirs = r#"{"change": "set", "of": {"arg": "to"}, "field": "n", "by": 1}"#;
+        assert_eq!(of("int", theirs, ""), None, "another thing's");
     }
 
     /// #8184: a change the world makes in time reads as what the field becomes, when and by what, and the wait as the

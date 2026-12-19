@@ -469,6 +469,31 @@ pub fn guard_kept(
     guard_kept_classes(before, header, part, known, []).map(|(g, _, r)| (g, r))
 }
 
+thread_local! {
+    /// How many times this thread has cut the ground for an edit ([`cut`]).
+    static CUTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times this thread has cut the ground for edits since it started: a measure, read by no rule (#8714).
+pub fn cuts() -> u64 {
+    CUTS.get()
+}
+
+/// `Town::rebuild_on`, counted, so an edit that cuts the same ground twice shows ([`cuts`], #8714): the edit checker's
+/// guards', the walkers' maps' and its own town's cuts go through here. Not counted: a town or a guard's ground built
+/// whole, and the preview `worldd`'s `edit_places` cuts for itself when an edit has no walkers' maps.
+pub fn cut(
+    base: &mut Tree,
+    header: &Header,
+    ground: Id,
+    versions: &Versions,
+    basis: &Basis,
+    part: &Part,
+) -> Result<Rebuilt, String> {
+    CUTS.set(CUTS.get() + 1);
+    Town::rebuild_on(base, header, ground, versions, basis, part)
+}
+
 /// [`guard_kept`] with the guard for each body class in `sizes` too (#6285): a class the town prepared is judged on
 /// its own map before the change and that map with what the same rebuild cut again for it put on (S13b), as the
 /// standard class is, so an edit cuts no class's whole ground; a class the town has not prepared is built whole on
@@ -484,7 +509,7 @@ pub fn guard_kept_classes(
     crate::commit::off_clock();
     let g = known.ground;
     let mut after = before.frozen();
-    let r = Town::rebuild_on(&mut after, header, g, known.versions, &known.basis, part)?;
+    let r = cut(&mut after, header, g, known.versions, &known.basis, part)?;
     let side = |map: &Map, links: &BTreeMap<Id, &Link>, fresh: &Fresh| -> Result<Guard, String> {
         let a = map_after(g, &r.versions, map, links, fresh)?;
         let b = (map.clone(), known.basis.tops());
