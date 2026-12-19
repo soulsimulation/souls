@@ -258,7 +258,7 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
     for (const s of [idris, juno, kofi]) await step('A reply', s, ['calendar', 'interest', String(item)], { moved: false });
     // the late guest was not asked: what the calendar alone tells a Soul who was not there
     const listed = ((await lena.cli('calendar')).items ?? []).find((i) => i.id === item);
-    observed.calendar = listed ? { title: listed.title ?? null, place: listed.place ?? listed.placeName ?? null, interested: listed.interested ?? null } : null;
+    observed.calendar = listed ? { title: listed.title ?? null, by: listed.by ?? null, coming: listed.coming ?? null, startsInMinutes: listed.startsInMinutes ?? null } : null;
   }
 
   // ---- B. the room is prepared with what is there; the host covers the helper who declined ---------------------------
@@ -305,7 +305,15 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
     }
   }
   await play(1);
-  // the late guest: the table is full
+  // the late guest arrives. First the control: a seat nobody moved (the hall's own bench) is sat on and risen from
+  // with no change of place, so the `moved` check is the moved things' and not the checker's.
+  const bench = ((await lena.cli('find', 'bench', '--in', 'library')).found ?? []).find((r) => /bench/.test(r.kind ?? ''));
+  if (bench) {
+    names.set(bench.id, 'the hall bench');
+    await step('C control', lena, ['act', `sit:${bench.id}`, '--wait'], { note: 'a seat nobody moved', check: async () => [{ name: 'seated', pass: viewer.node(lena.body)?.parent === pageKey(bench.id), detail: 'the public stream has the body on the bench' }] });
+    await step('C control', lena, ['act', 'stand', '--wait'], { note: 'rising from it', check: async () => { await settle(1200); return [within('stood up by the bench', lena.body, bench.id, 3)]; } });
+  }
+  // the table is full
   await step('C late guest', lena, ['join', ids.table], { takes: ['refused:', 'failed:', 'not-sent:'], note: 'four of four seats are taken: a no with its reason is the right answer' });
   await step('C late guest', lena, ['act', `sit:${ids.chairA}`, '--wait'], { note: 'the chair the helper brought', check: async () => [{ name: 'seated', pass: viewer.node(lena.body)?.parent === pageKey(ids.chairA), detail: 'the public stream has the body in the chair' }] });
   await play(2);

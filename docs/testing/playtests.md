@@ -158,6 +158,29 @@ plan's `views` (`[{"name", "from": [x, y, z], "at": [x, y, z], "fov"?}]`, metres
 folder's `shots/`. It prints `ready <page>` and stays up until Ctrl-C (`--exit`: it ends at once), then stops what it
 started. Fake minds only; the record is the run folder's `showcase.json`.
 
+### A gathering rehearsed in a borrowed room
+
+`tools/playtest/gathering/rehearse.mjs` (#8646) plays one card gathering from one host intention in the district
+template's reading hall, with a fixed script and no mind:
+
+```sh
+node tools/playtest/gathering/rehearse.mjs --dir .local/<fresh folder>
+```
+
+Five scripted Souls (a host, a helper who agrees, a helper who declines, a guest, a late guest) use only the pinned
+client's ordinary commands: the host's public line and a calendar notice, asking by speech, a table pushed in and
+chairs carried over from the houses, one round at the card table with a late arrival and a hand left mid-turn, then
+everyone leaves, the borrowed chair goes home and the next person sits down to a new round. The setup stores one
+card table on the square and a notice board on the commons before the world starts; nothing is built.
+
+Each step records who sent which words, the world's answer, and what the public stream showed meanwhile (each body's
+place five times a second, read with `observer/new-engine/stream.mjs`). A step fails on an answer it does not take or
+on a failed check: a body that changes place without the way between, a thing taken or put down out of reach. The
+run goes on after a failure and names the first of each kind: `refusal` (the world said no, with a reason), `setup`
+(the scenario's own) or `defect`. It writes `steps.md` and `steps.json` (names, words, outcomes and checks) and
+`rehearsal-private.json` (every answer; private). It runs five Soul clients, about ten minutes: use a machine that
+may run that many. A pass is a rehearsal, not a voluntary return, and its return is minutes later, not a day.
+
 ## A run
 
 `run` executes eight steps. Each writes `receipts/<n>-<step>.json`. A failed step stops the run and leaves
