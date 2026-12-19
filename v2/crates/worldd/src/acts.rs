@@ -3907,7 +3907,7 @@ fn other_seat(
     let Some(at) = at else {
         return Some(Err(none_free_refusal(key)));
     };
-    nearest_even(&open, at, key)
+    Some(nearest_even(&open, at, key))
 }
 
 /// The place of `open` (in a selector's order) at `at`, or, of those whose things are equally far from the anchor,
