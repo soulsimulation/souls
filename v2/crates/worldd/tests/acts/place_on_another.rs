@@ -957,3 +957,23 @@ fn i8799_what_a_hall_full_of_places_costs_one_ask() {
     println!("#8799 a hall of 1,029 trays: {hall:?}; an ask that reads none: {bare:?}");
     w.run.stop();
 }
+
+/// #8799, what the start does not know: a tray whose outline is 2.5 m from the table that sorts onto it. No spot by it
+/// reaches the table, but a walk may end 1.3 m from an outline it cannot come nearer to, so the act is begun. The put
+/// refuses it with how far the table is from where the Soul stands and what to do, and the tag stays in the hand.
+#[test]
+fn i8799_a_put_begun_beside_another_thing_and_out_of_reach_says_how_far() {
+    let tray = create(id(160), TRAY, ground(), spot(0, 5_900_000));
+    let mut w = Laid::from(laid_out(false, &[], vec![tray]), Mem::with(Vec::new()));
+    let tag = tags()[0];
+    let got = take_then(&mut w, w1(), tag, "test:sort_tray", sorter(), none());
+    println!("#8799 begun beside and out of reach: {got:?}");
+    let (name, words) = got.expect_err("refused");
+    assert_eq!(name, "out-of-reach");
+    let shown = replica::world_model::show(sorter());
+    let said = format!(" mm to {shown} from where the body stands, reach 1500 mm; next: bring it");
+    assert!(words.contains(&said), "{words}");
+    let r = w.now();
+    assert_eq!(parent(&r, tag).0, Some(w1()), "the tag stays in the hand");
+    w.run.stop();
+}
