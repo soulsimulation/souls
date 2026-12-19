@@ -10710,9 +10710,10 @@ mod joint_tests {
         let e = engine();
         let lift = |c: &Controller, slots: &Slots| {
             let ends = ((front, at(-37_000_000)), (back, at(-35_000_000)));
-            e.lift_check(c, &town.tree, slots, ground, ends, &[], 2, thing)
-                .err()
-                .expect("no load of this engine's")
+            match e.lift_check(c, &town.tree, slots, ground, ends, &[], 2, thing) {
+                Err(why) => why,
+                Ok(_) => panic!("no load of this engine's"),
+            }
         };
         let why = lift(&c, &slots);
         assert_eq!(why.name, sim::slots::THING_IN_USE, "{}", why.detail);
