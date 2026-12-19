@@ -14354,3 +14354,172 @@ fn a_fork_gets_the_releases_new_kinds_at_its_move_and_defines_them_at_its_start(
     drop(s);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// #8380, a measure and not a check (not for merging): a served Eden, an 80 m hill sent as whole tiles by a creator on
+/// the world's socket, with cells rows written or not. Prints what the edit added to the log and to the public
+/// stream's folder, and the world's health before and after. Needs `EDEN_FACTS`, the exported facts file.
+#[test]
+fn i8380_measure_a_hill_on_a_served_eden() {
+    let path = std::env::var("EDEN_FACTS").expect("EDEN_FACTS names the exported Eden facts");
+    let text = std::fs::read_to_string(path).expect("the facts");
+    const F_TILES: u64 = 25;
+    fn files(dir: &Path, out: &mut BTreeMap<PathBuf, u64>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                files(&p, out);
+            } else if let Ok(m) = e.metadata() {
+                out.insert(p, m.len());
+            }
+        }
+    }
+    for write in ["off", "write"] {
+        let d = scratch(&format!("i8380-measure-{write}"));
+        let w = seed(&d, &text, 1, (0, 0));
+        let (id, actor) = creator(0xc3);
+        static_creator(&w, id);
+        let socket = d.join("s");
+        let s = serve_env(&w, &socket, None, &[("SOULS_CELLS_ROWS", write)]);
+        s.line("listening ", 900);
+        let mut world = connect_socket(&socket);
+        world
+            .set_read_timeout(Some(Duration::from_secs(900)))
+            .unwrap();
+        let im = import_eden::load(&text).expect("loads");
+        let t = &im.tree;
+        let Some(Value::Array(tiles)) = t
+            .node(t.handle(w.ground).expect("the ground"))
+            .expect("its node")
+            .fields()
+            .get(&F_TILES)
+            .cloned()
+        else {
+            panic!("tiles")
+        };
+        // A hill of radius 80 m and height 20 m at (cx, cz) m: the tiles it changes, whole.
+        let hill = |cx: f64, cz: f64| -> Vec<Value> {
+            let mut out = Vec::new();
+            for row in &tiles {
+                let Value::Array(r) = row else {
+                    panic!("a tile")
+                };
+                let n = |v: &Value| match v {
+                    Value::Uint(u) => *u as i64,
+                    Value::Nint(u) => -1 - (*u as i64),
+                    _ => panic!("a tile's place"),
+                };
+                let (tx, tz) = (n(&r[0]), n(&r[1]));
+                let Value::Bytes(h) = &r[2] else {
+                    panic!("heights")
+                };
+                let side = (h.len() / 4).isqrt();
+                let cell = 64.0 / (side - 1) as f64;
+                let mut to = h.clone();
+                let mut changed = false;
+                for j in 0..side {
+                    for i in 0..side {
+                        let x = tx as f64 * 64.0 + i as f64 * cell - cx;
+                        let z = tz as f64 * 64.0 + j as f64 * cell - cz;
+                        let dist = (x * x + z * z).sqrt();
+                        if dist < 80.0 {
+                            let add = (10_000.0
+                                * (1.0 + (std::f64::consts::PI * dist / 80.0).cos()))
+                            .round() as i32;
+                            if add != 0 {
+                                let k = 4 * (j * side + i);
+                                let was = i32::from_le_bytes(h[k..k + 4].try_into().unwrap());
+                                to[k..k + 4].copy_from_slice(&(was + add).to_le_bytes());
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if changed {
+                    let mut r = r.clone();
+                    r[2] = Value::Bytes(to);
+                    out.push(Value::Array(r));
+                }
+            }
+            out
+        };
+        let health = || std::fs::read_to_string(w.dir.join("health.json")).unwrap_or_default();
+        let (mut sequence, mut planned) = (0, 0);
+        let mut done = false;
+        for (cx, cz) in [
+            (-380.0, 380.0),
+            (380.0, -380.0),
+            (-380.0, -380.0),
+            (380.0, 380.0),
+            (0.0, 400.0),
+            (-400.0, 0.0),
+            (200.0, -100.0),
+            (-120.0, 260.0),
+        ] {
+            let rows = hill(cx, cz);
+            let sent: usize = rows.iter().map(|r| encode(r).unwrap().len()).sum();
+            std::thread::sleep(Duration::from_secs(5));
+            let log0 = std::fs::metadata(w.dir.join("log")).map_or(0, |m| m.len());
+            let mut before = BTreeMap::new();
+            files(&w.dir.join("views"), &mut before);
+            println!("i8380 measure [{write}] health before: {}", health());
+            let start = Instant::now();
+            let got = loop {
+                sequence += 1;
+                let bytes = edit_batch_intent(
+                    &w,
+                    actor,
+                    sequence,
+                    planned,
+                    vec![Op::Rows {
+                        node: Ref::Node(w.ground),
+                        field: F_TILES,
+                        rows: rows.clone(),
+                    }],
+                );
+                world
+                    .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+                    .unwrap();
+                world.write_all(&bytes).unwrap();
+                let got = loop {
+                    let got = socket_read(&mut world);
+                    if got.kind != 3 {
+                        break got;
+                    }
+                };
+                planned = planned.max(got.version);
+                if got.reason != "edit.stale" {
+                    break got;
+                }
+            };
+            let took = start.elapsed();
+            if got.kind != 1 {
+                println!(
+                    "i8380 measure [{write}] hill at ({cx}, {cz}), {} tiles: refused {} {}",
+                    rows.len(),
+                    got.reason,
+                    got.detail
+                );
+                continue;
+            }
+            std::thread::sleep(Duration::from_secs(8));
+            let log1 = std::fs::metadata(w.dir.join("log")).map_or(0, |m| m.len());
+            let mut after = BTreeMap::new();
+            files(&w.dir.join("views"), &mut after);
+            let new: Vec<(String, u64)> = after
+                .iter()
+                .filter(|(p, n)| before.get(*p) != Some(n))
+                .map(|(p, n)| (p.strip_prefix(&w.dir).unwrap().display().to_string(), *n))
+                .collect();
+            println!(
+                "i8380 measure [{write}] hill at ({cx}, {cz}): {} tiles, {sent} bytes of rows sent, answered in {} ms; log +{} bytes in the 8 s after; stream files new or changed: {new:?}",
+                rows.len(),
+                took.as_millis(),
+                log1 - log0
+            );
+            println!("i8380 measure [{write}] health after: {}", health());
+            done = true;
+            break;
+        }
+        assert!(done, "no place took the hill");
+    }
+}
