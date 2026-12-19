@@ -8,7 +8,8 @@ import { HandLine, quickTransfers } from './hand-line.ts';
 
 /** A node record, the fields read here (the reader's NodeRec). */
 export type PartNode = { id: string; kind: string; parent: string | null; slot?: number | null; pos?: [number, number, number];
-  rot?: [number, number, number, number]; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; entry?: Uint8Array };
+  rot?: [number, number, number, number]; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; entry?: Uint8Array;
+  /** #8850: not in the world just then: it has left, and comes back later than the picture is. */ gone?: true };
 /** Native sample prefix plus full Q30 orientation. Legacy position-only samples cannot authorize a new pose. */
 type SampleRec = [string, string, number | null, number, number, number, number, [number,number,number,number]?];
 type Msg = { t: 'part'; p: { nodes: PartNode[]; removed: string[]; samples: SampleRec[] } } | { t: 'snapshot'; s: { nodes: PartNode[]; removed: string[] } } | { t: string };
@@ -116,7 +117,7 @@ export class CarriedParts {
   fork(){const out=new CarriedParts({apply:()=>{}},this.entries);out.addLooks(this.looks);return out;}
 
   receive(m: Msg): void {
-    if(m.t==='snapshot'){this.nodes.clear();this.unheld.clear();this.prior.clear();for(const[id,h]of this.hands)if(h.left)this.leaving.push(id);this.hands.clear();}
+    if(m.t==='snapshot'){this.nodes.clear();this.unheld.clear();this.prior.clear();for(const[id,h]of this.hands)if(h.left||h.line.changes.some(c=>c.was.record.gone))this.leaving.push(id);this.hands.clear();}
     let reindex=false;
     const definitions=m.t==='part'&&'p'in m?m.p.nodes:m.t==='snapshot'&&'s'in m?m.s.nodes:[];
     for(const n of definitions)if(n.defines&&n.entry){const kind=plain(n.defines),slots=slotPoints(n.entry);if(slots)this.points.set(kind,slots);if(isPart(n.entry)){if(!this.partKinds.has(kind))reindex=true;this.partKinds.set(kind,n.entry);}}
@@ -140,8 +141,12 @@ export class CarriedParts {
       if (old && h && end !== undefined && this.keeps(id)) { h.line.add(end, { record: old, inBody: this.inBody(old) }); h.left = true; } else this.hands.delete(id);
       this.nodes.delete(id); this.unheld.delete(id); this.prior.delete(id);
     }
+    if (this.leaving.length) this.leaving = this.leaving.filter((id) => !nodes.some((n) => n.id === id)); // back before the picture saw it go
     const before = new Map<string, PartNode>();
     for (const n of nodes) {
+      // #8850: one that had left, back before the picture reached its leaving: nowhere from then until it is back
+      const h = this.hands.get(n.id);
+      if (h?.left) { h.left = false; h.line.add((raw.t === 'part' ? raw.p.carryChanges : undefined)?.find((c) => c.node === n.id && c.pose)?.at ?? end ?? 0, { record: { ...n, gone: true }, inBody: false }); }
       const old = this.nodes.get(n.id);
       if (old) before.set(n.id, old);
       this.nodes.set(n.id, n);
@@ -247,7 +252,7 @@ export class CarriedParts {
    *  recorded pose, as it is now. One that was in a body stays as it was: the bodies' adapter draws what a body
    *  holds, so it is not also drawn here, also when its body has gone. */
   private standing({ record: n, inBody }: { record: PartNode; inBody: boolean }, at: number): PartNode {
-    if (inBody || n.parent === null || this.nodes.has(n.parent)) return n;
+    if (inBody || n.gone || n.parent === null || this.nodes.has(n.parent)) return n;
     const w = this.recorded.pose(n.id, at);
     if (!w) return this.nodes.get(n.id) ?? n;
     return { ...n, parent: null, slot: null, pos: w.p.map((v) => Math.round(v * 1e6)) as [number, number, number], rot: w.q.map((v) => Math.round(v * Q)) as [number, number, number, number] };

@@ -3,7 +3,8 @@
 // behind another diff and is never passed over (hand-step.ts).
 import type { CarriedParts } from './take-parts.ts';
 import type { CreatorKinds } from './creator-kinds.ts';
-import type { LayerLike, WorldDiff, WorldState } from './world-state.ts';
+import type { EdgeLog, LayerLike, WorldDiff, WorldState } from './world-state.ts';
+import { setHandStep } from './hand-step.ts';
 import { TICK_US } from './tick.ts';
 
 /** The tick the bodies are drawn at when the picture is at `tick`: the same, but a picture that stands at the end of the
@@ -21,4 +22,25 @@ export function handsNow(parts: CarriedParts, world: WorldState, kinds: CreatorK
   const due = parts.handsAt(tick * TICK_US, again);
   if (!due) return [];
   return [world.hand(layer, due.nodes as never, due.removed), kinds.hand(layer, due.nodes as never, due.removed)].filter((d) => d !== null);
+}
+
+/** Puts the page's pieces together (use-v2-souls.ts, and hands-in-order.test.ts as the page does): a thing taken or set down
+ *  changes on the picture's own frame, each change in its turn, and one that leaves the world stays until its last is drawn.
+ *  Gives the 200 ms timer's step: the moving frames where the page draws now (`at`, µs) go to the creator's kinds and the
+ *  world's own things both, and what each then changes into the one log of diffs. `setHandStep(null)` ends it. */
+export function wireHands(parts: CarriedParts, world: WorldState, kinds: CreatorKinds, edges: EdgeLog, chunks: () => Parameters<typeof bodiesTick>[0]) {
+  world.keeps = kinds.keeps = (id) => parts.keeps(id);
+  setHandStep((layer, tick, again) => handsNow(parts, world, kinds, layer, bodiesTick(chunks(), tick), again));
+  return (layer: LayerLike | undefined, at: number, now: number, said: readonly unknown[], plans: boolean): readonly unknown[] => {
+    const moving = parts.frames(at);
+    world.frames(moving);
+    const diff = world.next(layer, now);
+    // what the Souls said aloud (take-speech.ts; the speech layer and dialogue dock read it as public) and the world
+    // diffs, in one log: a diff is never dropped when the speech changes
+    const log = edges.step(said, diff);
+    kinds.apply(moving, []);
+    kinds.showPlans = plans; // #5508: a plan is drawn only while its creator's Build is open
+    const made = kinds.next(layer, now, diff?.seq);
+    return made ? edges.step(said, made) : log;
+  };
 }

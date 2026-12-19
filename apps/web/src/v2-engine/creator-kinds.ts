@@ -33,7 +33,7 @@ export { heldKindOf } from './held-kind.ts';
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; pos?: [number, number, number]; rot?: [number, number, number, number];
   def?: string; defBodies?: [string,string][]; slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; entry?: Uint8Array; tint?: [string, number][];
-  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; solids?: number[][] };
+  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; solids?: number[][]; gone?: true };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 type Json = Record<string, unknown>;
 
@@ -385,7 +385,7 @@ export class CreatorKinds {
     }
     const live = new Set<string>();
     for (const [id, n] of this.nodes) {
-      if (only && !only.has(id)) continue;
+      if (n.gone || (only && !only.has(id))) continue; // #8850 `gone`: out of the world for now (take-parts.ts)
       if (layerDraws(n)) continue; // the world's own scene: the layer has it, and world-state.ts moves it
       // W2 (0.135): a kind neither defined by a creator nor shown by the world's own things draws by its library def,
       // else by its content entry's own shape

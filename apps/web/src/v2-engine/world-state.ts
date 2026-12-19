@@ -20,7 +20,7 @@ import { GROUND_PALETTES } from '@souls/ground';
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; origin?: string; sky?: Record<number, unknown>; fields?: Record<number, unknown>;
   tint?: [string, number][]; slot?: number | null; pos?: [number, number, number]; rot?: [number, number, number, number]; soul?: string | null; slots?: number[][];
-  texts?: Record<number, string | null>; groundPalette?: string; tiles?: unknown };
+  texts?: Record<number, string | null>; groundPalette?: string; tiles?: unknown; gone?: true };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 
 /** A content kind's state fields a look can read, by the entry's own name (`lit`, `on`, `open`, `fruit`): its field
@@ -394,7 +394,8 @@ export class WorldState {
     for (const n of nodes) {
       const o = this.captured.get(n.id);
       if (!o) continue;
-      if (inHand(this.nodes, n.id)) { if (!this.hidden.has(o)) this.hidden.set(o, tick); this.holding.add(o); }
+      if (n.gone) { this.hidden.set(o, tick); this.holding.delete(o); } // #8850: out of the world for now (take-parts.ts)
+      else if (inHand(this.nodes, n.id)) { if (!this.hidden.has(o)) this.hidden.set(o, tick); this.holding.add(o); }
       else { this.hidden.delete(o); this.holding.delete(o); }
     }
   }

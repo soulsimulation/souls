@@ -13,7 +13,7 @@ import type { V2Bridge } from './bridge.ts';
 import { followsConnection, PlayDelay } from '../play-delay.ts';
 import { framesAt, handOver } from './hand-over.ts';
 import { setHandStep } from './hand-step.ts';
-import { bodiesTick, handsNow } from './picture-hands.ts';
+import { wireHands } from './picture-hands.ts';
 import { StreamLife, streamNotice } from './stream-health.ts';
 import { EdgeLog, setKindFields, WorldState, type LayerLike } from './world-state.ts';
 import { CreatorKinds, setHeldKinds } from './creator-kinds.ts';
@@ -76,10 +76,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
     const looks = entryLooks(KIND_BOUNDS, KIND_PLANS);
     for (const [k, v] of bundledEntries(import.meta.glob('../../../../content/kinds/construction/*.json', { eager: true }))) looks.set(k, v);
     const parts = new CarriedParts(kinds, looks); setCarryPage(parts);
-    // #8850: a thing taken or set down changes on the picture's own frame, each change in its turn; one that leaves the world
-    // stays until its last is drawn
-    world.keeps = kinds.keeps = (id) => parts.keeps(id);
-    setHandStep((layer, tick, again) => handsNow(parts, world, kinds, layer, bodiesTick(s.current?.takes?.chunks ?? [], tick), again));
+    const step = wireHands(parts, world, kinds, edges, () => s.current?.takes?.chunks ?? []); // #8850: a thing in or out of a hand, on the picture's own frame
     // a content kind with its own shape draws as it, in its state, once the build's looks file is here (kind-bounds.ts)
     if (KIND_LOOKS_URL) void fetch(KIND_LOOKS_URL).then((r) => (r.ok ? r.json() : null)).then((all: Record<string, unknown> | null) => {
       if (stopped || !all) return;
@@ -180,18 +177,8 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
         // a new part, a still world's pointer moving its time on (B2-3) or a catch-up's word (#4684): the stream alive
         life.see(v, performance.now());
         if (paused && life.lastPartAt !== null) life.lastPartAt = performance.now();
-        // K1, K5: the moving frames where the page draws now (hand-over.ts framesAt): the creator's kinds and the world's
-        // own things both move with them
-        const moving = parts.frames(framesAt(v.takes, performance.now()));
-        world.frames(moving);
-        const diff = world.next((window as unknown as { __soulsEntity?: { layer?: LayerLike } }).__soulsEntity?.layer, Date.now());
-        // what the Souls said aloud (take-speech.ts; the speech layer and dialogue dock read it as public) and the world
-        // diffs, in one log: a diff is never dropped when the speech changes
-        st.edge = edges.step(said, diff) as typeof st.edge;
-        kinds.apply(moving, []);
-        kinds.showPlans = buildTakesClicks(); // #5508: a plan is drawn only while its creator's Build is open
-        const made = kinds.next((window as unknown as { __soulsEntity?: { layer?: LayerLike } }).__soulsEntity?.layer, Date.now(), diff?.seq);
-        if (made) st.edge = edges.step(said, made) as typeof st.edge;
+        // K1, K5: the moving frames where the page draws now (hand-over.ts framesAt)
+        st.edge = step((window as unknown as { __soulsEntity?: { layer?: LayerLike } }).__soulsEntity?.layer, framesAt(v.takes, performance.now()), Date.now(), said, buildTakesClicks()) as typeof st.edge;
       }
       // one visible state for every way the stream can fail or stall: the page's own status line (LiveWorld, ViewerFrame)
       st.streamNotice = streamNotice({ failed, reloading: bridge?.view.reloading !== undefined, error: bridge?.view.error ?? null, errorAtParts, errorAt, parts: life.parts, startedAt, lastPartAt: life.lastPartAt, now: performance.now(), catching: !!bridge?.view.catching, outOfStep: bridge?.view.outOfStep });

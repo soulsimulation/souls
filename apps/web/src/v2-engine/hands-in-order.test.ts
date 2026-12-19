@@ -1,5 +1,5 @@
 // #8850: a thing taken, set down and taken again at once is drawn exactly once on every frame: in a hand, or where it was
-// set. The page's own pieces, put together as use-v2-souls.ts and LiveWorld.tsx do: the stream's parts go to the bridge (the
+// set. The page's own pieces, put together by the page's own `wireHands`: the stream's parts go to the bridge (the
 // bodies and what each holds), to the world's own things and to the creators' kinds; a timer makes the log of diffs five
 // times a second; on each frame the entity layer applies it at the tick the bodies are drawn at.
 // Offline: node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/v2-engine/hands-in-order.test.ts
@@ -15,7 +15,8 @@ import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { CarriedParts } from './take-parts.ts';
 import { CreatorKinds, entityId } from './creator-kinds.ts';
 import { EdgeLog, WorldState } from './world-state.ts';
-import { wire } from './hands-in-order.wire.ts';
+import { wireHands } from './picture-hands.ts';
+import { setHandStep } from './hand-step.ts';
 await seededLooksReady();
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, TICK = 50_000, PART = 0.5;
@@ -40,11 +41,11 @@ async function layerOf() {
 
 /** A world in which the thing goes where `steps` say, and the page that draws it. `made`: of a creator's kind, not of the
  *  captured world. The picture is `delay` s behind the world: about 12 ticks
- *  behind the newest chunk, as the page's. */
-async function page(steps: Step[], { made = false, delay = 1.2 } = {}) {
+ *  behind the newest chunk, as the page's. `full`: what the part that begins then would say comes as a new full copy of the world, before an empty part. */
+async function page(steps: Step[], { made = false, delay = 1.2, full = NaN } = {}) {
   const { layer, model } = await layerOf();
   const bridge = new V2Bridge({ rulesVersion: 'hands-in-order/1' }), world = new WorldState(), kinds = new CreatorKinds(), parts = new CarriedParts(kinds), edges = new EdgeLog();
-  const { timer, done } = wire({ parts, world, kinds, layer: layer as never, edges, chunks: () => bridge.view.takes.chunks });
+  const step = wireHands(parts, world, kinds, edges, () => bridge.view.takes.chunks), said: unknown[] = [];
   let edge: readonly unknown[] = [];
   const ID = 'c.1', rest = { parent: 't.1', slot: 1, pos: [0, 0, 0] as V3, rot: ONE };
   const pose = (to: Step['to']) => (typeof to === 'number' ? { ...rest, slot: to } : { parent: to, slot: 5, pos: IN_HAND, rot: ONE });
@@ -60,13 +61,15 @@ async function page(steps: Step[], { made = false, delay = 1.2 } = {}) {
   parts.watch(kinds.watch(world.watch(reader as never) as never));
   const read = (m: object) => { for (const fn of heard) fn({ data: m } as MessageEvent); bridge.receive(m as never); };
   const body = (id: string, x: number) => node(id, 'souls:body@1', 'w.0', [x, 0, 600_000], { soul: `fixture-${id}`, at: T0 });
-  read({ t: 'snapshot', s: { nodes: [node('w.0', 'souls:place@1', null, [0, 0, 0]), node('k.1', 'souls:kind@1', null, [0, 0, 0], { defines: ROLL, entry: ENTRY }),
-    node('t.1', TABLE, 'w.0', [0, 0, 0], { slots: [[1, -400, 750, 0, 0, 1], [2, 400, 750, 0, 0, 1]] }), body('b.7', 0), body('b.8', 800_000), thing], removed: [] } });
+  const copy = (...things: object[]) => read({ t: 'snapshot', s: { nodes: [node('w.0', 'souls:place@1', null, [0, 0, 0]), node('k.1', 'souls:kind@1', null, [0, 0, 0], { defines: ROLL, entry: ENTRY }),
+    node('t.1', TABLE, 'w.0', [0, 0, 0], { slots: [[1, -400, 750, 0, 0, 1], [2, 400, 750, 0, 0, 1]] }), body('b.7', 0), body('b.8', 800_000), ...things], removed: [] } });
+  copy(thing);
   const E = ['b.7', 'b.8'].map((id) => [id, entityWithLook(`v2_${id.replace('.', '_')}`, defaultLookOf(id))]);
   let next = 0;
   /** The part that ends at `(next + 1) * PART` s, as the reader posts it: the thing's last record, and each change dated. */
   const part = () => {
     const from = next * PART, to = from + PART, now = steps.filter((s) => s.at >= from - 1e-9 && s.at < to - 1e-9), gone = now.some((s) => s.to === 'gone'), moved = now.filter((s) => s.to !== 'gone');
+    if (Math.abs(from - full) < 1e-9) { const last = steps.filter((s) => s.at < to - 1e-9).at(-1)!; copy(...(last.to === 'gone' ? [] : [{ ...thing, ...pose(last.to) }])); read({ t: 'part', p: { number: next++, from: T0 + from * 1e6, to: T0 + to * 1e6, samples: [], removed: [], nodes: [] } }); return; }
     read({ t: 'part', p: { number: next, from: T0 + from * 1e6, to: T0 + to * 1e6, samples: [], removed: gone ? [ID] : [], nodes: !gone && moved.length ? [{ ...thing, ...pose(moved.at(-1)!.to) }] : [],
       carryChanges: moved.map((s) => ({ at: Math.round(T0 + s.at * 1e6), node: ID, pose: pose(s.to) })) } });
     next++;
@@ -94,19 +97,19 @@ async function page(steps: Step[], { made = false, delay = 1.2 } = {}) {
     for (; wall - delay <= end; wall += 1 / 60) {
       while ((next + 1) * PART <= wall) part();
       const s = wall - delay;
-      if (wall >= tock) { edge = timer(T0 + s * 1e6) ?? edge; tock += 0.2; }
+      if (wall >= tock) { edge = step(layer as never, T0 + s * 1e6, 0, said, false); tock += 0.2; }
       if (wall > hidden[0] && wall < hidden[1]) continue;
       const is = draw(s), want = truth(s);
       if (is.join() !== want.join()) wrong.push(`${s.toFixed(2)} s: ${is.join(' and ') || 'nowhere'}, not ${want.join() || 'gone'}`);
     }
     return wrong;
   };
-  return { play, draw, truth, parts, end: () => { done(); layer.dispose(); } };
+  return { play, draw, truth, parts, end: () => { setHandStep(null); layer.dispose(); } };
 }
 
 const sorts = [['a thing of the captured world', false], ["a thing of a creator's kind", true]] as const;
 for (const [what, made] of sorts) {
-  const run = async (steps: Step[], end: number, hidden?: [number, number]) => { const p = await page(steps, { made }); try { return { wrong: p.play(end, hidden), p }; } finally { p.end(); } };
+  const run = async (steps: Step[], end: number, hidden?: [number, number], full?: number) => { const p = await page(steps, { made, full }); try { return { wrong: p.play(end, hidden), p }; } finally { p.end(); } };
 
   for (const gap of [0.3, 0.5, 1]) {
     test(`#8850: ${what} taken, set down and taken again ${gap} s later is drawn once on every frame`, async () => {
@@ -124,6 +127,28 @@ for (const [what, made] of sorts) {
   test(`#8850: ${what} that leaves the world with changes to come is drawn through them, until it leaves`, async () => {
     // it leaves with the part that ends at 4 s, which is as near as the stream says
     assert.deepEqual((await run([{ at: 2.3, to: 'b.7' }, { at: 3.1, to: 2 }, { at: 3.4, to: 'b.7' }, { at: 3.45, to: 2 }, { at: 3.999, to: 'gone' }], 5.5)).wrong, []);
+  });
+
+  // it goes with the part that ends at 4 s; `back`: on the table again, or into a hand
+  const away = (back: Step['to']): Step[] => [{ at: 2.3, to: 'b.7' }, { at: 3.15, to: 2 }, { at: 3.999, to: 'gone' }, { at: 4.42, to: back }, { at: 5.6, to: 'b.8' }, { at: 6.2, to: 1 }];
+  for (const back of [2, 'b.7'] as const) {
+    test(`#8850: ${what} put into a closed container and out again (${back === 2 ? 'set down' : 'in a hand'}) before the picture is there is drawn until it goes and from when it is back`, async () => {
+      assert.deepEqual((await run(away(back), 7.5)).wrong, []);
+    });
+    test(`#8850: ${what} gone and back (${back === 2 ? 'set down' : 'in a hand'}) while the tab is hidden is right on the first frame after`, async () => {
+      for (const shown of [4.7, 5.4, 5.9, 8]) assert.deepEqual((await run(away(back), 8.5, [2.5, shown])).wrong, [], `hidden until ${shown} s`);
+    });
+  }
+
+  test(`#8850: ${what} gone and back in a new full copy of the world is drawn from then on`, async () => {
+    const p = await page(away(2).slice(0, 4), { made, full: 4 });
+    try { assert.deepEqual(p.play(7).filter((w) => parseFloat(w) >= 4.5), []); } finally { p.end(); }
+  });
+
+  test(`#8850: ${what} that goes, comes back and goes again is drawn only while it is there`, async () => {
+    const twice: Step[] = [...away(2).slice(0, 4), { at: 4.999, to: 'gone' }];
+    assert.deepEqual((await run(twice, 7)).wrong, []);
+    assert.deepEqual((await run([...twice, { at: 5.2, to: 1 }], 7.5)).wrong, []);
   });
 
   test(`#8850: ${what} is where it was then when the picture goes back in time, and again where it is now`, async () => {

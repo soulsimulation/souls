@@ -526,17 +526,18 @@ export class V2Bridge {
    *  records are in: a thing whose frame was or now is a body's hand, with where its holder's hand meets it. A take's
    *  thing is met where it rests until then; a put's is met where it rests from then (`landed`, once the records are in).
    *  #8850 `steps`: a part in which a thing changes hands more than once (`quickTransfers`). The copy and what each body holds
-   *  follow each change at its own time, so every one is drawn, and met where the thing then is. */
+   *  follow each change at its own time, so every one is drawn, and met where the thing then is. One not in the copy (new,
+   *  or back in the world) has no rest to be met at: only when it is in the hand. */
   private handChanges(changes: readonly CarryChange[], steps = false): HandChange[] {
     const out: HandChange[] = [];
     for (const c of changes) {
       const n = this.nodes.get(c.node);
-      if (!c.pose || !n || isBody(n)) continue;
-      const from = n.parent && this.tracks.has(n.parent) ? n.parent : null, to = this.tracks.has(c.pose.parent) ? c.pose.parent : null;
+      if (!c.pose || (n && isBody(n))) continue;
+      const from = n?.parent && this.tracks.has(n.parent) ? n.parent : null, to = this.tracks.has(c.pose.parent) ? c.pose.parent : null;
       // a hand to another hand: each is a change of its own (a put from the one, a take into the other)
       if (to && to !== from) out.push({ node: c.node, at: c.at, body: to, slot: c.pose.slot, take: true, touch: this.gripAt(c.node, to, c.pose.pos, c.at) });
-      if (from && to !== from) out.push({ node: c.node, at: c.at, body: from, slot: n.slot, take: false, touch: null, inHand: n.pos });
-      if (!steps) continue;
+      if (from && to !== from) out.push({ node: c.node, at: c.at, body: from, slot: n!.slot, take: false, touch: null, inHand: n!.pos });
+      if (!steps || !n) continue;
       this.nodes.set(c.node, { ...n, ...c.pose });
       if (from === to) continue;
       if (from) { out.at(-1)!.touch = this.gripAt(c.node, from, n.pos, c.at); this.letGo(c.node, c.at); }
