@@ -9,14 +9,13 @@
 
 import { heldAt, heldEntriesAt, instrumentOf, postureOf, type Held, type Seat } from './take-bodies.ts';
 import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
-import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, type Gesture, type SeatMove } from './take-gestures.ts';
+import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, otherTouchAt, takenAt, reachesCut, REACH, type Gesture, type SeatMove } from './take-gestures.ts';
 import { juggleBallsOut } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { markOf, type Talk } from './take-speech.ts';
 import { holdLineAt, onLineAt, type HoldClimb } from './take-holds.ts';
 
-/** Seconds a tick, as the old engine's takes. */
-export const DT = 0.05;
-export const TICK_US = DT * 1_000_000;
+import { DT, TICK_US } from './tick.ts';
+export { DT, TICK_US };
 /** Ticks a chunk: one second, as the old server streams them. */
 export const TICKS = 20;
 /** The take's quanta (mars/viewer/engine/take/types.ts): mm, mrad, cm/s. */
@@ -457,13 +456,14 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
   const events: ReturnType<typeof markOf>[] = [];
   const endUs = (fromTick + ticks) * TICK_US;
   const byNode = new Map(bodies.flatMap((b) => (b.node ? [[b.node, b] as const] : [])));
-  for (const b of bodies) {
+  for (const body of bodies) {
+    const gestures = reachesCut(body.gestures, body.seatMoves), b = gestures === body.gestures ? body : { ...body, gestures: gestures as Body['gestures'] };
     if (!b.samples.length || b.samples[0].at > endUs || (b.until !== undefined && fromTick * TICK_US >= b.until)) continue;
     const track: number[][] = [];
     const handoffAt = facingHandoffs(b.samples, b.heading, b.turns, b.standing, b.seatMoves);
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
-    let pressKey: string | undefined, pointKey: string | undefined, touchKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined;
+    let pressKey: string | undefined, pointKey: string | undefined, touchKey: string | undefined, otherKey: string | undefined, takenKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined;
     let juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
@@ -505,6 +505,11 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // #8301: where the world says the moving hand touches (a diner's bowl), world metres, for the page to put it there
       const touch = touchAt(b.gestures, t), nextTouch = JSON.stringify(touch);
       if (k < ticks && nextTouch !== (touchKey ?? 'null')) { changes.push([k, b.entity, 'handAt', touch]); touchKey = nextTouch; }
+      // #8653: and, while a hand reaches for a thing, where the body's other move has its hand
+      const otherTouch = otherTouchAt(b.gestures, t), nextOther = JSON.stringify(otherTouch);
+      if (k < ticks && nextOther !== (otherKey ?? 'null')) { changes.push([k, b.entity, 'otherAt', otherTouch]); otherKey = nextOther; }
+      const taken = takenAt(b.gestures, t), nextTaken = JSON.stringify(taken);
+      if (k < ticks && nextTaken !== (takenKey ?? 'null')) { changes.push([k, b.entity, 'takenAt', taken]); takenKey = nextTaken; }
       // #6028: a one-hand gesture is drawn on the arm its record names; a take whose records name none never names it.
       const hand = gestureHandAt(b.gestures, t);
       if (k < ticks && hand !== (gestureHand ?? null)) { changes.push([k, b.entity, 'gestureHand', hand]); gestureHand = hand; }
@@ -680,7 +685,9 @@ const ON_BEAT_TAIL = 1_000_000;
  *  activity (bridge.ts marks it), until ON_BEAT_TAIL after its end; else null. Pure. */
 export function onBeatAt(gestures: readonly BeatGesture[] | undefined, t: number): string | null {
   let g: BeatGesture | undefined;
-  for (const x of gestures ?? []) if (x.start <= t && x.activity) g = x;
+  // #8653: a reach (the page's own, around a take or a put) is no move of the world's: the other hand goes on with its own,
+  // on the beat as before. Named for the reach, that hand's motion was drawn at another moment of its turn, and jumped
+  for (const x of gestures ?? []) if (x.start <= t && x.activity && x.activity !== REACH) g = x;
   return g?.onBeat && t < g.end + ON_BEAT_TAIL ? g.activity : null;
 }
 

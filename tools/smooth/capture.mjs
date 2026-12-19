@@ -39,8 +39,9 @@ const spread = (list) => ({ n: list.length, p10: at(list, 0.1), p50: at(list, 0.
 const gaps = (times) => times.slice(1).map((t, i) => t - times[i]);
 
 /** A frame as recorded: [ms since the run began, tick drawn, its target, newest chunk's end in the frame loop, parts
- *  counted, world µs reached, newest chunk's end as made]. */
-const T = 0, TICK = 1, TARGET = 2, NEWEST = 3, PARTS = 4, TO = 5, MADE = 6;
+ *  counted, world µs reached, newest chunk's end as made, play delay (#8093: it may follow the connection; a recording
+ *  from before has none)]. */
+const T = 0, TICK = 1, TARGET = 2, NEWEST = 3, PARTS = 4, TO = 5, MADE = 6, DELAY = 7;
 
 /** The arrivals seen in `frames`, as lines of the trace: one a part, or one a step of a still world's quiet time. */
 export function arrivalsOf(frames, period) {
@@ -57,9 +58,9 @@ export function arrivalsOf(frames, period) {
 /** When each half second of world time was first reached: what a moving world's parts would have shown. */
 export const partTimes = (arrivals, period) => arrivals.flatMap((a) => Array(Math.max(0, Math.floor(a.to / period) - Math.floor(a.from / period))).fill(a.t));
 
-/** Runs of frames pinned at the newest chunk's end with the target past it: [first frame, the frame that moves again]. */
+/** Runs of frames pinned at the newest chunk's end, wherever the target is (#8093): [first frame, the frame that moves again]. */
 export function holdsOf(frames) {
-  const out = [], held = (f) => f[NEWEST] !== null && f[TICK] >= f[NEWEST] && f[TARGET] > f[NEWEST];
+  const out = [], held = (f) => f[NEWEST] !== null && f[TICK] >= f[NEWEST];
   for (let i = 0; i < frames.length; i++) if (held(frames[i])) { const from = i; while (i < frames.length && held(frames[i])) i++; if (i < frames.length) out.push([from, i]); }
   return out;
 }
@@ -93,7 +94,7 @@ export function numbers(run) {
     const k = frames.findIndex((f, n) => n > j && f[T] >= frames[j][T] + 200), lag = (frames[j][TARGET] - frames[j][TICK]) / TPS;
     const rate = k > 0 ? (frames[k][TICK] - frames[j][TICK]) / TPS / ((frames[k][T] - frames[j][T]) / 1000) : null;
     const handoff = chunk ? chunk.had - chunk.made : 0;
-    return { t: frames[i][T], ms, handoff, lag, rate, hop: hopOf({ ms, handoff, reads }) };
+    return { t: frames[i][T], ms, handoff, lag, rate, delay: frames[i][DELAY], hop: hopOf({ ms, handoff, reads }) };
   });
   const counted = freezes.filter((f) => f.ms >= FREEZE), steps = gaps(frames.map((f) => f[T]));
   const long = steps.filter((ms, i) => ms > LONG && frames[i + 1][TICK] > frames[i][TICK]);
@@ -106,7 +107,7 @@ export function numbers(run) {
     worldStepMs: spread(arrivals.map((a) => (a.to - a.from) / 1000)), lateMs: spread(lag.map((x) => x - least)),
     freezes: counted.length, freezesPer10s: per10(counted.length), freezeMs: spread(counted.map((f) => f.ms)), shorterPer10s: per10(freezes.length - counted.length), hops: count(counted, 'hop'),
     longPer10s: per10(long.length), longMs: spread(long), chunkGap: spread(gaps(chunks.map((c) => c.had))), handoffMs: spread(chunks.map((c) => c.had - c.made)),
-    freezesPastSlack: counted.filter((f) => { const i = chunks.findLastIndex((c) => c.had <= f.t + f.ms); return i > 0 && chunks[i].had - chunks[i - 1].had > run.playDelay * 1000 / TPS; }).length,
+    freezesPastSlack: counted.filter((f) => { const i = chunks.findLastIndex((c) => c.had <= f.t + f.ms); return i > 0 && chunks[i].had - chunks[i - 1].had > (f.delay ?? run.playDelay) * 1000 / TPS; }).length,
     rateAfter: spread(counted.map((f) => f.rate).filter((x) => x !== null)), rateRule: spread(counted.map((f) => 1 + Math.max(0, f.lag) / 2)),
     latencyMs: spread(frames.map((f) => run.wall0 + f[T] - wallOf(f[TICK] * TICK_US))),
     pointerReads: pointers.length, pointerTripMs: spread(pointers.map((r) => r.done - r.sent)), pointerCache: count(pointers, 'cache'), pointerAge: count(pointers, 'age'),
@@ -191,7 +192,7 @@ async function watch(browser, url, seconds) {
       const frame = () => {
         if (!s.on) return;
         const l = window.__soulsLive, v = window.__soulsV2;
-        frames.push([performance.now() - t0, l.tick, l.target, l.newest, v.parts, v.newestTo, v.takes.serverTick]);
+        frames.push([performance.now() - t0, l.tick, l.target, l.newest, v.parts, v.newestTo, v.takes.serverTick, v.follow?.ticks ?? v.takes.playDelay]);
         requestAnimationFrame(frame);
       };
       requestAnimationFrame(frame);

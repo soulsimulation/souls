@@ -71,8 +71,8 @@ test('#8364: at a put the hand carries the cup to where the world sets it, and h
 // The layer draws a thing out of a hand. Its records reach the page about a second before the picture reaches them; a
 // thing a hand takes stays where it rests until the picture reaches the take, and one a hand puts down is not drawn
 // where it is set until the picture reaches the put (CarriedParts, as use-v2-souls.ts runs it five times a second, a
-// take or a put HAND_AHEAD early). Each diff that hands it over says so (`handed`), with the take tick of the world's
-// change (`handTick`): the layer waits for that tick, then lets go of it, or draws it on its place, at once.
+// picture-hands.ts on each frame). Each diff that hands it over says so (`handed`): the layer lets go of it, or draws it on
+// its place, at once.
 const node2 = (id: string, kind: string, parent: string | null, pos: [number, number, number], extra: object = {}) =>
   ({ id, kind, parent, slot: null as number | null, pos, rot: [Q, 0, 0, 0] as [number, number, number, number], at: null, ...extra });
 const ROLL = 'fixture:roll@1', ROLL_ENTRY = { format: 'souls-entry/1', kind: 'fixture:roll', owner: 'thing',
@@ -83,34 +83,33 @@ const handPart = (n: number, nodes: object[], carry: object[]) => ({ t: 'part', 
 const into = (id: string, at: number, parent: string, slot: number) => ({ at, node: id, pose: { parent, slot, pos: [0, 0, 0], rot: [Q, 0, 0, 0] } });
 
 test('#8364: a made roll stays drawn where it rests until the picture reaches its take, and is drawn where it is put from the put', async () => {
-  const { CreatorKinds, entityId } = await import('./creator-kinds.ts'), { CarriedParts, HAND_AHEAD } = await import('./take-parts.ts');
+  const { CreatorKinds, entityId } = await import('./creator-kinds.ts'), { CarriedParts } = await import('./take-parts.ts');
   const kinds = new CreatorKinds(), parts = new CarriedParts(kinds), eid = entityId('r.1');
   const layer = { seq: 1, model: { entities: new Map<string, { id: string; p?: number[] }>(), defs: new Map<string, unknown>() } };
-  const read = (m: object) => { const c = (m as { p?: { nodes: never[]; carryChanges?: never[] }; s?: { nodes: never[] } }); kinds.transfers(c.p?.carryChanges); kinds.apply((c.p ?? c.s)!.nodes, []); parts.receive(m as never); };
-  /** The picture at `s` s, a take or a put `ahead` s early: what the layer is sent, and what it then draws. */
-  const draw = (s: number, ahead = 0) => {
-    kinds.apply(parts.frames(T0 + s * 1e6, ahead * 1e6) as never, []);
-    const d = kinds.next(layer as never, 0);
+  const read = (m: object) => { const c = (m as { p?: { nodes: never[] }; s?: { nodes: never[] } }); kinds.apply((c.p ?? c.s)!.nodes, []); parts.receive(m as never); };
+  /** The frame of the picture at `s` s: what the layer is given, and what it then draws. */
+  const draw = (s: number) => {
+    const due = parts.handsAt(T0 + s * 1e6);
+    if (!due) kinds.apply(parts.frames(T0 + s * 1e6) as never, []); // the page's timer
+    const d = due ? kinds.hand(layer as never, due.nodes as never, due.removed) : kinds.next(layer as never, 0);
     if (d) { layer.seq = d.seq; for (const id of d.diff.removes) layer.model.entities.delete(id); for (const e of d.diff.upserts as { id: string }[]) layer.model.entities.set(e.id, e); for (const x of d.diff.defs as { ref: string }[]) layer.model.defs.set(x.ref, x); }
-    return { handed: d?.handed ?? [], tick: d?.handTick ?? null, at: layer.model.entities.get(eid)?.p ?? null };
+    return { handed: d?.handed ?? [], at: layer.model.entities.get(eid)?.p ?? null };
   };
   const roll = node2('r.1', ROLL, 't.1', [0, 0, 0], { slot: 1 });
   read({ t: 'snapshot', s: { nodes: [...hands, node2('k.1', 'souls:kind@1', null, [0, 0, 0], { defines: ROLL, entry: enc(ROLL_ENTRY) }), roll], removed: [] } });
   assert.deepEqual(draw(0).at, [-0.4, 0.75, 0], 'on the table');
   // the take at 1.3 s, read at 0.2 s (the part ending at 1.5 s, about a second before the picture reaches it)
   read(handPart(2, [{ ...roll, parent: 'b.7', slot: 5 }], [into('r.1', TAKE, 'b.7', 5)]));
-  for (const s of [0.2, 0.8, 1.2]) assert.deepEqual(draw(s).at, [-0.4, 0.75, 0], `still where it rests at ${s} s`);
+  for (const s of [0.2, 0.8, 1.2, 1.29]) assert.deepEqual(draw(s).at, [-0.4, 0.75, 0], `still where it rests at ${s} s`);
   const taken = draw(1.3);
   assert.equal(taken.at, null, 'in the hand from the take: not the layer\'s');
   assert.deepEqual(taken.handed, [eid], 'and handed over: the layer lets go of it at once');
-  assert.equal(taken.tick, Math.ceil(TAKE / 50_000), 'on the take\'s own tick');
   // the put at 3.2 s, onto slot 2, read at 2.0 s
   read(handPart(6, [{ ...roll, slot: 2 }], [into('r.1', PUT, 't.1', 2)]));
-  for (const s of [2.0, 2.6]) assert.equal(draw(s, HAND_AHEAD / 1e6).at, null, `still in the hand at ${s} s`);
-  const put = draw(3.0, HAND_AHEAD / 1e6);
-  assert.deepEqual(put.at, [0.4, 0.75, 0], 'where the world sets it, sent HAND_AHEAD before the put');
+  for (const s of [2.0, 2.6, 3.19]) assert.equal(draw(s).at, null, `still in the hand at ${s} s`);
+  const put = draw(3.2);
+  assert.deepEqual(put.at, [0.4, 0.75, 0], 'where the world sets it, from the put');
   assert.deepEqual(put.handed, [eid], 'drawn there at once');
-  assert.equal(put.tick, Math.ceil(PUT / 50_000), 'from the put\'s own tick, which the layer waits for');
   assert.deepEqual(draw(4).handed, [], 'and only once');
 });
 
@@ -121,10 +120,11 @@ test('#8364: a cup of the captured world goes into the hand at the take\'s time,
   const layer = { seq: 1, model: { entities } };
   const read = (m: object) => { parts.receive(m as never); ws.receive(m as never); };
   const draw = (s: number) => {
-    ws.frames(parts.frames(T0 + s * 1e6));
-    const d = ws.next(layer as never, 0);
+    const due = parts.handsAt(T0 + s * 1e6);
+    if (!due) ws.frames(parts.frames(T0 + s * 1e6) as never);
+    const d = due ? ws.hand(layer as never, due.nodes as never, due.removed) : ws.next(layer as never, 0);
     if (d) { layer.seq = d.seq; for (const id of d.diff.removes) entities.delete(id); for (const e of d.diff.upserts as { id: string }[]) entities.set(e.id, e as never); }
-    return { handed: d?.handed ?? [], tick: d?.handTick ?? null, at: entities.get('e_cup')?.p ?? null };
+    return { handed: d?.handed ?? [], at: entities.get('e_cup')?.p ?? null };
   };
   const cup = node2('c.1', 'eden:cup@1', 't.1', [0, 0, 0], { slot: 1, origin: 'e_cup' });
   read({ t: 'snapshot', s: { nodes: [...hands, cup], removed: [] } });
@@ -134,11 +134,9 @@ test('#8364: a cup of the captured world goes into the hand at the take\'s time,
   const taken = draw(1.3);
   assert.equal(taken.at, null, 'in the hand from the take');
   assert.deepEqual(taken.handed, ['e_cup']);
-  assert.equal(taken.tick, Math.ceil(TAKE / 50_000));
   read(handPart(6, [{ ...cup, slot: 2 }], [into('c.1', PUT, 't.1', 2)]));
   for (const s of [2.0, 3.0]) assert.equal(draw(s).at, null, `in the hand at ${s} s`);
   const put = draw(3.2);
   assert.deepEqual(put.at, [0.4, 0.75, 0], 'on the table\'s other place, from the put');
   assert.deepEqual(put.handed, ['e_cup']);
-  assert.equal(put.tick, Math.ceil(PUT / 50_000));
 });

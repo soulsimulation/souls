@@ -1223,7 +1223,12 @@ fn a_slot_with_no_places_holds_its_rows_most() {
     }
     let no = put(names[&5], 1, &written(&out), &mut minter).expect_err("a fourth");
     assert_eq!(no.name, "slot-occupied", "{}", no.detail);
-    assert!(no.detail.ends_with("(most 3)"), "{}", no.detail);
+    assert!(
+        no.detail
+            .contains("(most 3); next: choose a free place, or wait"),
+        "{}",
+        no.detail
+    );
     // A slot whose row says nothing of how many holds one.
     let one = put(names[&5], 2, &[], &mut minter).expect("the first in slot 2");
     let no = put(names[&6], 2, &written(&one), &mut minter).expect_err("a second in slot 2");

@@ -2,12 +2,10 @@
 // The search runner (Soul client tranche, K06, #6056): every query of the test set (`queries.json`, K02) asked of a
 // Soul's own background process in a local world, scored as the README here defines it.
 //
-//   node tools/client-eval/search/run.mjs [--world eden|mars|hamlet[,...]] [--write <results.json>] [--show-held] [--keep] [--add <addition.json>] [--by-name]
+//   node tools/client-eval/search/run.mjs [--world eden|mars|hamlet[,...]] [--write <results.json>] [--show-held] [--keep] [--add <addition.json>]
+//   node tools/client-eval/search/run.mjs --read <file.json> --world <name>    a changed world's rows and what `find` gives, unscored
 //
 // `--add`: the world's creator first adds those kinds and things (../library-growth/addition.mjs, #8645; with --world eden).
-// `--by-name`: for two runs to be compared with each other on a world that has changed since the set was frozen (its facts
-// hash and its ids are then others): each accepted thing is found again by its name, and a query with one that cannot be
-// is left out and named. Its scores are not the set's: never compare them with baseline.json, or `--write` one there.
 // Each world is built from its template the way the README says (the exporter, `worldd seed`), checked to be the
 // world the set was written for (the facts file's hash, and every accepted id naming the row the set says), served
 // with a gateway and a directory as the client's served-world test starts them (`v2/client/served/e2e/world.test.mjs`),
@@ -183,6 +181,19 @@ function request(socket, req, ms) {
   });
 }
 
+/** One world's facts file, as the README builds it: `world`'s template through the repository's exporter, into `out`. */
+export async function exportFacts(world, out) {
+  const exported = await run(process.execPath, [join(v2, 'tools/import-eden/export/export.ts'), '--template', world.template, '--map', world.map, '--out', out], null, { cwd: repo });
+  if (exported.code !== 0) throw new Error(`the export of ${world.template} failed: ${exported.out.slice(-1000)}`);
+}
+
+/** What to do when `facts` (the exported file's bytes) are not those `world`'s answers were read from; null when they are. */
+export function outdated(name, world, facts) {
+  const sha = createHash('sha256').update(facts).digest('hex');
+  return sha === world.factsSha256 ? null : `${name}: its exported facts changed (now ${sha}, the set's answers were read from ${world.factsSha256}), so an answer may be missing or wrong. `
+    + `Read ${name}'s answers again before moving the hash: tools/client-eval/search/README.md, "When a world changed".`;
+}
+
 /** #8645: the addition of `file` made by the creator of `godHome`, through the creator's own command. */
 async function added(file, { dir, w, godHome, pkg }) {
   const { addTo } = await import('../library-growth/addition.mjs'), { god } = await seatClient();
@@ -194,14 +205,14 @@ async function added(file, { dir, w, godHome, pkg }) {
   }, file, { dir });
 }
 
-/** Builds, checks, serves and pairs one world; → `{ask(req), rows: Map id → {id, name, kind, root}, stop()}`. */
-async function served(name, world, dir, { bin, pkg }, { add = null, byName = false } = {}) {
+/** Builds, checks, serves and pairs one world; → `{ask(req), rows: Map id → {id, name, kind, root}, stop()}`.
+ *  `reading`: the world is not the one the set was written for, so neither its hash nor its row count is held to the set's. */
+async function served(name, world, dir, { bin, pkg }, { reading = false, add = null } = {}) {
   mkdirSync(dir, { recursive: true });
   const facts = join(dir, 'facts.json');
-  const exported = await run(process.execPath, [join(v2, 'tools/import-eden/export/export.ts'), '--template', world.template, '--map', world.map, '--out', facts], null, { cwd: repo });
-  if (exported.code !== 0) throw new Error(`${name}: the export failed: ${exported.out.slice(-1000)}`);
-  const sha = createHash('sha256').update(readFileSync(facts)).digest('hex');
-  if (sha !== world.factsSha256 && !byName) throw new Error(`${name}: not the world the set was written for (facts ${sha.slice(0, 12)}, the set's ${world.factsSha256.slice(0, 12)}): update the set in its own change`);
+  await exportFacts(world, facts);
+  const stale = outdated(name, world, readFileSync(facts));
+  if (stale && !reading) throw new Error(stale);
   const w = join(dir, 'world');
   // A world with a labels script (`labels.script`) gets a creator, who runs it before the Soul is paired.
   const creator = world.labels || add ? `${randomBytes(16).toString('hex')}-1` : null, godToken = creator && `creator-${creator}.${randomBytes(32).toString('hex')}`;
@@ -249,7 +260,7 @@ async function served(name, world, dir, { bin, pkg }, { add = null, byName = fal
     const s = await ask({ op: 'status' });
     if (!s.connected || s.syncing || !s.syncs?.length) return false;
     const c = await ask({ op: 'context', words: '', kinds: true });
-    return c.total >= world.rows;
+    return c.total >= (reading ? 1 : world.rows);
   }, 90_000);
   // Every row the copy names, as the client's own `context` read gives them (the read the set's answers were taken by).
   for (let cursor = 0; cursor !== undefined;) {
@@ -267,7 +278,7 @@ async function served(name, world, dir, { bin, pkg }, { add = null, byName = fal
     await run(process.execPath, [client.cli, 'profile', 'name', 'Searcher', '--soul', soul], null, { cwd: folder, env: { SOULS_HOME: home, SOULS_REPLICA_PKG: pkg } });
     return waitFor(`${name}'s Soul's body`, async () => (await ask({ op: 'status' })).body, 30_000);
   };
-  return { ask, rows, stop, born, sha };
+  return { ask, rows, stop, born };
 }
 
 /** The accepted ids that do not name the row the set says, in this world's copy. */
@@ -275,24 +286,6 @@ export function mismatched(queries, rows) {
   const bad = [];
   for (const q of queries) for (const a of q.accept) if (a.id && rows.get(a.id)?.name !== a.name) bad.push(`${q.id}: ${a.id} is ${rows.get(a.id)?.name ?? 'not in the copy'}, the set says ${a.name}`);
   return bad;
-}
-
-/** `--by-name`: the queries with their accepted things' ids as this world has them. A name the set accepts n times must
- *  stand on exactly n rows; else its query is left out. → {queries, left: ['<id>: <name> ...']} */
-export function reboundByName(queries, rows) {
-  const ids = new Map(), kept = [], left = [];
-  for (const [id, r] of rows) ids.set(r.name, [...(ids.get(r.name) ?? []), id]);
-  for (const q of queries) {
-    const taken = new Map(), want = (name) => q.accept.filter((a) => a.id && a.name === name).length;
-    const wrong = q.accept.find((a) => a.id && (ids.get(a.name) ?? []).length !== want(a.name));
-    if (wrong) { left.push(`${q.id}: ${(ids.get(wrong.name) ?? []).length} rows are named ${wrong.name}, the set accepts ${want(wrong.name)}`); continue; }
-    kept.push({ ...q, accept: q.accept.map((a) => {
-      if (!a.id) return a;
-      const n = taken.get(a.name) ?? 0; taken.set(a.name, n + 1);
-      return { ...a, id: ids.get(a.name)[n] };
-    }) });
-  }
-  return { queries: kept, left };
 }
 
 // ---- The run -------------------------------------------------------------------------------------------------------
@@ -307,17 +300,18 @@ async function main(argv) {
   for (const [k, f] of [['bin', 'worldd'], ['pkg', 'replica.js']]) if (!existsSync(join(eng[k], f))) throw new Error(`${join(eng[k], f)}: not built`);
   // Under the OS temp folder, as the client's own tests put their worlds: a world's sockets need a short path.
   const dir = mkdtempSync(join(tmpdir(), 'souls-search-'));
-  const results = [], worlds = {};
+  const results = [], worlds = {}, reading = opt('--read'), read = {};
   let cold = null;
   try {
     for (const name of names) {
-      const world = SET.worlds[name], byName = argv.includes('--by-name'), t = performance.now();
-      let queries = SET.queries.filter((q) => q.world === name), left = [];
-      const w = await served(name, world, join(dir, name), eng, { add: opt('--add') ? resolve(opt('--add')) : null, byName });
+      const world = SET.worlds[name], queries = SET.queries.filter((q) => q.world === name), t = performance.now();
+      const w = await served(name, world, join(dir, name), eng, { reading: Boolean(reading), add: opt('--add') ? resolve(opt('--add')) : null });
       try {
-        if (byName) {
-          ({ queries, left } = reboundByName(queries, w.rows));
-          console.log(`${name}: things found again by name, ${left.length} queries left out; not comparable with the baseline${left.map((l) => `\n  ${l}`).join('')}`);
+        if (reading) {
+          const found = {};
+          for (const q of queries) found[q.id] = (await w.ask({ op: 'find', words: q.q })).found;
+          read[name] = { rows: [...w.rows.values()], found, mismatched: mismatched(queries, w.rows) };
+          continue;
         }
         const bad = mismatched(queries, w.rows);
         if (bad.length) throw new Error(`${name}: not the world the set was written for:\n  ${bad.slice(0, 10).join('\n  ')}`);
@@ -332,7 +326,7 @@ async function main(argv) {
           const found = answer.found.map((f) => ({ ...f, scale: scaleOf(w.rows.get(f.id) ?? f, world) }));
           results.push({ q, found, bytes: Buffer.byteLength(JSON.stringify(answer)), ms: median(times), waiting: waits(q, world), outcome: judge(q, found.map((f) => f.id), world, (id) => w.rows.get(id)) });
         }
-        worlds[name] = { rows: w.rows.size, factsSha256: w.sha, ...(byName ? { byName: true, left } : {}), readyS: round(ready / 1000) };
+        worlds[name] = { rows: w.rows.size, factsSha256: world.factsSha256, readyS: round(ready / 1000) };
         // #6190: born, the Soul asks every query again and "somewhere to sit" (not scored): no answer may hold its body.
         const body = await w.born();
         for (const words of ['somewhere to sit', ...queries.map((q) => q.q)]) {
@@ -346,6 +340,11 @@ async function main(argv) {
     await stopAll(procs.splice(0));
     if (!argv.includes('--keep')) rmSync(dir, { recursive: true, force: true }); // this run's own new folder
     if (argv.includes('--keep')) console.log(`kept: ${dir}`);
+  }
+  if (reading) {
+    writeFileSync(resolve(reading), JSON.stringify(read, null, 1) + '\n');
+    for (const [name, r] of Object.entries(read)) console.log(`${name}: ${r.rows.length} rows; ${r.mismatched.length} accepted ids no longer name their row\n  ${r.mismatched.join('\n  ')}`);
+    return console.log(`wrote ${reading}; nothing was scored`);
   }
   const rep = report(results);
   load.end = round(loadavg()[0]);

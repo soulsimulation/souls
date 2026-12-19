@@ -117,6 +117,16 @@ fn kinds() -> Vec<(&'static str, String)> {
         CUT_FLOWER,
         // #8301: the shared meal's bread, Eden's roll by its own name.
         "eden:bread_roll",
+        // #8745: a board and its papers, and a made-up table that sorts tags onto hooks, and a closed
+        // locker.
+        "eden:collage_board",
+        "eden:collage_paper",
+        "test:pegs",
+        "test:sorter",
+        "test:tag",
+        "test:locker",
+        "test:cup_rail",
+        "test:tray",
     ]
     .iter()
     .enumerate()
@@ -312,6 +322,13 @@ fn tree_rules() -> TreeRules {
         hands,
         fields: Default::default(),
     };
+    let only = |slots: &[&[&str]]| Kind {
+        slots: (1..)
+            .zip(slots)
+            .map(|(s, l)| (s, l.iter().map(|k| (*k).to_owned()).collect()))
+            .collect(),
+        ..k("thing", &[], &[], None)
+    };
     TreeRules {
         kinds: BTreeMap::from([
             (
@@ -342,6 +359,32 @@ fn tree_rules() -> TreeRules {
                 k("place", &["body", "thing", PAIR, CARRY], &[], None),
             ),
             (fullname(WALLS), k("thing", &[], &[], None)),
+            // #8745: the board's six patches, the hooks and the body's place beside them, and the locker's shelf.
+            (
+                fullname("eden:collage_board"),
+                k("thing", &[], &[1, 2, 3, 4, 5, 6], Some(1)),
+            ),
+            (
+                fullname("eden:collage_paper"),
+                k("thing", &[], &[], Some(1)),
+            ),
+            (
+                fullname("test:pegs"),
+                Kind {
+                    slots: BTreeMap::from([
+                        (1, BTreeSet::from(["thing".to_owned()])),
+                        (2, BTreeSet::from(["thing".to_owned()])),
+                        (3, BTreeSet::from(["family".to_owned()])),
+                    ]),
+                    ..k("thing", &[], &[], None)
+                },
+            ),
+            (fullname("test:sorter"), k("thing", &[], &[], None)),
+            (fullname("test:tag"), k("thing", &[], &[], Some(1))),
+            (fullname("test:locker"), k("thing", &[], &[1], None)),
+            // Places that take some kinds alone: no tag on the rail, and one in a tray's second place.
+            (fullname("test:cup_rail"), only(&[&["test:cup"]])),
+            (fullname("test:tray"), only(&[&["test:cup"], &["test:tag"]])),
             (
                 fullname(WHEEL),
                 Kind {
@@ -2015,6 +2058,10 @@ mod mid_turn_copy;
 mod named_args;
 #[path = "acts/no_reach.rs"]
 mod no_reach;
+#[path = "acts/place_on_another.rs"]
+mod place_on_another;
+#[path = "acts/put_reach.rs"]
+mod put_reach;
 #[path = "acts/reopened.rs"]
 mod reopened;
 #[path = "acts/seat_held.rs"]

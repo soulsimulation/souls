@@ -65,6 +65,16 @@ test('things of a defined kind become entities at their world pose, once; a remo
   assert.deepEqual(gone.diff.defs, []);
 });
 
+test('#8653: a thing made in a place of a thing the layer already draws says so; one on the ground, or made with its holder, does not', () => {
+  const k = new CreatorKinds((h) => `/v2/uploads/${h}`), layer = { seq: 7, model: { entities: new Map<string, { id: string }>(), defs: new Map<string, unknown>() } };
+  const made = (id: string, extra = {}) => node(id, 'atelier:birdbath@aa', [0, 0, 0], extra), shelf = { slots: [[1, 0, 900, 0, 0, 1]] };
+  const next = () => { const d = k.next(layer, 2)! as unknown as { seq: number; inPlace?: string[]; diff: { upserts: { id: string }[] } }; for (const e of d.diff.upserts) layer.model.entities.set(e.id, e); layer.seq = d.seq; return d; };
+  k.apply([root, node('kb', 'souls:kind', [0, 0, 0], { defines: 'atelier:birdbath@aa', entry: bytes(KIT) }), made('aa11.3', shelf), made('aa11.4', { parent: 'aa11.3', slot: 1 })], []);
+  assert.equal(next().inPlace, undefined, 'the holder came in the same diff: both drop in together');
+  k.apply([made('aa11.5', { parent: 'aa11.3', slot: 1 }), made('aa11.6')], []);
+  assert.deepEqual(next().inPlace, [entityId('aa11.5')], 'in its place at once; the one on the ground drops in');
+});
+
 test('V2: a creator\'s thing of a kind the world has is drawn with that kind\'s old def; one of the world\'s own it removes goes', () => {
   const k = new CreatorKinds();
   const bench = { id: 'e_bench1', def: 'core/bench@1', in: { parent: 'world' }, p: [1, 0, 1] };

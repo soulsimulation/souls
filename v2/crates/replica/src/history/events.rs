@@ -7,20 +7,29 @@
 //!    words, and no account id (a creator is named by a principal id, T8). An effect whose audience is not everyone
 //!    gives no row, and neither does one whose node or actor is on the redaction list. It is split by world hour: an
 //!    hour of [`SPLIT`] events or more is an object of its own, and a day's object holds the rest of its rows and
-//!    names those hours, so a quiet world writes one object a day. `{1: format, 2: day, 3: hour (an hour's object),
-//!    4: [kind, ...], 5: [[at µs, kind number, node, actor], ...], 6: [split hour, ...] (a day's, when any)}`, the
-//!    kinds listed once, in order of first use.
+//!    names those hours, so a quiet world writes one object a day. A thing that changes holder also has a row under
+//!    itself, whether or not the log names an event for it ([`part_rows`], #8801): `souls:taken`, `souls:given`,
+//!    `souls:lifted`, `souls:set-down`, `souls:put` or `souls:made`, a crew's carry one for each carrier. No row,
+//!    whatever its sort, tells of a thing that is private, or in a private thing or a closed container, as the world
+//!    stood then ([`Unseen`], #8837).
+//!    `{1: format, 2: day, 3: hour (an hour's object), 4: [kind, ...], 5: [[at µs, kind number, node, actor], ...],
+//!    6: [split hour, ...] (a day's, when any)}`, the kinds listed once, in order of first use.
 //! 2. **Coarse levels** count those events by kind: per ten minutes for a day, and per day for a year (365 world
 //!    days). `{1: format, 2: span (1 a day, 2 a year), 3: day or year, 4: [kind, ...], 5: [[slot, kind number,
 //!    count], ...]}`, rows in order of slot, then kind number. A day's timeline is drawn from its counts alone.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use crate::effects::{Actor, Effect, Refusal};
+use crate::activity::MEMBER;
+use crate::effects::{
+    Actor, Body, Change, ChangeRec, Effect, Event, NodeState, Refusal, State, TransferRec, read_id,
+};
 use crate::encode::{Name, Value, decode, encode};
 use crate::ids::Id;
+use crate::pose::Frame;
 use crate::views::Redactions;
-use crate::world_model::Audience;
+use crate::world_model::{Audience, plain};
 
 use super::{DAY, day_of};
 
@@ -98,15 +107,22 @@ pub struct Row {
     pub actor: Actor,
 }
 
-/// The public rows an effect gives (rule 1): one per named event, when its audience is everyone and neither its node
-/// nor its actor is redacted.
-pub fn rows(e: &Effect, redactions: &Redactions) -> Vec<Row> {
-    let env = e.envelope;
-    let hidden = |a: Actor| match a {
+/// Whether an actor is on the redaction list.
+fn hidden(redactions: &Redactions, a: Actor) -> bool {
+    match a {
         Actor::Soul(id) | Actor::Creator(id) => redactions.contains(id),
         Actor::World => false,
-    };
-    if env.audience != Audience::Everyone || redactions.contains(env.node) || hidden(env.actor) {
+    }
+}
+
+/// The public rows an effect's named events give (rule 1): one per named event, when its audience is everyone and
+/// neither its node nor its actor is redacted.
+pub fn rows(e: &Effect, redactions: &Redactions) -> Vec<Row> {
+    let env = e.envelope;
+    if env.audience != Audience::Everyone
+        || redactions.contains(env.node)
+        || hidden(redactions, env.actor)
+    {
         return Vec::new();
     }
     e.events
@@ -119,6 +135,365 @@ pub fn rows(e: &Effect, redactions: &Redactions) -> Vec<Row> {
             actor: env.actor,
         })
         .collect()
+}
+
+/// The plain kinds (`namespace:name`) whose contents are kept from the public: nothing is said of what goes into one.
+/// They are the world's kinds of now, for an index made again too: the log does not say which were closed then.
+pub type ClosedKinds = Arc<BTreeSet<String>>;
+
+/// The event a form's effect carries its key in: on a thing's own change of holder it says no more than the change.
+const EFFECT: &str = "souls:effect";
+/// Who holds which grip of a crew's load, said in the part that lifts it and the one that lets it go
+/// (`{1: activity, 2: load, ..., 6: [{1: body, ...}, ...]}`).
+const GRIPS: &str = "souls:carry-grips";
+/// The link that names a body's Soul, the body its first end.
+const BODY_OF: &str = "souls:body-of";
+
+/// What became of a thing that changed holder: into its actor's hand, into another's, into a crew's hands, to rest,
+/// into a place of another thing, or into the world.
+const TAKEN: &str = "souls:taken";
+const GIVEN: &str = "souls:given";
+const LIFTED: &str = "souls:lifted";
+const SET_DOWN: &str = "souls:set-down";
+const PUT: &str = "souls:put";
+const MADE: &str = "souls:made";
+
+/// What the public may not know of in a part, entry by entry, judged as the world stood at each entry
+/// ([`Unseen::of`]). It is made before the part is applied: what a part removes is judged where it was.
+pub struct Unseen(Vec<Kept>);
+
+/// What one entry says that the public is not told.
+#[derive(Default)]
+struct Kept {
+    /// Which of its events, by number.
+    events: BTreeSet<usize>,
+    /// Which of the nodes it makes, moves or touches.
+    nodes: BTreeSet<Id>,
+}
+
+impl Unseen {
+    /// The one rule of what the index keeps silent on (#8801, #8837), for a part about to be applied to `before`:
+    /// nothing is said of a node that is private, or is in a private one or in one of a `closed` kind. An event names
+    /// the node it is at and those its changes touch; it is kept when the first is withheld, or all of the others are
+    /// (a thing put into a closed container, said at the container).
+    pub fn of(effects: &[Effect], before: &State, closed: &BTreeSet<String>) -> Unseen {
+        let mut places = Places {
+            before,
+            closed,
+            moved: BTreeMap::new(),
+            flights: BTreeMap::new(),
+        };
+        let kept = |e: &Effect| {
+            places.follow(&e.body);
+            // Only an entry that can give a row is asked about: a tick's motion and fields are not.
+            let made = |c: &ChangeRec| matches!(c.change, Change::Create { .. });
+            let moves = match &e.body {
+                Body::Changes(changes) => changes.iter().any(made),
+                Body::Transfer(t) => matches!(t, TransferRec::Leave { .. }),
+                _ => false,
+            };
+            if e.envelope.audience != Audience::Everyone || (e.events.is_none() && !moves) {
+                return Kept::default();
+            }
+            let touched = places.touched(&e.body);
+            let nodes: BTreeSet<Id> = touched
+                .iter()
+                .flatten()
+                .copied()
+                .filter(|n| places.withheld(*n))
+                .collect();
+            let events = e.events.as_deref().unwrap_or_default();
+            let at = !events.is_empty() && places.withheld(e.envelope.node);
+            let silent = |ev: &Event| {
+                let mut named = touched
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| {
+                        !matches!(e.body, Body::Changes(_)) || ev.changes.contains(&(*i as u64))
+                    })
+                    .filter_map(|(_, n)| *n)
+                    .peekable();
+                at || (named.peek().is_some() && named.all(|n| nodes.contains(&n)))
+            };
+            let events = (0..events.len()).filter(|i| silent(&events[*i])).collect();
+            Kept { events, nodes }
+        };
+        Unseen(effects.iter().map(kept).collect())
+    }
+}
+
+/// Where a node is, as far as it says who may know of it.
+#[derive(Clone, Copy)]
+struct Place {
+    parent: Option<Id>,
+    public: bool,
+    closes: bool,
+}
+
+/// Where each node is as a part goes on: as it was before the part, but for what the part has made or moved so far.
+struct Places<'a> {
+    before: &'a State,
+    closed: &'a BTreeSet<String>,
+    moved: BTreeMap<Id, Place>,
+    /// Each transfer the part began: the node it moves, and where that was.
+    flights: BTreeMap<Id, (Id, Option<Place>)>,
+}
+
+impl Places<'_> {
+    fn place(&self, n: &NodeState) -> Place {
+        Place {
+            parent: n.parent,
+            public: n.audience == Audience::Everyone,
+            closes: self.closed.contains(plain(n.kind.as_str())),
+        }
+    }
+
+    fn at(&self, node: Id) -> Option<Place> {
+        let before = || self.before.nodes.get(&node).map(|n| self.place(n));
+        self.moved.get(&node).copied().or_else(before)
+    }
+
+    /// Follows what an entry makes or moves. What it removes stays where it was, for that entry to be judged.
+    fn follow(&mut self, body: &Body) {
+        match body {
+            Body::Changes(changes) => changes.iter().for_each(|c| self.make(&c.change)),
+            Body::Transfer(TransferRec::Leave {
+                transfer,
+                node,
+                pose,
+                ..
+            }) => {
+                let was = self.at(*node);
+                self.flights.insert(*transfer, (*node, was));
+                // Out of this zone, where nothing here says who may know of it: judged where it was.
+                if let Some(was) = was
+                    && self.at(pose.frame.node).is_some()
+                {
+                    let parent = Some(pose.frame.node);
+                    self.moved.insert(*node, Place { parent, ..was });
+                }
+            }
+            Body::Transfer(TransferRec::Arrive { transfer, carried }) => {
+                self.land(*transfer, true);
+                carried.iter().for_each(|c| self.make(&c.change));
+            }
+            Body::Transfer(TransferRec::Return { transfer, .. }) => {
+                match self.flights.get(transfer) {
+                    Some((node, Some(was))) => {
+                        self.moved.insert(*node, *was);
+                    }
+                    _ => self.land(*transfer, false),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn make(&mut self, c: &Change) {
+        if let Change::Create {
+            node,
+            kind,
+            pose,
+            audience,
+            ..
+        } = c
+        {
+            let place = Place {
+                parent: Some(pose.frame.node),
+                public: *audience == Audience::Everyone,
+                closes: self.closed.contains(plain(kind.as_str())),
+            };
+            self.moved.insert(*node, place);
+        }
+    }
+
+    /// A transfer an earlier part began ends here: what it carries is where it goes (`there`), or back where it was.
+    fn land(&mut self, transfer: Id, there: bool) {
+        let Some(f) = self.before.in_flight.get(&transfer) else {
+            return;
+        };
+        for (id, n) in &f.nodes {
+            let mut place = self.place(n);
+            if there && *id == f.root {
+                place.parent = Some(f.pose.frame.node);
+            }
+            self.moved.insert(*id, place);
+        }
+    }
+
+    /// The nodes an entry makes, moves or touches: one for each of its changes (none for a link's), or a transfer's.
+    fn touched(&self, body: &Body) -> Vec<Option<Id>> {
+        let node = |c: &Change| match c {
+            Change::Create { node, .. }
+            | Change::Remove { node }
+            | Change::Reparent { node, .. }
+            | Change::Set { node, .. }
+            | Change::Rows { node, .. } => Some(*node),
+            Change::Motion(m) => Some(m.node),
+            Change::Link { .. } | Change::Unlink { .. } => None,
+        };
+        match body {
+            Body::Changes(changes) => changes.iter().map(|c| node(&c.change)).collect(),
+            Body::Transfer(TransferRec::Leave { node, .. }) => vec![Some(*node)],
+            Body::Transfer(TransferRec::Arrive { carried, .. }) if !carried.is_empty() => {
+                carried.iter().map(|c| node(&c.change)).collect()
+            }
+            Body::Transfer(t) => {
+                let here = self.flights.get(&t.transfer()).map(|f| f.0);
+                let earlier = || self.before.in_flight.get(&t.transfer()).map(|f| f.root);
+                vec![here.or_else(earlier)]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether the public may not know of `node` where it is: it, or a thing it is in, is not everyone's, or it is
+    /// inside a closed container.
+    fn withheld(&self, node: Id) -> bool {
+        let mut at = Some(node);
+        while let Some(id) = at {
+            let Some(p) = self.at(id) else {
+                return true;
+            };
+            if !p.public || (id != node && p.closes) {
+                return true;
+            }
+            at = p.parent;
+        }
+        false
+    }
+}
+
+/// The public rows of one part, in log order (rule 1), `after` the state once the whole part is applied. Each named
+/// event's ([`rows`]), and for each thing that changes holder one under the thing itself, where no event of its own
+/// says it (#8801): a set-down is written with no event, and a crew's events are at the crew. A form's key event on
+/// that change gives its place to the row, so a take stays one row. A crew's carry has one for each carrier. What is
+/// `unseen` has no row, whatever its sort; a row never says where a thing came from. A body is no thing, and what the
+/// world itself makes (a start, a refill) has no row.
+pub fn part_rows(
+    effects: &[Effect],
+    unseen: &Unseen,
+    after: &State,
+    redactions: &Redactions,
+) -> Vec<Row> {
+    let mut out = Vec::new();
+    for (e, kept) in effects.iter().zip(&unseen.0) {
+        let env = e.envelope;
+        // One row an event, or none at all.
+        let mut named: Vec<Row> = rows(e, redactions)
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| !kept.events.contains(i))
+            .map(|(_, r)| r)
+            .collect();
+        let mut moved = Vec::new();
+        if env.audience == Audience::Everyone {
+            match &e.body {
+                Body::Transfer(TransferRec::Leave { node, pose, .. })
+                    if after.nodes.contains_key(node) && soul_of(after, *node).is_none() =>
+                {
+                    if env.node == *node {
+                        named.retain(|r| r.kind.as_str() != EFFECT);
+                    }
+                    if named.is_empty() && !kept.nodes.contains(node) {
+                        moved = change_of_holder(effects, after, env.actor, *node, pose.frame);
+                    }
+                }
+                Body::Changes(changes) if env.actor != Actor::World => {
+                    // A Soul's create that has an event of its own is an activity's, not a thing's.
+                    let own = matches!(env.actor, Actor::Soul(_))
+                        && named.iter().any(|r| r.kind.as_str() != EFFECT);
+                    moved = changes
+                        .iter()
+                        .filter_map(|c| match &c.change {
+                            Change::Create { node, .. } if !own => Some(*node),
+                            _ => None,
+                        })
+                        .filter(|n| !kept.nodes.contains(n) && soul_of(after, *n).is_none())
+                        .map(|n| (MADE, n, env.actor))
+                        .collect();
+                }
+                _ => {}
+            }
+        }
+        out.extend(named);
+        out.extend(
+            moved
+                .into_iter()
+                .filter(|(_, node, by)| !redactions.contains(*node) && !hidden(redactions, *by))
+                .map(|(kind, node, actor)| Row {
+                    at: env.at,
+                    kind: Name::new(kind).expect("a constant name"),
+                    node,
+                    actor,
+                }),
+        );
+    }
+    out
+}
+
+/// What `node`'s move into `to` was, and by whom: each carrier whose grip the part says, else `actor`.
+fn change_of_holder(
+    effects: &[Effect],
+    after: &State,
+    actor: Actor,
+    node: Id,
+    to: Frame,
+) -> Vec<(&'static str, Id, Actor)> {
+    let (crew, carriers) = carriers(effects, after, node).unwrap_or((None, Vec::new()));
+    let is_crew = || {
+        crew == Some(to.node)
+            || after
+                .links
+                .values()
+                .any(|l| plain(l.ty.as_str()) == MEMBER && l.ends.contains(&to.node))
+    };
+    let kind = match soul_of(after, to.node) {
+        _ if to.slot.is_none() => SET_DOWN,
+        Some(soul) if actor == Actor::Soul(soul) => TAKEN,
+        Some(_) => GIVEN,
+        None if is_crew() => LIFTED,
+        None => PUT,
+    };
+    let by = if carriers.is_empty() {
+        vec![actor]
+    } else {
+        carriers
+    };
+    by.into_iter().map(|a| (kind, node, a)).collect()
+}
+
+/// The crew that says in this part, to everyone, who holds which grip of `load`, and its carriers' Souls.
+fn carriers(effects: &[Effect], after: &State, load: Id) -> Option<(Option<Id>, Vec<Actor>)> {
+    let fields = effects
+        .iter()
+        .filter(|e| e.envelope.audience == Audience::Everyone)
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == GRIPS)
+        .map(|ev| &ev.fields)
+        .find(|f| f.get(&2).and_then(|v| read_id(v).ok()) == Some(load))?;
+    let mut souls = Vec::new();
+    if let Some(Value::Array(holds)) = fields.get(&6) {
+        for h in holds {
+            let Value::Map(h) = h else { continue };
+            let body = h.get(&1).and_then(|v| read_id(v).ok());
+            if let Some(soul) = body.and_then(|b| soul_of(after, b))
+                && !souls.contains(&Actor::Soul(soul))
+            {
+                souls.push(Actor::Soul(soul));
+            }
+        }
+    }
+    Some((fields.get(&1).and_then(|v| read_id(v).ok()), souls))
+}
+
+/// The Soul whose body `node` is.
+fn soul_of(state: &State, node: Id) -> Option<Id> {
+    state
+        .links
+        .values()
+        .find(|l| l.ends[0] == node && plain(l.ty.as_str()) == BODY_OF)
+        .map(|l| l.ends[1])
 }
 
 /// Kinds numbered in order of first use.
@@ -378,6 +753,7 @@ pub fn counts_key(span: Span) -> String {
 #[derive(Clone, Default)]
 pub struct Indexer {
     redactions: Redactions,
+    closed: ClosedKinds,
     hour: Option<EventIndex>,
     day: Option<EventIndex>,
     counts: Option<Counts>,
@@ -385,16 +761,29 @@ pub struct Indexer {
 }
 
 impl Indexer {
-    pub fn new(redactions: Redactions) -> Indexer {
+    pub fn new(redactions: Redactions, closed: ClosedKinds) -> Indexer {
         Indexer {
             redactions,
+            closed,
             ..Indexer::default()
         }
     }
 
-    pub fn feed(&mut self, e: &Effect) -> R<Vec<(String, Vec<u8>)>> {
+    /// What of a part about to be applied to `before` the index does not tell.
+    pub fn unseen(&self, effects: &[Effect], before: &State) -> Unseen {
+        Unseen::of(effects, before, &self.closed)
+    }
+
+    /// Takes one whole part's effects, `unseen` as [`Indexer::unseen`] gave it before they were applied and `after`
+    /// the state once they are; gives the objects it closed.
+    pub fn feed(
+        &mut self,
+        effects: &[Effect],
+        unseen: &Unseen,
+        after: &State,
+    ) -> R<Vec<(String, Vec<u8>)>> {
         let mut out = Vec::new();
-        for r in rows(e, &self.redactions) {
+        for r in part_rows(effects, unseen, after, &self.redactions) {
             let (day, hour) = EventIndex::of(r.at);
             if self
                 .hour

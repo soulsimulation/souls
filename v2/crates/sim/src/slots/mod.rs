@@ -829,6 +829,19 @@ pub fn thing_in_use(by: Option<Id>, thing: Id, user: Id) -> Refusal {
     }
 }
 
+/// The refusal `slot-occupied` of a put into slot `slot` of `thing`, which holds `most` already (#8745): the way out, and
+/// never what it holds, which a closed container keeps from those who may not see in.
+pub fn slot_taken(thing: Id, slot: u64, most: usize) -> Refusal {
+    Refusal {
+        name: "slot-occupied",
+        detail: format!(
+            "slot {slot} of {} holds all it can (most {most}); next: choose a free place, or wait until this one is \
+             free, then ask again",
+            show(thing)
+        ),
+    }
+}
+
 /// Refuses [`THING_IN_USE`] when one of `used` (a thing, its user) is `thing` or rests on it in `tree`.
 fn free_in(used: &[(Id, Id)], tree: &Tree, thing: Id, by: &[Id]) -> R<()> {
     let on = |t: Id| {
@@ -842,6 +855,9 @@ fn free_in(used: &[(Id, Id)], tree: &Tree, thing: Id, by: &[Id]) -> R<()> {
         None => Ok(()),
     }
 }
+
+/// #8794: the refusal of a place nobody can stand at to take it ([`Slots::set_ground`]).
+pub const PLACE_NO_GROUND: &str = "place-no-ground";
 
 /// #8726: the refusal of a sit, lie, join or rise on a thing that is carried ([`Slots::withhold`]).
 pub const THING_NOT_AT_REST: &str = "thing-not-at-rest";
@@ -1233,6 +1249,32 @@ pub struct Slots {
     /// #8726: the things that moved while a body was on its way into or out of one of their places, so those could not
     /// follow ([`Slots::follow`]): read again once they can ([`Slots::to_read_again`]).
     stale: BTreeSet<Id>,
+    /// #8794: the places nobody can stand at to take them, not offered until somebody can ([`Slots::set_ground`]).
+    /// Worked out from the ground, never stored: a world opened again works it out again.
+    no_ground: BTreeSet<Key>,
+    /// #8794: the places by the ground they are taken from: the floor and each of its squares
+    /// ([`crate::ground::SQUARE`]) within [`GROUND_NEAR`] of where a walk to one ends. So ground cut again gives the
+    /// places on it with one lookup a square ([`Slots::on_ground`]).
+    by_ground: BTreeMap<(Id, (i32, i32)), BTreeSet<Key>>,
+}
+
+/// How far from where a walk to a place ends ground cut again has the place judged again, µm (#8794): beyond a step clear
+/// of what is in the way and the widest body's radius.
+const GROUND_NEAR: i64 = 3_000_000;
+
+/// The ground `at` is taken from, as [`Slots::on_ground`] looks it up.
+fn ground_of(at: &PlaceAt) -> BTreeSet<(Id, (i32, i32))> {
+    let side = crate::ground::SQUARE * 1000;
+    let square = |v: i64| i32::try_from(v.div_euclid(side)).unwrap_or(i32::MAX);
+    let mut out = BTreeSet::new();
+    for end in (0..at.most()).filter_map(|k| at.walk_end_of(k, Stance::Stand).ok()) {
+        for i in square(end.x - GROUND_NEAR)..=square(end.x + GROUND_NEAR) {
+            for j in square(end.z - GROUND_NEAR)..=square(end.z + GROUND_NEAR) {
+                out.insert((at.floor, (i, j)));
+            }
+        }
+    }
+    out
 }
 
 impl Slots {
@@ -1624,8 +1666,105 @@ impl Slots {
                 format!("{} slot {}", show(place.thing), key.1),
             );
         }
-        self.places.insert(key, place);
+        self.put_places([(key, place)]);
         Ok(())
+    }
+
+    /// Registers `places`, each under the ground it is taken from.
+    fn put_places(&mut self, places: impl IntoIterator<Item = (Key, PlaceAt)>) {
+        for (key, at) in places {
+            for g in ground_of(&at) {
+                self.by_ground.entry(g).or_default().insert(key);
+            }
+            self.places.insert(key, at);
+        }
+    }
+
+    /// Takes every place of `thing` away, with what is said of its ground.
+    fn drop_places(&mut self, thing: Id) {
+        let keys: Vec<Key> = self
+            .places_of(thing)
+            .map(|p| (thing, p.place.slot))
+            .collect();
+        for key in keys {
+            self.no_ground.remove(&key);
+            let Some(at) = self.places.remove(&key) else {
+                continue;
+            };
+            for g in ground_of(&at) {
+                if let Some(on) = self.by_ground.get_mut(&g) {
+                    on.remove(&key);
+                    if on.is_empty() {
+                        self.by_ground.remove(&g);
+                    }
+                }
+            }
+        }
+    }
+
+    /// #8794: the places taken from ground `cut` again: those by the open ground `ground`'s squares, and those of the
+    /// floors read again. One lookup for each square and floor, never a walk over every place, but for an open ground
+    /// built whole.
+    pub fn on_ground(&self, ground: Id, cut: &crate::walk::town::Recut) -> BTreeSet<Key> {
+        let of = |floor: Id| {
+            let all = (floor, (i32::MIN, i32::MIN))..=(floor, (i32::MAX, i32::MAX));
+            self.by_ground.range(all).flat_map(|(_, on)| on)
+        };
+        let mut out: BTreeSet<Key> = cut.floors.iter().flat_map(|f| of(*f)).copied().collect();
+        if cut.whole {
+            out.extend(of(ground));
+        } else {
+            let squares = cut.squares.iter();
+            out.extend(
+                squares
+                    .filter_map(|sq| self.by_ground.get(&(ground, *sq)))
+                    .flatten(),
+            );
+        }
+        out
+    }
+
+    /// #8794: whether somebody can stand where `thing`'s place in `slot` is taken from. Where nobody can, it is not
+    /// offered, not counted free and not chosen, and asked for by name it is refused [`PLACE_NO_GROUND`]; a body in it
+    /// keeps it, and leaves it as any place is left. A place whose thing moves, or that runs with its cabin, is judged
+    /// nowhere: it is always offered as its course offers it. Whether that changed.
+    pub fn set_ground(&mut self, thing: Id, slot: u64, some: bool) -> bool {
+        let key = (thing, slot);
+        let changed = if some || self.moves(thing) || !self.places.contains_key(&key) {
+            self.no_ground.remove(&key)
+        } else {
+            self.no_ground.insert(key)
+        };
+        if changed {
+            self.changed.push(thing);
+        }
+        changed
+    }
+
+    /// Whether nobody can stand where `thing`'s place in `slot` is taken from ([`Slots::set_ground`]).
+    pub fn no_ground(&self, thing: Id, slot: u64) -> bool {
+        self.no_ground.contains(&(thing, slot))
+    }
+
+    /// #8794: why `thing`'s place in `slot` (with none, the first such place of it) is not offered to `body` though
+    /// nobody holds all of it: nobody can stand where it is taken from. `None` when that is not why, and for a body
+    /// seated in another place of `thing`, which moves over to it without standing up (#7265).
+    pub fn ground_refused(&self, body: Id, thing: Id, slot: Option<u64>) -> Option<Refusal> {
+        if self.seated_in(body).is_some_and(|(t, _)| t == thing) {
+            return None;
+        }
+        let (_, n) = *self
+            .no_ground
+            .range((thing, slot.unwrap_or(0))..=(thing, slot.unwrap_or(u64::MAX)))
+            .find(|key| self.unheld_spot(**key, &|_| true).is_some())?;
+        Some(Refusal {
+            name: PLACE_NO_GROUND,
+            detail: format!(
+                "slot {n} of {}: nobody can stand where this place is taken from, or a step beside it; next: move the \
+                 thing away from the wall or the door, or ask for another place",
+                show(thing)
+            ),
+        })
     }
 
     /// Replaces an unoccupied thing's declared places after an edit; an empty list retires them.
@@ -1640,7 +1779,7 @@ impl Slots {
                 return refuse("place-duplicate", show(thing));
             }
         }
-        self.places.retain(|(id, _), _| *id != thing);
+        self.drop_places(thing);
         if self
             .runs
             .range((thing, 0)..=(thing, u64::MAX))
@@ -1651,7 +1790,7 @@ impl Slots {
         }
         self.runs.retain(|(id, _), _| *id != thing);
         self.trips.remove(&thing);
-        self.places.extend(next);
+        self.put_places(next);
         Ok(())
     }
 
@@ -1684,8 +1823,8 @@ impl Slots {
             self.stale.insert(thing);
             return false;
         }
-        self.places.retain(|(id, _), _| *id != thing);
-        self.places.extend(next);
+        self.drop_places(thing);
+        self.put_places(next);
         self.stale.remove(&thing);
         true
     }
@@ -1973,20 +2112,40 @@ impl Slots {
         self.places.contains_key(&(thing, slot)) && self.free_spot((thing, slot)).is_none()
     }
 
+    /// Whether every place of the seat of `thing` in `slot` is held, offered or not (#8794); false for a slot that is no
+    /// seat.
+    pub fn all_held(&self, thing: Id, slot: u64) -> bool {
+        let key = (thing, slot);
+        self.places.contains_key(&key) && self.unheld_spot(key, &|_| true).is_none()
+    }
+
     /// The lowest free place of the seat `key`, if it has one (E16).
     fn free_spot(&self, key: Key) -> Option<u32> {
         self.free_spot_where(key, &|_| true)
     }
 
-    /// The lowest free place of the seat `key` that `ok` keeps (#8492: one that takes the body, [`Slots::takes`]).
+    /// The lowest free place of the seat `key` that `ok` keeps (#8492: one that takes the body, [`Slots::takes`]); none of
+    /// a seat nobody can stand at (#8794).
     fn free_spot_where(&self, key: Key, ok: &dyn Fn(u32) -> bool) -> Option<u32> {
+        if self.no_ground.contains(&key) {
+            return None;
+        }
+        self.unheld_spot(key, ok)
+    }
+
+    /// The lowest place of the seat `key` nobody holds that `ok` keeps, offered or not.
+    fn unheld_spot(&self, key: Key, ok: &dyn Fn(u32) -> bool) -> Option<u32> {
         let most = self.places.get(&key)?.most();
         (0..most).find(|k| !self.held.contains_key(&(key.0, key.1, *k)) && ok(*k))
     }
 
-    /// The free places of the seat of `thing` in `slot`, lowest first (E16); none for a slot that is no seat.
+    /// The free places of the seat of `thing` in `slot`, lowest first (E16); none for a slot that is no seat, or that
+    /// nobody can stand at (#8794).
     pub fn free_places(&self, thing: Id, slot: u64) -> Vec<u32> {
-        let most = self.places.get(&(thing, slot)).map_or(0, PlaceAt::most);
+        let at = self.places.get(&(thing, slot));
+        let most = at
+            .filter(|_| !self.no_ground(thing, slot))
+            .map_or(0, PlaceAt::most);
         (0..most)
             .filter(|k| !self.held.contains_key(&(thing, slot, *k)))
             .collect()
@@ -2232,6 +2391,9 @@ impl Slots {
                     return refuse("boarding-frame-away", show(r.thing));
                 }
                 None => {
+                    if let Some(e) = self.ground_refused(r.body, r.thing, None) {
+                        return Err(e);
+                    }
                     let by: Vec<String> = self.holders(r.thing).into_iter().map(show).collect();
                     return refuse(
                         "place-taken",
@@ -2244,6 +2406,9 @@ impl Slots {
         let Some(at) = self.places.get(&key) else {
             return refuse("place-unknown", format!("{} slot {slot}", show(r.thing)));
         };
+        if let Some(e) = self.ground_refused(r.body, r.thing, Some(slot)) {
+            return Err(e);
+        }
         // A body handed in standing into a slot of several places takes the free one nearest it (#5883), the place its
         // walk aimed at; every other the lowest free place, as before. #8492: of the places that take it
         // ([`Slots::takes`]), as its walk was aimed; where none does, the place it would have taken, refused below.
@@ -2257,7 +2422,8 @@ impl Slots {
             if r.stance == Stance::Stand && here.most() > 1 {
                 self.nearest_free_spot(key, here, c, r.body, ok)
             } else {
-                self.free_spot_where(key, ok)
+                // Its ground was asked of above.
+                self.unheld_spot(key, ok)
             }
         };
         let spot = if here.most() > 1 {
@@ -2511,7 +2677,8 @@ impl Slots {
         };
         let own = match mid {
             Some(_) => own,
-            None => own.or_else(|| self.free_spot((thing, n))),
+            // Its seat is its own though nobody could stand at it now (#8794).
+            None => own.or_else(|| self.unheld_spot((thing, n), &|_| true)),
         };
         let Some(spot) = own else {
             let by: Vec<String> = self.holders_in(thing, n).into_iter().map(show).collect();

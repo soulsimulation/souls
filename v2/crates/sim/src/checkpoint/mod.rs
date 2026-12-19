@@ -5,9 +5,9 @@
 //! 1. **Taken by amount of log, never by the clock.** [`Checkpoints::appended`] counts the log bytes handed to the
 //!    log; once they reach the interval, [`Checkpoints::due`] says so, and nothing else does. No log, no checkpoint:
 //!    an idle world writes zero checkpoint bytes. One is taken only once the last is on the disk
-//!    ([`Checkpoints::busy`], #8770); until then the log keeps counting toward the next. So a busy world owes at most
-//!    one interval of replay and the log made during two writes, however slow the disk is, and at most one checkpoint
-//!    waits for the writer.
+//!    ([`Checkpoints::busy`], #8770); until then the log keeps counting toward the next. So the
+//!    newest checkpoint on the disk is at most one interval and two rounds old, however slow the disk is, a round being
+//!    the log's sync up to the checkpoint and then its write; and at most one checkpoint waits for the writer.
 //! 2. **Hashed on the clock thread, written off it.** [`Checkpoints::take`] seals the tree between ticks
 //!    (`replica::tree`: only nodes marked changed are hashed again, each node's hash covering its record and its
 //!    children's hashes, public and private apart) and hands the new records to the writer thread.
@@ -489,13 +489,14 @@ struct Shared {
 }
 
 /// What a test holds still (#8770), in a debug build only: the writer before its next write, or the clock's hand, so
-/// no checkpoint it seals reaches the writer.
+/// no checkpoint it seals reaches the writer. Or breaks: the writer panics at its next write (#8788).
 #[cfg(debug_assertions)]
 #[derive(Default)]
 struct Holds {
     writer: Mutex<bool>,
     freed: Condvar,
     hand: std::sync::atomic::AtomicBool,
+    breaks: std::sync::atomic::AtomicBool,
 }
 
 impl Shared {
@@ -540,6 +541,13 @@ impl Progress {
         self.0.holds.freed.notify_all();
     }
 
+    /// Makes the writer panic at its next write, as a fault in it would.
+    #[cfg(debug_assertions)]
+    pub fn break_writer(&self) {
+        let breaks = &self.0.holds.breaks;
+        breaks.store(true, std::sync::atomic::Ordering::Release);
+    }
+
     /// Keeps the clock from handing the checkpoints it seals to the writer, or no longer.
     #[cfg(debug_assertions)]
     pub fn hold_hand(&self, on: bool) {
@@ -574,7 +582,10 @@ impl Checkpoints {
         let (sh, d) = (shared.clone(), dir.to_path_buf());
         let writer = std::thread::Builder::new()
             .name("checkpoint-writer".into())
-            .spawn(move || write_loop(&d, rx, blobs, &sh))
+            .spawn(move || {
+                let _ended = Ended(&sh);
+                write_loop(&d, rx, blobs, &sh);
+            })
             .or_else(|e| {
                 refuse(
                     "checkpoint-io",
@@ -604,7 +615,7 @@ impl Checkpoints {
     /// for it, the log after it counting toward the next (#8770). Taken all the same, on a disk whose write is longer
     /// than an interval of log, they queued without limit and the one on the disk fell ever further behind the world.
     /// Never waits for the disk: the counters are locked for as long as it takes to change them. A writer that failed
-    /// is not busy: the next one taken says why ([`Checkpoints::take_sealed`]).
+    /// (or ended, [`Ended`]) is not busy: the next one taken says why ([`Checkpoints::take_sealed`]).
     pub fn busy(&self) -> bool {
         let mut s = self.shared.stats();
         let busy = s.failed.is_none() && s.written < s.taken;
@@ -720,6 +731,22 @@ fn io(path: &Path, e: std::io::Error) -> Refusal {
     }
 }
 
+/// Says the writer failed when its thread ends by a panic (#8788): else the checkpoint it had stays taken and never
+/// written, so every later one is held ([`Checkpoints::busy`]) without a word and a wait for it never ends.
+struct Ended<'a>(&'a Shared);
+
+impl Drop for Ended<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.stats().failed.get_or_insert_with(|| Refusal {
+                name: "checkpoint-failed",
+                detail: "the writer stopped".into(),
+            });
+            self.0.moved.notify_all();
+        }
+    }
+}
+
 /// The writer thread: each checkpoint becomes one file, written whole or not at all (rules 3, 4 and 6).
 fn write_loop(dir: &Path, rx: Receiver<Job>, mut blobs: Blobs, shared: &Shared) {
     while let Ok(job) = rx.recv() {
@@ -727,6 +754,8 @@ fn write_loop(dir: &Path, rx: Receiver<Job>, mut blobs: Blobs, shared: &Shared) 
         {
             let held = (shared.holds.writer.lock()).unwrap_or_else(|p| p.into_inner());
             drop(shared.holds.freed.wait_while(held, |held| *held));
+            let breaks = (shared.holds.breaks).load(std::sync::atomic::Ordering::Acquire);
+            assert!(!breaks, "a test's panic in the writer");
         }
         let out = write_one(dir, job, &mut blobs);
         let mut s = shared.stats();

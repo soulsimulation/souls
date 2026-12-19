@@ -262,6 +262,7 @@ fn setdown_with(
         anchor: Some(id(3)),
         facing,
         bodies,
+        reach: None,
     };
     sim::setdown::plan(&mut world, &ask, 2)
 }
