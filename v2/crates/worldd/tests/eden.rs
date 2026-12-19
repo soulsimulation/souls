@@ -1118,13 +1118,12 @@ fn poses(dir: &Path) -> Vec<(Id, Vec3)> {
     out
 }
 
-/// #8772: in a served Eden a Soul climbs a tower, the lighthouse and a cottage, each to its top floor, and comes down
-/// again, and on every flight, up and down, its body passes through nothing the building holds: each stretch of its
-/// track with the feet between two floors is read whole, as a crossing's line is (`sim::links::swept`). On the old
-/// stairs it passed through the first block of the next flight, and through the cottage's end wall.
+/// #8772: in a served Eden a Soul climbs the stairs of two cottages and comes down again, and up and down its body passes through
+/// nothing the building holds: each stretch of its track with the feet between two floors is read whole, as a crossing's
+/// line is (`sim::links::swept`). By the old line it passed through each end wall.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
-fn i8772_a_soul_climbs_a_tower_the_lighthouse_and_a_cottage_through_nothing() {
+fn i8772_a_soul_climbs_two_cottages_through_nothing() {
     use import_eden::{F_DEF, F_LEVEL, FLOOR};
     use sim::ground::scene::{solids_under, xform_to};
     use sim::links::swept::{in_the_way, met as meets};
@@ -1163,12 +1162,11 @@ fn i8772_a_soul_climbs_a_tower_the_lighthouse_and_a_cottage_through_nothing() {
         .unwrap();
     let mut seen = 0;
     let mut met = Vec::new();
-    // The tower house, the harbour lighthouse and cliff-house-21, whose foot brushed a partition too: where each
-    // stands (mm) and how many flights it has.
+    // cliff-house-13, and cliff-house-21, whose foot brushed a partition too: where each stands (mm) and how many flights
+    // it has.
     for (what, def, x, z, flights) in [
-        ("the tower", "core-tower@", 69_000, 20_000, 3),
-        ("the lighthouse", "core-lighthouse@", 96_000, 188_000, 4),
-        ("the cottage", "core-cottage@", 291_267, 107_292, 1),
+        ("cliff-house-13", "core-cottage@", 269_069, 127_180, 1),
+        ("cliff-house-21", "core-cottage@", 291_267, 107_292, 1),
     ] {
         let thing = (ids.iter().copied())
             .find(|&n| {

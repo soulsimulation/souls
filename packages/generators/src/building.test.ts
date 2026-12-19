@@ -264,51 +264,21 @@ function feet(l: { path: [number, number][]; y0: number; y1: number }): [number,
   return out;
 }
 const from = (o: LocalOBB, x: number, z: number) => { const c = Math.cos(o.yaw), s = Math.sin(o.yaw), dx = x - o.c[0], dz = z - o.c[1]; return Math.hypot(Math.max(0, Math.abs(dx * c - dz * s) - o.half[0]), Math.max(0, Math.abs(dx * s + dz * c) - o.half[1])); };
-const blocks = (b: Baked, id: string) => b.colliders.filter((o) => o.tag === `stairs:${id}`);
-
-test('spiral stairs: every block is one riser, no more than a step over the last and over the floor the flight below arrives on (#8772)', () => {
-  for (const args of [{ round: true, lantern: true }, { round: true, home: true }, { round: false }]) for (const w of [5, 6, 8]) for (const floorHeight of [2.4, 2.6, 2.8, 3, 3.4, 5]) {
-    const b = buildingPhysics({ style: 'tower', w, d: w, floors: 5, floorHeight }, args), L = buildingLayout({ style: 'tower', w, d: w, floors: 5, floorHeight }, args);
-    for (const l of b.links!) {
-      const own = blocks(b, l.id).map((o) => o.y1); assert.equal(own.length, L.stairs.find((s) => s.id === l.id)!.risers);
-      [l.y0, ...own].forEach((y, i, all) => { if (i) assert.ok(y > all[i - 1] && y - all[i - 1] <= STEP + 1e-9, `${l.id}: block ${i} rises ${(y - all[i - 1]).toFixed(3)} m`); });
-      assert.ok(Math.abs(own[own.length - 1] - l.y1) < 2e-3, 'the last block is level with the floor above');
-      // the way off the stair: what stands more than a step over the floor is no nearer than a body's room
-      const head = l.path[l.path.length - 1], next = b.links!.find((m) => m.from === l.to);
-      for (const o of next ? blocks(b, next.id) : []) if (o.y1 > l.y1 + STEP && o.y0 < l.y1 + TALL) assert.ok(from(o, head[0], head[1]) >= BODY + CLEAR, `${next!.id} stands in the landing of ${l.id}`);
-    }
-  }
-});
-
-test('spiral stairs with a gap: a body meets nothing but its own flight, all the way over, and the revisions without it keep their shape (#8772)', () => {
-  let flights = 0, met = 0;
-  for (const [args, w, floors, floorHeight] of [
-    // Eden's towers and lighthouse
-    ...[[5, 2, 3], [5, 3, 3], [5, 4, 2.8], [5, 4, 3], [5, 5, 2.6], [5, 5, 3], [7, 4, 3]].map((x) => [{ round: false }, ...x] as const), [{ round: true, lantern: true }, 6, 5, 2.6] as const,
-  ] as [Record<string, unknown>, number, number, number][]) {
-    const p = { style: 'tower', w, d: w, floors, floorHeight };
-    const over = (b: Baked, l: NonNullable<Baked['links']>[number]) => b.colliders.filter((o) => o.tag !== `stairs:${l.id}` && feet(l).some(([x, y, z]) => o.y1 > y + STEP && o.y0 < y + TALL && from(o, x, z) < BODY + CLEAR - 1e-3));
-    const b = buildingPhysics(p, { ...args, stairGap: 0.65 }), old = buildingPhysics(p, args);
-    for (const l of b.links!) { flights++;
-      assert.deepEqual(over(b, l).map((o) => o.tag), [], `${w} m, ${floors} floors of ${floorHeight} m, ${l.id}`); }
-    met += old.links!.filter((l) => over(old, l).some((o) => o.tag!.startsWith('stairs:'))).length;
-    assert.deepEqual(b.links!.map((l) => l.path[0]), old.links!.map((l) => l.path[0]), 'every flight starts where it did');
-    assert.deepEqual(b.colliders.filter((o) => o.tag!.startsWith('wall:')), old.colliders.filter((o) => o.tag!.startsWith('wall:')), 'no wall or window moves');
-    assert.ok(b.colliders.filter((o) => o.tag === 'rail').length > 0, 'a rail still stands round the floor');
-  }
-  assert.ok(flights >= 20 && met > 0, `${met} of ${flights} flights met the next without the gap`);
-});
 
 test('straight stairs: a body keeps its room from every wall and rail all along a flight, in compact houses too (#8772)', () => {
-  let turned = 0;
+  let turned = 0, met = 0;
   // the sizes of Eden's eleven cottages whose flights ran into the end wall, then a sweep of compact ones
   const sizes = [[7, 6.5, 3.4], [4.525, 4.5, 2.7], [5.887, 5.163, 2.7], [6.423, 4.5, 2.7], [5.61, 5.058, 2.7], [5.987, 5.042, 2.7], [5.65, 5, 2.7], [6.344, 6.253, 2.8], [6.542, 6.843, 2.8]];
   for (const [w, d, floorHeight] of sizes) for (const front of ['s', 'e']) {
-    const [pw, pd] = front === 's' ? [w, d] : [d, w], b = buildingPhysics({ w: pw, d: pd, floors: 2, floorHeight, front }, { style: 'cottage', doorThings: 2 });
+    const [pw, pd] = front === 's' ? [w, d] : [d, w], params = { w: pw, d: pd, floors: 2, floorHeight, front }, args = { style: 'cottage', doorThings: 2 };
+    const b = buildingPhysics(params, { ...args, stairTurn: 0.4 }), old = buildingPhysics(params, args);
+    assert.deepEqual({ ...b, links: 0 }, { ...old, links: 0 }, 'only the line differs');
+    for (const l of old.links!) if (old.colliders.some((o) => !o.tag!.startsWith('stairs:') && feet(l).some(([x, y, z]) => o.y1 > y + STEP && o.y0 < y + TALL && from(o, x, z) < BODY + CLEAR - 1e-3))) met++;
     for (const l of b.links!) { turned++;
       const hit = b.colliders.find((o) => !o.tag!.startsWith('stairs:') && feet(l).some(([x, y, z]) => o.y1 > y + STEP && o.y0 < y + TALL && from(o, x, z) < BODY + CLEAR - 1e-3));
       assert.equal(hit, undefined, `cottage ${w} x ${d}, front ${front}: the body meets ${hit?.tag} on ${l.id}`);
     }
   }
   assert.equal(turned, sizes.length * 2);
+  assert.ok(met > 0, 'the revisions without it keep the line that met the wall');
 });

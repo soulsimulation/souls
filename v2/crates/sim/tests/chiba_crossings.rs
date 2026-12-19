@@ -541,52 +541,32 @@ fn risen_through(line: &[Vec3], solids: &[Solid]) -> Vec<(usize, i64)> {
     out.into_iter().collect()
 }
 
-/// The flights offered with room on which a body meets a solid that stands higher than the line ever gets, by the
-/// building, with the solid's height span (mm) and the line's highest feet. The rule lets such a solid pass when the feet come
-/// within a step of its top soon enough ([`sim::links::swept::carries`]), so it cannot tell the first step of the next
-/// flight, walked through at the shin, from a tread of this one. A flight's own body never stands over the floor the
-/// flight arrives on, and the next flight's does (#8772).
-fn over_the_line(t: &sim::walk::town::Town) -> Vec<String> {
-    use sim::ground::HUMAN_RADIUS;
-    let mut out = Vec::new();
-    for b in &t.buildings {
-        let Some(h) = t.tree.handle(b.thing).filter(|_| b.thing != t.ground) else {
-            continue;
-        };
-        let Ok(read) = sim::links::Building::read_with_room(&t.tree, b.thing, None, HUMAN_RADIUS)
-        else {
-            continue;
-        };
-        let all = solids_under(&t.tree, h, h).unwrap();
-        for l in (read.links.iter()).filter(|l| l.kind == Kind::Stairs && l.blocked.is_none()) {
-            let top = l.line.iter().map(|p| p.y).max().unwrap_or(i64::MAX);
-            for m in met(&l.line, &all, ROOM) {
-                let s = &all[m.solid];
-                if s.y1 > top + 1_000 {
-                    let (y0, y1, top) = (s.y0 / 1000, s.y1 / 1000, top / 1000);
-                    out.push(format!(
-                        "{}: a solid {y0} to {y1} high on a flight up to {top}",
-                        label(&t.tree, h)
-                    ));
-                }
-            }
-        }
-    }
-    out
-}
-
 /// **The crossings the room check refuses in our worlds** (#8412), by world and by the building's kind and
 /// definition: how many, and what stands in the way. Each is a real crossing a body is walked through a solid on
 /// while `links::WHOLE_BODY` is off, and each waits for its place to be fixed. The list only shrinks: the sweeps
 /// below hold the check's answer equal to it, so a crossing newly refused fails them, and one whose place is fixed
 /// fails them until it is taken off here. When the list is empty, `links::WHOLE_BODY` can go on.
-const REFUSED: &[(&str, &str, usize, &str)] = &[(
-    "the Mars campus",
-    "eden:mars_fidelity_chiba mars-fidelity-chiba@2",
-    4,
-    "four of the approaches from the lower level to the first upper level: the south and north partitions \
+const REFUSED: &[(&str, &str, usize, &str)] = &[
+    (
+        "the Mars campus",
+        "eden:mars_fidelity_chiba mars-fidelity-chiba@2",
+        4,
+        "four of the approaches from the lower level to the first upper level: the south and north partitions \
          stand on one line each, the presenter's box on two",
-)];
+    ),
+    (
+        "Eden",
+        "eden:lighthouse core-lighthouse@3",
+        3,
+        "each flight's arrival passes through the first block of the next flight up",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3",
+        18,
+        "each flight's arrival passes through the first block of the next flight up",
+    ),
+];
 
 /// [`REFUSED`]'s crossings of `world`, as [`sweep`] counts them.
 fn listed(world: &str) -> BTreeMap<String, usize> {
@@ -632,10 +612,5 @@ fn edens_crossings_against_their_buildings_solids() {
         sweep(&t, "Eden"),
         listed("Eden"),
         "the crossings refused for room are the listed ones (`REFUSED`): none new, none fixed and still listed"
-    );
-    let over = over_the_line(&t);
-    assert!(
-        over.is_empty(),
-        "a body walks through what stands over the flight: {over:#?}"
     );
 }

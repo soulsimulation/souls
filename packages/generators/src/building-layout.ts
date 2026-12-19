@@ -7,10 +7,6 @@ import { reachableFromOutside } from './reachability.ts';
 import type { Vec2 } from './types.ts';
 import { FLOOR0, SLAB, floorY, ngon, type PExt, type Plan, type Rect, type Side } from './building-plan.ts';
 
-/** How far a stair's line keeps from a wall it turns before, metres: a standard body's 0.28 m and its 0.06 m clearance,
- *  and a little over for the rounding of a turned building. */
-const TURN_CLEAR = 0.4;
-
 export type LWall = {
   id: string; floor: number; axis: 'x' | 'z' | 'r';
   /** Endpoints on the centreline (exterior runs extended over the corners). */
@@ -120,8 +116,6 @@ function rectWalls(p: Plan, floor: number, rooms: { id: string; rect: Rect }[]):
 }
 
 const len2 = (a: Vec2, b: Vec2) => Math.hypot(b[0] - a[0], b[1] - a[1]);
-/** How far `q` is from the segment a-b. */
-const fromSegment = (q: Vec2, a: Vec2, b: Vec2) => { const ex = b[0] - a[0], ez = b[1] - a[1], t = Math.max(0, Math.min(1, ((q[0] - a[0]) * ex + (q[1] - a[1]) * ez) / (ex * ex + ez * ez || 1))); return len2(q, [a[0] + ex * t, a[1] + ez * t]); };
 const lerp2 = (a: Vec2, b: Vec2, s: number): Vec2 => { const L = len2(a, b) || 1; return [a[0] + ((b[0] - a[0]) * s) / L, a[1] + ((b[1] - a[1]) * s) / L]; };
 
 export function realize(p: Plan): Layout {
@@ -235,9 +229,9 @@ export function realize(p: Plan): Layout {
     const corridorMid = (s.width / 2 + 0.03 + wallOff) / 2;
     const sideTop = upIr && corridorMid > s.width / 2 + 0.3 && corridorMid < s.width / 2 + 0.9 ? corridorMid * s.away : side;
     const arrive = roomTop >= 0.8 ? pt(top + dir * beyond) : pt(top - dir * Math.max(0.3, 0.55 - roomTop), sideTop);
-    // a sideways end turns on the flight itself, its line TURN_CLEAR short of the wall beyond: at the flight's very end the
-    // line lay on the wall's face, half the body in the wall (#8772)
-    const turn = (room: number) => (room < 0.8 ? Math.max(0, TURN_CLEAR - room) : 0);
+    // with make.args.stairTurn a sideways end turns on the flight itself, its line that far short of the wall beyond: at the
+    // flight's very end the line lay on the wall's face, half the body in the wall (#8772). A revision without it keeps that line
+    const turn = (room: number) => (room < 0.8 ? Math.max(0, (p.stairTurn ?? 0) - room) : 0);
     const path = [approach, pt(bottom + dir * turn(room0)), pt(top - dir * turn(roomTop)), arrive];
     const sideways = roomTop < 0.8;
     L.stairs.push({ id: s.id, kind: 'straight', from: s.from, to: s.to, room: s.room, width: s.width, risers: s.risers, y0, y1, rect: s.rect, axis, dir, path, hole: rectPolyOf([x0 - 0.02, z0 - 0.02, x1 + 0.02, z1 + 0.02]) });
@@ -272,14 +266,6 @@ export function realize(p: Plan): Layout {
     const off = disc.map((a, i) => { const b = disc[(i + 1) % disc.length]; return Math.abs(angDiff(Math.atan2((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), arrive)); });
     const open = new Set(off.flatMap((d, i) => (d < 0.45 ? [i] : [])));
     if (!open.size) off.map((d, i) => [d, i]).sort((x, y) => x[0] - y[0]).slice(0, 2).forEach(([, i]) => open.add(i));
-    // With a gap between the flights (make.args.stairGap) a body leaves one and enters the next at two places: open every
-    // edge either way passes within a body's room of, and no other.
-    if (s.gap) {
-      const next = p.spirals.find((x) => x.from === s.to && x.to < p.floors), inn = s.r - s.width / 2 - 0.35;
-      const ways = [arrive, ...(next ? [next.a0] : [])].flatMap((a) => Array.from({ length: 21 }, (_, k) => at(a, inn + ((s.r - inn) * k) / 20)));
-      open.clear();
-      disc.forEach((a, i) => { const b = disc[(i + 1) % disc.length]; if (ways.some((q) => fromSegment(q, a, b) < TURN_CLEAR)) open.add(i); });
-    }
     disc.forEach((a, i) => { if (!open.has(i)) L.rails.push({ a, b: disc[(i + 1) % disc.length], y0: y1, y1: y1 + 1.0 }); });
   }
 
