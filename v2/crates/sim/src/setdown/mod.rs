@@ -13,7 +13,8 @@
 //!   `next_to`, `in_front_of`, `behind`, `against`, `in` and `middle` are E2's described spots (`replica::select`:
 //!   by, front, behind, by, middle), resolved on the tree as the client resolves them; `here` is where the body
 //!   stands; `on` is the anchor's top, the highest of its boxes the thing fits on, or a window's sill, where the thing
-//!   rests on what is under its own footprint (`borne`, #8503); `facing` turns the thing where it rests. E2's refusals stand (`spot.no-front` for in front of or behind a thing with none).
+//!   rests on what is under its own footprint (`borne`, #8503); `facing` turns the thing where it rests. E2's
+//!   refusals stand (`spot.no-front` for in front of or behind a thing with none).
 //! - **The engine's choice, recorded.** From the spot the words give, the nearest place that fits is taken
 //!   ([`Chosen`]: its ring and place, as N9's tables number them): on the ground, rings [`PITCH`] apart out to
 //!   [`RINGS`], a place whose middle a body could stand on (N3's ground, never in a doorway or on a stair:
