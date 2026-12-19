@@ -191,7 +191,8 @@ fn parameter(value: &Value, n: u64) -> Option<Id> {
 }
 
 /// The body a logged `say`'s or `shout`'s parameter [`TO`] names (`{4: {2: id}}`), none when it names none; refused
-/// [`TO_NOT_A_BODY`] when it is there and is not an id.
+/// [`TO_NOT_A_BODY`] when it is there and is not an id. One holding a text that is no name is left to the caller, which
+/// refuses every intent that does by its own name (#3765).
 fn addressee(value: &Value) -> Result<Option<Id>, &'static str> {
     let Value::Map(m) = value else {
         return Ok(None);
@@ -201,6 +202,7 @@ fn addressee(value: &Value) -> Result<Option<Id>, &'static str> {
     };
     match p.get(&TO) {
         None => Ok(None),
+        Some(v) if replica::effects::not_a_name(v).is_some() => Ok(None),
         Some(v) => replica::effects::read_id(v)
             .map(Some)
             .map_err(|_| TO_NOT_A_BODY),
