@@ -2330,3 +2330,205 @@ fn a_load_entry_that_does_not_read_never_stops_the_start() {
         starts_with(board_entry(second)).expect("the world starts");
     }
 }
+
+/// #8725: one lockstep world of [`world`] with a place to sit at `point` on `thing`: Ada takes `thing` from tick
+/// [`TAKE_AT`], and Bo, who stands by the place, sits there from tick `sit_at` when one is given. Returns Ada's and Bo's
+/// answers, the tick at which `thing` was written into Ada's hands, and what each body is in at the end (the body, the
+/// thing).
+#[allow(clippy::type_complexity)]
+fn raced(
+    thing: Id,
+    point: Vec3,
+    sit_at: Option<i64>,
+) -> (
+    Result<(), String>,
+    Option<Result<(), String>>,
+    Option<i64>,
+    Vec<(Id, Id)>,
+) {
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.lockstep = true;
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        let (town, on) = world_town_on(world);
+        let planner = town.copy().expect("the planner's town");
+        let mut b = Bodies::with_planner(town, planner, 50_000)?;
+        b.add_place(PlaceAt {
+            thing,
+            place: Place::from_value(&decode(&fixture_bytes(CHAIR)?).unwrap().value)?,
+            point,
+            facing: Quat::IDENTITY,
+            floor: on,
+            more: Vec::new(),
+            turns: Vec::new(),
+        })?;
+        Ok(b)
+    }));
+    cfg.engine = Some((tree_rules(), vec![pair_kind()]));
+    cfg.join = Some(Join {
+        entry: (ground(), entry()),
+        family: humanoid(),
+        kind: name(&fullname(BODY)),
+        per_tick: 8,
+    });
+    let rules = Rules {
+        kinds: entries().into(),
+        moves: Json::Obj(Vec::new()),
+    };
+    let store = Mem::with(Vec::new());
+    let w = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
+    let mut sequences = BTreeMap::new();
+    let mut send = |tick: i64, who: Id, verb: &str, target: Option<Id>, to: Option<Vec3>| {
+        let sequence = sequences.entry(who).or_insert(0u64);
+        *sequence += 1;
+        let int = |n: i64| {
+            u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint)
+        };
+        let i = Intent {
+            actor: Actor::Soul(who),
+            verb: name(verb),
+            target: target.map(Target::Node),
+            parameters: to
+                .map(|p| (1, Value::Array(vec![int(p.x), int(p.y), int(p.z)])))
+                .into_iter()
+                .collect(),
+            sequence: *sequence,
+            basis: Version {
+                lineage: LINEAGE,
+                zone: Id::new(LINEAGE, 0).unwrap(),
+                epoch: 1,
+                sequence: 0,
+            }
+            .to_value(),
+            // Lockstep world time starts at 0: an expiry far ahead.
+            expiry: 1_000_000_000_000,
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        };
+        let (reply, rx) = std::sync::mpsc::channel();
+        w.events
+            .send(answers::Event::ArrivalAt {
+                tick,
+                bytes: encode(&i.to_value()).unwrap(),
+                reply,
+            })
+            .unwrap();
+        rx
+    };
+    send(1, ada(), JOIN, None, None);
+    send(2, bo(), JOIN, None, None);
+    // The place's stand point: 300 mm in front of it.
+    let stand = Vec3::new(point.x, 0, point.z + 300_000);
+    send(20, bo(), "eden:walk", Some(ground()), Some(stand));
+    let taken = send(TAKE_AT, ada(), "test:take", Some(thing), None);
+    let sat = sit_at.map(|t| send(t, bo(), "eden:sit", Some(thing), None));
+    let (done, ran) = std::sync::mpsc::channel();
+    w.events
+        .send(answers::Event::RunTo {
+            tick: TAKE_AT + 200,
+            done,
+        })
+        .unwrap();
+    let ran = ran.recv().expect("the world ran");
+    let answer = |rx: std::sync::mpsc::Receiver<Vec<u8>>| loop {
+        let frame = rx
+            .recv_timeout(Duration::from_secs(20))
+            .expect("an answer by the run's end");
+        if answers::is_progress(&frame) {
+            continue;
+        }
+        let Value::Map(m) = decode(&frame).unwrap().value else {
+            panic!("a frame")
+        };
+        let Some(Value::Map(a)) = m.get(&2) else {
+            panic!("an answer")
+        };
+        break match (a.get(&3), a.get(&4)) {
+            (Some(Value::Uint(1)), _) => Ok(()),
+            (Some(Value::Uint(2)), Some(Value::Text(t))) => Err(t.as_str().to_owned()),
+            other => panic!("an answer: {other:?}"),
+        };
+    };
+    let (taken, sat) = (answer(taken), sat.map(answer));
+    w.stop();
+    let log = store.0.lock().unwrap().bytes.clone();
+    let written = recover(&log)
+        .unwrap()
+        .records
+        .iter()
+        .filter(|r| !sim::recorder::is_input(r))
+        .flat_map(|r| Part::read(r).unwrap().effects)
+        .find(|e| {
+            matches!(&e.body, Body::Transfer(replica::effects::TransferRec::Leave { node, .. })
+                if *node == thing)
+        })
+        .map(|e| e.envelope.at / 50_000);
+    (taken, sat, written, ran.seated)
+}
+
+/// The tick Ada's take arrives at ([`raced`]), long after Bo's walk.
+const TAKE_AT: i64 = 500;
+
+/// #8725 at the write: whichever tick Bo's sit on a place of `thing` falls in beside Ada's take of it, Bo is never in a
+/// thing in Ada's hands. Whoever is written first has it: the other is refused by name, and at least one sit of the
+/// sweep falls between the take's check and its write, where only the second question finds it.
+fn a_sit_beside_a_take(thing: Id, point: Vec3) {
+    let (taken, _, at, _) = raced(thing, point, None);
+    taken.expect("the take alone");
+    let at = at.expect("the take alone is written");
+    let mut other = Vec::new();
+    let (mut sitter, mut taker) = (0, 0);
+    for sit_at in at - 5..=at + 2 {
+        let (taken, sat, written, seated) = raced(thing, point, Some(sit_at));
+        let sat = sat.expect("a sit was asked");
+        println!(
+            "take written at {at} alone; sit at {sit_at}: {sat:?}; take {taken:?} {written:?}"
+        );
+        match (&taken, &sat) {
+            (Err(why), Ok(())) if why == "thing-in-use" => {
+                assert_eq!((written, seated.len()), (None, 1), "sit at {sit_at}");
+                sitter += 1;
+            }
+            (Ok(()), Err(why)) if why == "thing-not-at-rest" => {
+                assert!(seated.is_empty(), "sit at {sit_at}: {seated:?}");
+                taker += 1;
+            }
+            _ => other.push((sit_at, taken, sat)),
+        }
+    }
+    assert!(
+        other.is_empty(),
+        "a body in a thing carried off, or a refusal that names neither: {other:?}"
+    );
+    assert!(
+        sitter > 0 && taker > 0,
+        "each first once: {sitter}, {taker}"
+    );
+}
+
+/// [`a_sit_beside_a_take`] for a thing walkers go round, whose take waits for the walkers' maps before its write, with
+/// the sitter on the ground those maps cut again.
+#[test]
+fn i8725_a_sit_between_a_held_takes_check_and_its_write_keeps_the_thing() {
+    let s = first_spot();
+    a_sit_beside_a_take(crate_(), Vec3::new(s.x - 700_000, 450_000, s.z - 1_000_000));
+}
+
+/// The same with the sitter 20 m off, outside that ground, where no check of the maps notices the sit.
+#[test]
+fn i8725_a_sit_no_map_check_notices_keeps_the_thing_of_a_held_take() {
+    let s = first_spot();
+    a_sit_beside_a_take(
+        crate_(),
+        Vec3::new(s.x - 700_000, 450_000, s.z - 20_000_000),
+    );
+}
+
+/// [`a_sit_beside_a_take`] for a thing with no boxes, whose take is written at the end of the tick it is checked in.
+#[test]
+fn i8725_a_sit_in_the_tick_of_a_takes_check_keeps_the_thing() {
+    let s = first_spot();
+    a_sit_beside_a_take(vessel(), Vec3::new(s.x + 300_000, 450_000, s.z - 1_100_000));
+}
