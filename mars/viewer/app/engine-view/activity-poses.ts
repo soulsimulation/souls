@@ -139,6 +139,9 @@ export type ActivityFrame = {
   /** #8364: 0–1, how far the reaching hand is at the point the world names (a take's thing, a put's rest: humans.ts). */
   reach?: number;
   hands: [HandGoal | null, HandGoal | null] | null;
+  /** #8653: [left, right]: that hand's goal is only where it rests while the other does the work. When it holds a thing it
+   *  keeps it where a carried thing is held instead (humans.ts). */
+  rest?: [boolean, boolean];
   /** Feet apart (metres each side) and pelvis lift (metres, a hop) for standing cycles. */
   feetOut: number; hop: number;
   /** Torso lean (rad, + forward) and side lean (rad, + to the right). */
@@ -337,7 +340,7 @@ export function activityFrame(activity: string, base: string, seconds: number, i
       f.hands = [[0.22, 0.06, -0.42], [0.5, 0.06 + s, -0.08 + 0.12 * k]]; f.look = 0.05; return f; }
     // #2197: seated, the hands rest above the lap (over the thighs, not in them) and the right hand lifts the food to the mouth
     case 'eat': { const k = S(Math.max(0, Math.sin(t * 0.9))), ground = opts.groundSeat || base === 'sit-ground', lap = ground ? 0.4 : seated ? 0.3 : 0, fwd = ground ? -0.14 : 0;
-      f.hands = [[0.3 + fwd, -0.1, down - 0.08 + lap], [0.32 + fwd * (1 - k) - 0.14 * k, -0.08 - 0.08 * k, down - 0.04 + lap * (1 - k) + 0.48 * k]]; f.mouth = k; f.look = 0.3 * (1 - k); return f; }
+      f.hands = [[0.3 + fwd, -0.1, down - 0.08 + lap], [0.32 + fwd * (1 - k) - 0.14 * k, -0.08 - 0.08 * k, down - 0.04 + lap * (1 - k) + 0.48 * k]]; f.mouth = k; f.rest = [true, false]; f.look = 0.3 * (1 - k); return f; }
     case 'drink': { const k = S(Math.max(0, Math.sin(t * 0.6) * 1.3 - 0.3));
       f.hands = [null, [0.3 - 0.13 * k, -0.06 - 0.1 * k, down + 0.06 + 0.42 * k]]; f.look = -0.15 * k; return f; }
     case 'cook': { const a = t * 2.4;

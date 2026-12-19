@@ -506,7 +506,7 @@ export class V2Bridge {
           if (typeof p?.role === 'string' && Array.isArray(p.at_mm) && p.at_mm.length === 3 && p.at_mm.every(Number.isFinite)) points.set(name, { role: p.role, at: p.at_mm as [number, number, number] });
         }
       } catch { /* a malformed entry declares no points */ }
-      this.kindContacts.set(kind, points);
+      if (bytes) this.kindContacts.set(kind, points); // (#8653: the content kinds can come after the first take: asked again till then)
     }
     return points;
   }
