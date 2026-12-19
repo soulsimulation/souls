@@ -20,7 +20,7 @@
 //! log (K4) that holds the last world time a restart reads.
 
 use replica::time::{Line, Mapping, Micros, TimeRefusal, Timeline};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 /// Real time, and a wait for it: the only way time enters `sim`.
 pub trait Clock {
@@ -80,6 +80,8 @@ pub struct Stats {
 pub struct Heartbeat {
     pub tick: AtomicI64,
     pub at: AtomicI64,
+    /// Whether the loop has begun: false while its world is still loading (#8792).
+    begun: AtomicBool,
 }
 
 impl Heartbeat {
@@ -88,7 +90,28 @@ impl Heartbeat {
         Heartbeat {
             tick: AtomicI64::new(-1),
             at: AtomicI64::new(at),
+            begun: AtomicBool::new(true),
         }
+    }
+
+    /// The heartbeat of a world that starts to load at real time `at` and ticks only once it has ([`Heartbeat::begin`]):
+    /// until then no tick is owed, so none is late (#8792).
+    pub fn loading(at: Micros) -> Heartbeat {
+        Heartbeat {
+            begun: AtomicBool::new(false),
+            ..Heartbeat::new(at)
+        }
+    }
+
+    /// The world has loaded and its loop begins at real time `at`: the first tick is waited for from here.
+    pub fn begin(&self, at: Micros) {
+        self.at.store(at, Ordering::Relaxed);
+        self.begun.store(true, Ordering::Release);
+    }
+
+    /// Whether the loop has begun. Read before [`Heartbeat::read`], whose time is then the loop's, not the loading's.
+    pub fn begun(&self) -> bool {
+        self.begun.load(Ordering::Acquire)
     }
 
     fn beat(&self, tick: i64, at: Micros) {
