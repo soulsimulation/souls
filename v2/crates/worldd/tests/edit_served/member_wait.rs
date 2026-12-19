@@ -441,17 +441,26 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     for hand in crew.iter_mut() {
                         hand.send("activity:leave", parent, BTreeMap::new());
                     }
+                    // The build's node while it is still in the world: its members, and the wait it says.
+                    let build = || {
+                        let live = served_copy(&w).0;
+                        let tree = live.tree();
+                        tree.handle(parent).map(|_| (joined(tree).len(), looked(tree)))
+                    };
                     let from = world_tick(&w);
-                    while !joined(served_copy(&w).0.tree()).is_empty() {
+                    while build().is_some_and(|(members, _)| members > 0) {
                         assert!(
                             world_since(&w, from) < Duration::from_secs(60),
                             "{tag}: every member left within a minute: {:?}",
-                            joined(served_copy(&w).0.tree())
+                            build()
                         );
                         pass(&w, Duration::from_millis(250));
                     }
                     pass(&w, Duration::from_millis(500));
-                    assert_eq!(looked(served_copy(&w).0.tree()), None, "{tag}");
+                    // No member is left: the build is gone from the world, or its node says no wait.
+                    let after = build();
+                    eprintln!("{tag}: after the last member left: {after:?}");
+                    assert!(after.is_none_or(|(_, wait)| wait.is_none()), "{after:?}");
                     return blocked_by.expect("a blocked build").1;
                 }
                 // Leave is accepted during the wait: the third member, who holds nothing, is out at once.

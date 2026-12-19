@@ -1097,7 +1097,11 @@ fn pass_stated(
                 Some((thing, false)) => format!("{} is in its way", show(thing)),
                 None => "the ground or a thing at rest is in its way".to_owned(),
             };
-            let none = if read && body.is_none() { ", no body" } else { "" };
+            let none = if read && body.is_none() {
+                ", no body"
+            } else {
+                ""
+            };
             way_blocked(
                 Some(Tested::AtRest {
                     thing: met.map(|m| m.0),
@@ -1111,7 +1115,10 @@ fn pass_stated(
                 thing: Some(container),
                 loose: false,
             }),
-            format!("{walker} needs room to pass: {} is in its way", show(container)),
+            format!(
+                "{walker} needs room to pass: {} is in its way",
+                show(container)
+            ),
         ),
         (false, Some((body, None))) => way_blocked(
             Some(Tested::Body(body)),
@@ -1219,9 +1226,8 @@ fn others(
     let (mut out, mut stack) = (Vec::new(), vec![(g, None)]);
     while let Some((h, within)) = stack.pop() {
         let n = tree.node(h)?;
-        let inside = within.or_else(|| {
-            closed(replica::world_model::plain(n.kind().as_str())).then_some(n.id())
-        });
+        let inside = within
+            .or_else(|| closed(replica::world_model::plain(n.kind().as_str())).then_some(n.id()));
         stack.extend(tree.children(h)?.iter().map(|c| (*c, inside)));
         if h == g || !is_body(n.kind().as_str()) || crew.contains(&n.id()) {
             continue;
@@ -1337,7 +1343,15 @@ pub(crate) fn may_step(rule: &StepRule, c: &Carrier, walks: &[Walk], to: Vec3) -
     }
     let seen = rule.seen.0.get_or_init(|| {
         let (tree, ground, now) = (rule.tree, rule.ground, rule.now);
-        others(tree, ground, rule.crew, now, rule.is_body, &|_| false, rule.around)
+        others(
+            tree,
+            ground,
+            rule.crew,
+            now,
+            rule.is_body,
+            &|_| false,
+            rule.around,
+        )
     });
     let clear = seen.as_ref().is_some_and(|seen| {
         seen.iter()
@@ -4745,8 +4759,17 @@ mod tests {
         assert_eq!(ids(&s), (Some(Value::Uint(1)), true, None));
         // A thing at rest with a body in the way too, hidden or not: the thing, and never "no body" or the body.
         for within in [None, Some(container)] {
-            let s = pass_stated(walker, true, Some((thing, true)), true, Some((body, within)));
-            assert_eq!(ids(&s), (Some(Value::Uint(0)), false, Some(thing.to_value())));
+            let s = pass_stated(
+                walker,
+                true,
+                Some((thing, true)),
+                true,
+                Some((body, within)),
+            );
+            assert_eq!(
+                ids(&s),
+                (Some(Value::Uint(0)), false, Some(thing.to_value()))
+            );
             assert!(!s.refusal.detail.contains("no body"), "{s:?}");
             assert!(!s.refusal.detail.contains(&show(body)), "{s:?}");
         }
