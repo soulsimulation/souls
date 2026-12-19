@@ -842,10 +842,7 @@ fn narrow_building(t: &Town, (x, z): (i64, i64)) -> Part {
             Change::Create {
                 node: b,
                 kind: bk,
-                pose: Pose {
-                    orientation: Quat::from_yaw_mdeg(yaw).unwrap(),
-                    ..on_ground(t, at)
-                },
+                pose: on_ground(t, Vec3::new((x + 8) * M, 0, (z + 4) * M)),
                 audience: Audience::Everyone,
                 fields: BTreeMap::from([(F_SOLIDS, Value::Array(solids))]),
             },

@@ -654,9 +654,9 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
         // A roof can clear only part of its footprint. A change under its
         // middle must never close a distant, unchanged square (#8387).
         // On a terrain every box that can span a body is cut against it, square by square, from the ground under
-        // that square alone ([`Headroom::cut`]). Whether it is was read from the lowest sample of the box's tiles
-        // before (#8713): a pond dug elsewhere in a tile changed how a whole build cut the squares of every box
-        // there, which a cut about the pond never reads again.
+        // that square alone ([`Headroom::cut`]). Before, the lowest sample of the box's tiles decided whether it
+        // was (#8713): a pond dug elsewhere in a tile changed how a whole build cut the squares of every box there,
+        // which a cut about the pond never reads again.
         let contour = s.open
             && top > BODY_LOW * 1000
             && (s.terrain.is_some() || b.y0 - lift >= BODY_HIGH * 1000);
