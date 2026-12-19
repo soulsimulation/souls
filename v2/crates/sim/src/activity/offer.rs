@@ -57,7 +57,7 @@ use replica::world_model::{Audience, End, show};
 
 use super::{Activities, Ask, Bound, Live, R, create, minted, name, refuse};
 use crate::controller::Controller;
-use crate::slots::hands::{free_hands, hands, hands_on_load, occupies, on_load, transfer};
+use crate::slots::hands::{free_hands, hands, occupies, transfer};
 use crate::timers::{DueList, Timer};
 
 /// The event of a give accepted: `{1: offer, 2: the thing, 3: the giver's body, 4: the taker's body}`.
@@ -771,10 +771,7 @@ impl Activities {
             .claims(body)
             .map(|b| hands(b.family()))
             .unwrap_or_default();
-        // #8800: a hand on a crew's load is not free.
-        let on = on_load(tree, body);
-        let mut free = free_hands(tree, &self.rules, body, &all);
-        free.truncate(free.len().saturating_sub(on.map_or(0, |o| o.hands)));
+        let free = free_hands(tree, &self.rules, body, &all);
         let (kind, audience) = tree
             .handle(thing)
             .and_then(|h| tree.node(h))
@@ -787,10 +784,7 @@ impl Activities {
         let Some(hand) = free.first().filter(|_| free.len() >= needs) else {
             return refuse(
                 "give.no-free-hand",
-                on.map_or_else(
-                    || format!("{} has no free hand", show(body)),
-                    |o| hands_on_load(body, o).detail,
-                ),
+                format!("{} has no free hand", show(body)),
             );
         };
         let to = Frame {

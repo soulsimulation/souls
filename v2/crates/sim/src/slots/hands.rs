@@ -148,8 +148,8 @@ pub fn on_load(tree: &Tree, body: Id) -> Option<OnLoad> {
         })
 }
 
-/// `hands-full` for a body that asks for a hand while its hands are on a crew's load (#8800), with the way out.
-pub fn hands_on_load(body: Id, on: OnLoad) -> Refusal {
+/// `hands-full` for a body whose hands are on a crew's load (#8800), with the way out.
+fn hands_on_load(body: Id, on: OnLoad) -> Refusal {
     Refusal {
         name: "hands-full",
         detail: format!(
@@ -204,8 +204,8 @@ pub fn free_for_grip(
 }
 
 /// Refuses `hands-full` when `effects` would put into a hand of a body more than the hands it has beside those on a
-/// crew's load (#8800). Asked where they are written, over `tree` as they find it: a take checked before the crew
-/// lifted may be written after.
+/// crew's load (#8800). Asked where they are written, over `tree` as they find it: what a body asks while it carries is
+/// refused as it is asked (the crew's own steps aside), but a take begun before the lift may be written after it.
 pub fn still_off_load(c: &Controller, tree: &Tree, rules: &Rules, effects: &[Effect]) -> R<()> {
     let mut moved: Vec<(Id, Option<Frame>, Option<&str>)> = Vec::new();
     for e in effects {

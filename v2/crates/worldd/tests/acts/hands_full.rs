@@ -1,8 +1,9 @@
 //! #8800: a carrier needs the hands its grip takes. A crew's lift with a carrier whose hands are full is refused
 //! `hands-full`, naming the carrier, what it holds and the way out; a grip of one hand leaves the other for what it
-//! holds. The other way round, nothing is taken up with a hand that is on the crew's load. Both are asked again where
-//! they are written, so of a take and a lift that cross, one is refused. A world that had both (a carrier holding a
-//! thing and the load) starts again: the load is set down, the thing stays in its hand.
+//! holds. The other way round, nothing is taken up with a hand that is on the crew's load: a take asked while carrying
+//! is no step of the crew's (`in-a-crew`), and one begun before the lift is refused where it is written. The lift is
+//! asked again there too, so of a take and a lift that cross, one is refused. A world that had both (a carrier holding
+//! a thing and the load) starts again: the load is set down, the thing stays in its hand.
 use super::*;
 use replica::world_model::show;
 
@@ -103,9 +104,9 @@ fn i8800_a_lift_waits_for_a_carriers_hands_and_a_load_keeps_them() {
     let took = a.act("test:take", Some(near_can()), BTreeMap::new());
     let detail = a.detail().unwrap_or_default();
     println!("#8800 a take while carrying: {took:?} {detail:?}");
-    assert_eq!(took, Err("hands-full".to_owned()));
+    assert_eq!(took, Err("in-a-crew".to_owned()));
     assert!(
-        detail.contains(&show(plank())) && detail.contains("next: carry:set-down"),
+        detail.contains(&show(plank())) && detail.contains("try: activity:leave"),
         "names the load and the way out: {detail}"
     );
     let r = run.replay();
@@ -119,8 +120,7 @@ fn i8800_a_lift_waits_for_a_carriers_hands_and_a_load_keeps_them() {
     run.stop();
 }
 
-/// A grip that takes one hand leaves the other to the carrier: a lift with one hand full goes through, and so does a
-/// take with the hand left over while the load is held. Two things and the load are one too many.
+/// A grip that takes one hand leaves the other to the carrier: a lift with one hand full goes through.
 #[test]
 fn i8800_a_grip_of_one_hand_leaves_the_other() {
     let (run, mut a, mut b) = served("i8800-one", true, Mem::with(Vec::new()));
@@ -132,21 +132,6 @@ fn i8800_a_grip_of_one_hand_leaves_the_other() {
     let r = run.replay();
     assert_eq!(parent(&r, plank()), (Some(carry), Some(1)));
     assert!(in_hand_of(&r, w1(), vessel()), "a holds both");
-    let third = a.act("test:take", Some(mars_can()), BTreeMap::new());
-    println!("#8800 a third thing: {third:?} {:?}", a.detail());
-    third.expect_err("no hand is left for it");
-    assert_eq!(parent(&run.replay(), mars_can()).0, Some(ground()));
-    run.stop();
-
-    let (run, mut a, mut b) = served("i8800-left", true, Mem::with(Vec::new()));
-    let carry = crew(&run, &mut a, &mut b);
-    a.act("carry:lift", Some(carry), the_plank())
-        .expect("lifted");
-    a.act("test:take", Some(vessel()), BTreeMap::new())
-        .expect("the hand off the load takes the vessel");
-    let r = run.replay();
-    assert!(in_hand_of(&r, w1(), vessel()));
-    assert_eq!(parent(&r, plank()).0, Some(carry), "and the load stays up");
     run.stop();
 }
 
@@ -300,9 +285,10 @@ struct Crossed {
 }
 
 /// In lockstep: the crew is started by tick 3, a takes the vessel from tick [`TAKE_AT`], b asks the lift at `lift_at`
-/// (never when none). Also the first tick after which the vessel is in a's hand.
-fn crossed(lift_at: Option<i64>) -> (Crossed, Option<i64>) {
-    let mut w = Lock::on(Mem::with(Vec::new()), false);
+/// (never when none), the plank's grips as [`plank_grips`] gives them. Also the first tick after which the vessel is in
+/// a's hand.
+fn crossed(lift_at: Option<i64>, one_hand: bool) -> (Crossed, Option<i64>) {
+    let mut w = Lock::on(Mem::with(Vec::new()), one_hand);
     let carry = w.crew();
     let mut lift = None;
     // Asked in the order they arrive.
@@ -340,12 +326,12 @@ const TAKE_AT: i64 = 5;
 /// write, finds it: both ways round.
 #[test]
 fn i8800_a_take_and_a_lift_that_cross_never_both_land() {
-    let (alone, written) = crossed(None);
+    let (alone, written) = crossed(None, false);
     alone.take.expect("the take alone");
     let written = written.expect("written");
     let (mut lifts, mut takes) = (0, 0);
     for lift_at in TAKE_AT - 1..=written + 2 {
-        let (c, at) = crossed(Some(lift_at));
+        let (c, at) = crossed(Some(lift_at), false);
         let lift = c.lift.expect("asked");
         println!(
             "#8800 take written at {written} alone; lift at {lift_at}: {lift:?}; take {:?} at {at:?}",
@@ -372,4 +358,15 @@ fn i8800_a_take_and_a_lift_that_cross_never_both_land() {
     );
     assert!(lifts > 0, "a lift refused at its write");
     assert!(takes > 0, "a take refused by the load");
+}
+
+/// The same crossing where a grip takes one hand: the take begun before the lift is written after it, into the hand the
+/// load leaves free, and both land.
+#[test]
+fn i8800_a_take_that_crosses_a_lift_of_one_hand_lands() {
+    let (c, at) = crossed(Some(TAKE_AT), true);
+    println!("#8800 one hand each: take {:?} at {at:?}, lift {:?}", c.take, c.lift);
+    c.lift.expect("asked").expect("lifted");
+    c.take.expect("taken");
+    assert!(c.held && c.carried, "a holds the vessel and the load");
 }
