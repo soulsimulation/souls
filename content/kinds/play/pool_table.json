@@ -2,12 +2,16 @@
   "format": "souls-entry/1",
   "kind": "eden:pool_table",
   "owner": "thing",
-  "state": { "racked": { "n": 28, "type": "bool", "default": true, "audience": { "rule": "everyone" } } },
+  "state": { "racked": { "n": 28, "type": "bool", "default": true, "audience": { "rule": "everyone" } },
+    "carry_crew": { "n": 29, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } }
+  },
   "links": { "player": { "n": 1, "from": "body", "most": 2, "audience": { "rule": "everyone" } } },
   "points": {
     "by_break_end": { "role": "stand", "at_mm": [-1600, 0, 0] },
     "by_side": { "role": "stand", "at_mm": [-600, 0, 1100] },
-    "cue_ball": { "role": "contact", "at_mm": [-600, 800, 0] }
+    "cue_ball": { "role": "contact", "at_mm": [-600, 800, 0] },
+    "grip_left": { "role": "grip", "at_mm": [-1120, 530, 0], "hand_offsets_mm": [[0, 0, -250], [0, 0, 250]] },
+    "grip_right": { "role": "grip", "at_mm": [1120, 530, 0], "hand_offsets_mm": [[0, 0, -250], [0, 0, 250]] }
   },
   "slots": {
     "break_end": { "admits": "body", "most": 1, "at_mm": [-1350, 0, 0], "stand": "by_break_end" },

@@ -26,6 +26,7 @@ const FIX = {
   bounded: () => mk(2, 'bounded', e => { delete e.links.listener.most; }),
   'way-out': () => mk(0, 'way-out', e => { e.forms.switch_on.needs.find(n => n.field === 'heating').is = true; }),
   moves: () => mk(0, 'moves', e => { delete e.motion; }),
+  crew: () => mk(1, 'crew', e => { delete e.points.grip_left; }),
   card: () => mk(0, 'card', e => { delete e.card; }),
   'no-labels': () => mk(0, 'no-labels', e => { e.text.card = 'A cosy kettle for quiet afternoons.'; }),
   hatch: () => mk(0, 'hatch', e => { e.text.why_hatch = 'a function'; e.forms.judge = {who: 'anyone', starts: 'act', needs: [], steps: [], effects: [], hatch: {module: `prov-1220${'ab'.repeat(32)}`, reads: [{field: 'water'}], steps_most: 10, answers: 'verdict', why: 'why_hatch'}}; }),

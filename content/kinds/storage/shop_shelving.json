@@ -2,6 +2,9 @@
   "format": "souls-entry/1",
   "kind": "eden:shop_shelving",
   "owner": "thing",
+  "state": {
+    "carry_crew": { "n": 29, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } }
+  },
   "points": {
     "stand": {
       "role": "stand",
@@ -19,7 +22,9 @@
         900,
         260
       ]
-    }
+    },
+    "grip_left": { "role": "grip", "at_mm": [-980, 900, 0], "hand_offsets_mm": [[0, 0, -275], [0, 0, 275]] },
+    "grip_right": { "role": "grip", "at_mm": [980, 900, 0], "hand_offsets_mm": [[0, 0, -275], [0, 0, 275]] }
   },
   "slots": {
     "shelf_1": {

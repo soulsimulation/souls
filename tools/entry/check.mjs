@@ -14,11 +14,15 @@ import {existsSync, readFileSync} from 'node:fs';
 import {join, relative} from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as F from './format.mjs';
-import {reachFindings, seatFindings} from './reach.mjs';
+import {crewGripFault, reachFindings, seatFindings} from './reach.mjs';
 import {KIT_ROLES} from '../../packages/generators/src/kit.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const KINDS_DIR = join(ROOT, 'content/kinds');
+
+/** Kinds that stood without crew grips when the rule came (#8802), by name: the list only gets shorter (its ceiling: motion.test.mjs). */
+const GRIPLESS = JSON.parse(readFileSync(new URL('./cases/no-crew-grips.json', import.meta.url), 'utf8'));
+export const NO_CREW_GRIPS = Object.freeze(Object.values(GRIPLESS).filter(Array.isArray).flat());
 
 export const RULES = Object.freeze({
   exact: 'needs are plain data and exact: no float, nothing in ticks',
@@ -29,6 +33,7 @@ export const RULES = Object.freeze({
   bounded: 'state is bounded and counted at its maximum',
   'way-out': 'every chain of needs has a way out that needs nothing',
   moves: 'every kind says how it moves and how long it lasts loose',
+  crew: 'a kind that says two Souls move it has grips a crew can lift it by',
   card: 'every kind has a card: one line of purpose, at most 80 characters',
   'no-labels': 'no card carries a label such as "quiet" or "cosy"',
   shape: 'the entry is well formed (the format\'s own rules)',
@@ -160,6 +165,13 @@ function rules(entry) {
   if (entry.owner === 'thing') {
     if (entry.motion === undefined) add('moves', 'motion', 'the kind does not say how it moves', `add "motion": {"how": "<one of ${F.MOTIONS.join(', ')}>"}`);
     if (entry.loose === undefined) add('moves', 'loose', 'the kind does not say how long it lasts loose', 'add "loose": {"ever": true}, or {"us": <microseconds>} for a stated time');
+  }
+
+  // crew (#8802): what says two Souls move it can be lifted by them, as the world reads a load; else it answers `lift-not-a-load`.
+  if (entry.owner === 'thing' && entry.motion?.how === 'two_souls') {
+    const f = crewGripFault(entry), listed = NO_CREW_GRIPS.includes(entry.kind);
+    if (f && !listed) add('crew', f.path, f.reason, f.fix);
+    if (!f && listed) add('crew', 'points', 'a crew can lift it now, and it is still listed as having no grips', 'take it out of tools/entry/cases/no-crew-grips.json');
   }
 
   // card: a kind has one line of purpose, short enough to read at a glance.

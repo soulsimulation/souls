@@ -177,3 +177,22 @@ export function seatFindings(entry) {
   }
   return out;
 }
+
+/** The farthest in from an end of a load its end grip may be, µm: carry/mod.rs `GRIP_REACH` less `END_CLEAR` (a body's radius
+ *  and its clearance, 0.34 m), as sim's own test holds every load of the library to (carry/tests.rs, e202). */
+export const END_GRIP_IN = rustConst('../activity/carry/mod.rs', 'GRIP_REACH') - 340_000;
+
+/** Why a crew cannot lift a thing of this entry (#8802), as carry/mod.rs `Load::of` reads a load: `state.carry_crew` says how
+ *  many carry it, and it has a grip for each, the outermost two apart along its longest side and near its ends. Null when a crew can. */
+export function crewGripFault(entry) {
+  const crew = entry.state?.carry_crew?.default, sides = entry.geometry?.bounds_mm;
+  if (!Number.isInteger(crew) || crew < 2) return { path: 'state.carry_crew', reason: 'two Souls move it, and it does not say how many carry it', fix: 'add state.carry_crew, a count whose default is 2 (or more)' };
+  if (!Array.isArray(sides)) return { path: 'geometry.bounds_mm', reason: 'two Souls move it, and it does not say how large it is', fix: 'add geometry.bounds_mm' };
+  const axis = sides.indexOf(Math.max(...sides)), half = sides[axis] * 500, middle = axis === 1 ? half : 0;
+  const along = gripsOf(entry).map((g) => g[axis] - middle).sort((a, b) => a - b);
+  const fix = `add a "grip" point at each end of its longest side (${'xyz'[axis]}), at most ${END_GRIP_IN / 1000} mm in from the end, where its shape can be held, or say "fixed" when it does not move`;
+  if (along.length < crew) return { path: 'points', reason: `two Souls move it, and it has ${along.length} grip${along.length === 1 ? '' : 's'} for a crew of ${crew}`, fix };
+  if (along.at(-1) <= along[0]) return { path: 'points', reason: `two Souls move it, and its outermost grips are not apart along its longest side (${'xyz'[axis]})`, fix };
+  if (half + along[0] > END_GRIP_IN || half - along.at(-1) > END_GRIP_IN) return { path: 'points', reason: `two Souls move it, and its outermost grips are ${(half + along[0]) / 1000} and ${(half - along.at(-1)) / 1000} mm in from its ends`, fix };
+  return null;
+}

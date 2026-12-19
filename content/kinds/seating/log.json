@@ -2,10 +2,14 @@
   "format": "souls-entry/1",
   "kind": "eden:log",
   "owner": "thing",
-  "state": {},
+  "state": {
+    "carry_crew": { "n": 29, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } }
+  },
   "points": {
     "seat_1_front": { "role": "stand", "at_mm": [-400, 0, 520], "yaw_mdeg": 180000 },
-    "seat_2_front": { "role": "stand", "at_mm": [400, 0, 520], "yaw_mdeg": 180000 }
+    "seat_2_front": { "role": "stand", "at_mm": [400, 0, 520], "yaw_mdeg": 180000 },
+    "grip_left": { "role": "grip", "at_mm": [-1000, 180, 0], "hand_offsets_mm": [[0, 0, -216], [0, 0, 216]] },
+    "grip_right": { "role": "grip", "at_mm": [1000, 180, 0], "hand_offsets_mm": [[0, 0, -216], [0, 0, 216]] }
   },
   "slots": {
     "seat_1": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [-400, 440, 50], "stand": "seat_1_front" },

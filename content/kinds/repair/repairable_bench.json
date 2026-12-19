@@ -3,13 +3,16 @@
   "kind": "eden:repairable_bench",
   "owner": "thing",
   "state": {
-    "condition": { "n": 28, "type": "enum", "values": ["whole", "cracked"], "default": "whole", "audience": { "rule": "everyone" } }
+    "condition": { "n": 28, "type": "enum", "values": ["whole", "cracked"], "default": "whole", "audience": { "rule": "everyone" } },
+    "carry_crew": { "n": 29, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } }
   },
   "points": {
     "front_left": { "role": "stand", "at_mm": [-400, 0, 600] },
     "front_right": { "role": "stand", "at_mm": [400, 0, 600] },
     "work": { "role": "stand", "at_mm": [0, 0, 800], "yaw_mdeg": 180000 },
-    "crack": { "role": "contact", "at_mm": [0, 440, 160] }
+    "crack": { "role": "contact", "at_mm": [0, 440, 160] },
+    "grip_left": { "role": "grip", "at_mm": [-740, 410, 0], "hand_offsets_mm": [[0, 0, -200], [0, 0, 200]] },
+    "grip_right": { "role": "grip", "at_mm": [740, 410, 0], "hand_offsets_mm": [[0, 0, -200], [0, 0, 200]] }
   },
   "slots": {
     "left": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [-400, 465, 20], "stand": "front_left" },
