@@ -1681,6 +1681,39 @@ pub(crate) mod support_tests {
         assert!(c.carried(act.body));
     }
 
+    /// #7773, the read of cut 2h: a crew restored without its claims, its bodies in the world, is not refused a turn
+    /// for want of them: the turn reads a body's family from the body itself. Only a body the controller does not have
+    /// has none, and that one is refused before (`body is missing`).
+    #[test]
+    fn i7773_a_crew_that_holds_no_claims_turns_its_load() {
+        let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+        e.controller_tick = Some(125_000);
+        let town = town(&e, &tree, &act);
+        let crew: Vec<Id> = e
+            .activities
+            .members(act.target.unwrap())
+            .unwrap()
+            .iter()
+            .map(|m| m.body)
+            .collect();
+        for &b in &crew {
+            let held: Vec<_> = c.claims(b).unwrap().running().keys().copied().collect();
+            println!("i7773: {} held {} claim(s)", show(b), held.len());
+            for d in held {
+                c.release(b, d).unwrap();
+            }
+            assert!(c.claims(b).unwrap().running().is_empty());
+        }
+        e.turn_act(&mut tree, &mut c, &town, &act, 5_000_000)
+            .expect("a crew with no claims turns");
+        assert!(crew.iter().all(|b| c.carried(*b)));
+        let gone = mint_id(9_999);
+        assert!(c.body(gone).is_none() && c.claims(gone).is_none());
+        let track = track(vec![Vec3::new(1, 0, 1)], crew[0], 1_000);
+        let r = check_track_support(&c, gone, &track, &town, 125_000, 0).unwrap_err();
+        assert!(r.detail.contains("body is missing"), "{r:?}");
+    }
+
     fn rectangle(x0: i32, z0: i32, x1: i32, z1: i32) -> Piece {
         let vertices = vec![[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]];
         Piece {
