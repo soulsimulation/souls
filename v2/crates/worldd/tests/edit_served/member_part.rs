@@ -820,10 +820,6 @@ fn raised_once_while_catching_up(tag: &str, behind: Duration) {
         std::thread::sleep(Duration::from_millis(100));
     }
     let stalled = stalls(&y.w);
-    for l in y._s.lines.try_iter().filter(|l| l.contains("stall")) {
-        println!("D8792 listening; {l}");
-    }
-    println!("D8792 stopped at tick {tick}; gauge {stalled:?}");
     y._s.child.kill().unwrap();
     y._s.child.wait().unwrap();
     let words: Vec<String> = track_words(&y.w, from, stock)
