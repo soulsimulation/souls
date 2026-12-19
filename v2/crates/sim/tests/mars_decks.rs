@@ -267,3 +267,95 @@ fn on_the_raised_west_racks_a_soul_steps_up_walks_the_top_and_steps_off() {
     let (off, ..) = run(&mut c, &mut t, id(1));
     assert_eq!(node_of(&off), ground, "back on the open ground");
 }
+
+/// #8412's trace of a rack crossing both ways: the raised west racks' deck entered from the open ground and left
+/// again, every tick's body read against the racks' own solids in the open ground's frame (`sim::links::swept`).
+/// Prints what the walk met; holds only that the centre never passes through a solid.
+#[test]
+#[ignore = "needs the Mars campus's exported facts file"]
+fn onto_the_raised_west_racks_and_back_a_bodys_centre_passes_through_no_solid_of_theirs() {
+    use common::trace::Tally;
+    use sim::ground::scene::{solids_under, xform_to};
+    let Campus {
+        im,
+        map,
+        town,
+        ground,
+        floors,
+        start,
+        ..
+    } = campus(true);
+    let (thing, _) = rack(&im);
+    let (gh, rh) = (
+        im.tree.handle(ground).unwrap(),
+        im.tree.handle(thing).unwrap(),
+    );
+    let solids = solids_under(&im.tree, rh, gh).expect("the racks' solids");
+    let names = vec!["the racks".to_string(); solids.len()];
+    let parts = map.parts(ALL);
+    let (pieces, ..) = map.counts();
+    let (deck, at) = (0..pieces as u32)
+        .filter(|&q| floors.contains(&map.patch_of(q).node) && parts[q as usize] == town)
+        .flat_map(|q| {
+            let n = map.patch_of(q).node;
+            map.standing(q).into_iter().map(move |p| (n, p))
+        })
+        .filter(|(_, p)| p[1] == DECK)
+        .min_by_key(|(_, p)| (p[0] - 8_500).pow(2) + (p[2] - 4_000).pow(2))
+        .expect("a standing point on the deck's top");
+    // Read with the room check (#8412), whatever worlds are read with: the deck's approach keeps a body's room.
+    let (mut t, _) = common::town_reading(im, b"souls/mars-decks-test/3", true);
+    let mut on = stand(&t, id(1), ground, um(start));
+    let mut c = Runner::new(TICK);
+    println!("the racks: {} solids", solids.len());
+    for (what, node, goal) in [
+        ("onto the deck", deck, um(at)),
+        ("back off it", ground, um(start)),
+    ] {
+        let legs = walk(&mut c, &mut t, on, SPEED, node, goal)
+            .unwrap_or_else(|e| panic!("{what}: {}: {}", e.name, e.detail));
+        let mut tally = Tally::default();
+        // The solids within 2 m of the body on the way: the walk passes among them, not far from them all.
+        let mut by = std::collections::BTreeSet::new();
+        for _ in 0..12_000 {
+            if c.runs.is_empty() {
+                break;
+            }
+            c.tick(&mut t)
+                .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+            let b = c.controller.body(id(1)).unwrap();
+            let x = xform_to(&t.tree, t.tree.handle(b.pose.frame.node).unwrap(), gh).unwrap();
+            let p = x.point(b.pose.position).unwrap();
+            tally.add(&solids, p);
+            by.extend(
+                sim::links::swept::met(&[p], &solids, 2_000_000)
+                    .iter()
+                    .map(|m| m.solid),
+            );
+        }
+        println!(
+            "{what}: {} of the racks' solids within 2 m of the body on the way",
+            by.len()
+        );
+        assert!(arrived(&c, id(1)).is_some(), "{what}: arrives");
+        on = *c.controller.body(id(1)).unwrap();
+        println!(
+            "{what}: {} crossings, {} ticks, ends on {} at y {} mm; centre inside a solid on {} ticks",
+            legs.iter().filter(|l| l.link.is_some()).count(),
+            tally.samples,
+            if node_of(&on) == ground {
+                "the open ground"
+            } else {
+                "the deck"
+            },
+            on.pose.position.y / 1000,
+            tally.centre()
+        );
+        tally.print(&names, &solids, "ticks");
+        assert_eq!(
+            tally.centre(),
+            0,
+            "{what}: the centre passes through no solid"
+        );
+    }
+}

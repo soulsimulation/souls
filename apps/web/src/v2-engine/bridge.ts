@@ -219,6 +219,9 @@ export class V2Bridge {
    *  called once, when the first node with a course arrives. */
   courseAt: CourseAt | null = null;
   onCourse: (() => void) | null = null;
+  /** #8088: called with `view.takes` each time it is replaced, inside the `receive` that did it, so the page's frame loop
+   *  has a chunk when it is made, not at its next 200 ms look. Set before `start`; cleared by `stop`. */
+  onTakes: ((takes: V2View['takes']) => void) | null = null;
   /** K4: the page's entity id for a thing, given its `origin` and where it was placed (world metres): the layer's thing
    *  of that id, else the one standing there (a world whose page scenery was made apart from its engine world has its
    *  own ids); undefined while the page cannot say. Unset: the origin. */
@@ -258,7 +261,7 @@ export class V2Bridge {
   /** The world's body catalogue (its `bodies` rows), so each body is drawn in the look the v2 world gives it. */
   looks(bodies: readonly CatalogueBody[]): void { this.catalogue = new Map(bodies.map((b) => [b.hash, b])); }
 
-  stop(): void { this.worker?.terminate(); this.worker = null; setSeatTurns(null); }
+  stop(): void { this.onTakes = null; this.worker?.terminate(); this.worker = null; setSeatTurns(null); }
 
   /** #6359: tells the reader the page has been hidden a while (it reads nothing), or is shown again (it reads at once). */
   hidden(flag: boolean): void { this.worker?.postMessage({ hidden: flag }); }
@@ -869,7 +872,7 @@ export class V2Bridge {
       let remade = false;
       for (const from of this.stale) if (from > playing && this.built.has(from)) { this.built.set(from, chunkOf(bodies, from, { ...this.frame, datetime: this.datetime((from + this.chunk) * TICK_US) }, this.chunk, things, ladders)); remade = true; }
       this.stale.clear();
-      if (remade && end === t.serverTick) this.view.takes = { ...t, chunks: [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick) };
+      if (remade && end === t.serverTick) this.take({ ...t, chunks: [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick) });
     }
     if (end === this.view.takes.serverTick) return;
     this.speak(end);
@@ -907,8 +910,10 @@ export class V2Bridge {
       // the newest climb before the cut still says which holds a body standing at the top holds
       if (t.holdClimbs) { let c = 0; while (c + 1 < t.holdClimbs.length && t.holdClimbs[c + 1].start < cut) c++; if (c) t.holdClimbs.splice(0, c); }
     }
-    this.view.takes = { serverTick: end, chunks: [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick), receivedAt: performance.now(), playDelay: PLAY_DELAY };
+    this.take({ serverTick: end, chunks: [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick), receivedAt: performance.now(), playDelay: PLAY_DELAY });
   }
+
+  private take(takes: V2View['takes']): void { this.view.takes = takes; this.onTakes?.(takes); }
 
   /** R3: a part's private turns (take-talk.ts) and what its bodies did (the ticker), each once. */
   private talk(p: PartRec): void {
