@@ -135,54 +135,65 @@ fn asked(put: &Put, off: Option<i64>, tag: &str) -> (Run, Client, Result<(), Str
     (run, a, got, words)
 }
 
+/// Each put of [`PUTS`] with each of `offs`, every world on a thread of its own: the helpers count one progress answer
+/// an act by thread, and each world's first act has the same number.
+fn each<const N: usize>(offs: fn(&Put) -> [Option<i64>; N], check: fn(&Put, Option<i64>, &str)) {
+    std::thread::scope(|s| {
+        for (k, put) in PUTS.iter().enumerate() {
+            for (n, off) in offs(put).into_iter().enumerate() {
+                s.spawn(move || check(put, off, &format!("i8744-{N}{k}{n}")));
+            }
+        }
+    });
+}
+
 #[test]
 fn i8744_a_thing_too_far_to_put_says_how_far_and_where_to_stand() {
-    for (k, put) in PUTS.iter().enumerate() {
-        let (run, mut a, got, words) = asked(put, Some(9_000_000), &format!("i8744-far{k}"));
-        assert_eq!(got, Err("out-of-reach".to_owned()));
-        let (x, z) = (-54_000, 40_000 + put.stand);
-        assert_eq!(
-            words,
-            format!(
-                "{}: 9000 mm to {} from where it is put, reach {} mm; next: bring it nearer, then stand at ({x}, {z}) \
-                 mm and ask again",
-                put.arg,
-                replica::world_model::show(thing()),
-                put.reach
+    each(
+        |_| [Some(9_000_000)],
+        |put, off, tag| {
+            let (run, mut a, got, words) = asked(put, off, tag);
+            assert_eq!(got, Err("out-of-reach".to_owned()));
+            let (x, z) = (-54_000, 40_000 + put.stand);
+            assert_eq!(
+                words,
+                format!(
+                    "{}: 9000 mm to {} from where it is put, reach {} mm; next: bring it nearer, then stand at \
+                     ({x}, {z}) mm and ask again",
+                    put.arg,
+                    replica::world_model::show(thing()),
+                    put.reach
+                )
+            );
+            a.act(
+                "test:walk",
+                Some(ground()),
+                point(Vec3::new(x * 1_000, 0, z * 1_000)),
             )
-        );
-        a.act(
-            "test:walk",
-            Some(ground()),
-            point(Vec3::new(x * 1_000, 0, z * 1_000)),
-        )
-        .expect("the stand point named is one the Soul can walk to");
-        run.stop();
-    }
+            .expect("the stand point named is one the Soul can walk to");
+            run.stop();
+        },
+    );
 }
 
 /// Words only: at exactly the reach the put is done and a micrometre past it refused, as before; one in the hand is
 /// never measured.
 #[test]
 fn i8744_what_is_refused_out_of_reach_is_as_before() {
-    for (k, put) in PUTS.iter().enumerate() {
-        let reach = put.reach * 1_000;
-        for (n, off) in [Some(reach), None].into_iter().enumerate() {
-            let (run, _, got, words) = asked(put, off, &format!("i8744-in{k}{n}"));
-            assert!(
-                got.as_ref().err().is_none_or(|e| e != "out-of-reach"),
-                "{} {off:?}: {words}",
-                put.verb
-            );
-            got.expect("put in its place");
+    each(
+        |put| [Some(put.reach * 1_000), None, Some(put.reach * 1_000 + 1)],
+        |put, off, tag| {
+            let (run, _, got, words) = asked(put, off, tag);
+            if off == Some(put.reach * 1_000 + 1) {
+                assert_eq!(got, Err("out-of-reach".to_owned()));
+                assert!(
+                    words.contains(&format!("{} mm to ", put.reach + 1)),
+                    "{words}"
+                );
+            } else {
+                got.unwrap_or_else(|e| panic!("{} {off:?}: {e}: {words}", put.verb));
+            }
             run.stop();
-        }
-        let (run, _, got, words) = asked(put, Some(reach + 1), &format!("i8744-past{k}"));
-        assert_eq!(got, Err("out-of-reach".to_owned()));
-        assert!(
-            words.contains(&format!("{} mm to ", put.reach + 1)),
-            "{words}"
-        );
-        run.stop();
-    }
+        },
+    );
 }
