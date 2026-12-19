@@ -85,6 +85,7 @@ export const GOING = [
   'tools/edge-skill/client-truth-live.test.mjs',
   'tools/edge-skill/client-wait-first-cursor.test.mjs',
   'tools/edge-skill/client-wait-owner.test.mjs',
+  'tools/mars-fidelity/patch.test.mjs',
   'tools/mars-rotation/add-patch.test.mjs',
   'tools/meaning/fixtures.test.mjs',
   'tools/meaning/lint.test.mjs',
