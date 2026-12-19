@@ -197,7 +197,7 @@ pub fn withhold_carried(slots: &mut Slots, tree: &Tree, ground: Id) {
 ///
 /// #8726: a thing carried (in a hand, on a crew's frame) offers no place until it is set down ([`Slots::withhold`]).
 /// One a body is on its way into or out of, or climbs down, is left as it is and read again by a later call, moved
-/// again or not ([`Slots::to_read_again`]). Left as they are too: one that moves on a course or whose seats run with
+/// again or not ([`Slots::read_again`]). Left as they are too: one that moves on a course or whose seats run with
 /// their cabin (a creator's edit registers its runs; [`Slots::follow`] passes both over), and one whose entry now
 /// places none of its slots under a floor. Returns the things registered again.
 pub fn follow(
@@ -212,7 +212,7 @@ pub fn follow(
     let mut done = BTreeSet::new();
     let mut buildings = None;
     // What rests on a moved thing moved with it: every node under each, with its own places.
-    let mut all: BTreeSet<Id> = slots.to_read_again(c).into_iter().collect();
+    let mut all: BTreeSet<Id> = slots.read_again(c).into_iter().collect();
     for &node in moved {
         subtree(tree, node, &mut all);
     }
@@ -1528,6 +1528,10 @@ mod tests {
             slots.withheld(held) && !slots.withheld(moved),
             "#8726: a held thing's places are not offered"
         );
+        // Moved while in use, then taken up: read once, not again each tick; setting it down asks again.
+        slots.moved_in_use(held);
+        follow(&mut slots, &mut town, &c, &live, &entries, &BTreeSet::new());
+        assert!(slots.to_read_again(&c).is_empty() && slots.withheld(held));
         // Opened again with the chair still held, the world offers the same places.
         let mut opened = Slots::new();
         for thing in [moved, still] {

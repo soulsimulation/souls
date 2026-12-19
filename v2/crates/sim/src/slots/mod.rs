@@ -1725,6 +1725,16 @@ impl Slots {
             .collect()
     }
 
+    /// [`Slots::to_read_again`], each taken off the list as it is read: one that still cannot follow is put back by
+    /// [`Slots::follow`] or [`Slots::moved_in_use`], and one carried or gone meanwhile is not asked again each tick.
+    pub fn read_again(&mut self, c: &Controller) -> Vec<Id> {
+        let again = self.to_read_again(c);
+        for thing in &again {
+            self.stale.remove(thing);
+        }
+        again
+    }
+
     /// #8725: refuses [`THING_IN_USE`] when a body uses a place of `thing` or of a thing that rests on it in `tree`.
     pub fn not_in_use(&self, c: &Controller, tree: &replica::tree::Tree, thing: Id) -> R<()> {
         let on = |t: Id| {
