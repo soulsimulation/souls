@@ -1780,12 +1780,19 @@ mod each_step {
                 }
             }
         }
+        // Its node between its carriers there, turned along their line.
+        let node = |x: i64| {
+            (
+                replica::pose::Vec3::new(x + (f + b) / 2, 0, 0),
+                replica::pose::Quat::IDENTITY,
+            )
+        };
         assert_eq!(
-            super::super::rest_top(&fixed, &load, at(x), &[]).unwrap(),
+            super::super::rest_top(&fixed, &load, node(x), &[]).unwrap(),
             450_000
         );
         assert_eq!(
-            super::super::rest_top(&fixed, &load, at(10 * M), &[]).unwrap(),
+            super::super::rest_top(&fixed, &load, node(10 * M), &[]).unwrap(),
             0
         );
     }
@@ -2506,6 +2513,317 @@ mod turning {
     }
 }
 
+/// What bears a set-down load up lies under its own material, never under the wider rectangle along its carriers'
+/// line (#8569). The load here is no part of any one assembly: a sheet 2600 by 900 mm lying level, held from opposite
+/// sides by two standing 950 mm along it and 915 mm across from its middle, so it lies across their line.
+mod resting_footprint {
+    use replica::pose::{Quat, Vec3};
+    use replica::world_model::Audience;
+
+    use super::super::{
+        Carry, Fixed, HEIGHT, Load, Quad, outline, overlap, rest_top, resting_outline, yaw_toward,
+    };
+
+    fn sheet() -> Load {
+        Load {
+            half: Vec3::new(1_300_000, 9_000, 450_000),
+            above: 0,
+            ..Load::board()
+        }
+    }
+
+    /// The turn of its carriers' line on the ground: from one 950 mm back and 915 mm to one side of its middle to the
+    /// other as far ahead on the other side.
+    fn across() -> Quat {
+        yaw_toward([1_900_000, 1_830_000]).unwrap()
+    }
+
+    /// The sheet with its length along the ground's x whichever way its carriers' line `crew` runs: its node keeps
+    /// their line's turn and its own turn undoes it.
+    fn lying(crew: Quat) -> Load {
+        Load {
+            turn: super::super::inverse(crew).unwrap(),
+            ..sheet()
+        }
+    }
+
+    /// [`lying`], held with its underside 60 mm over its carriers' floor.
+    fn held(crew: Quat) -> Load {
+        let load = lying(crew);
+        load.at_height(60_000 + load.half.y - load.above, 0)
+    }
+
+    fn node() -> Vec3 {
+        Vec3::new(8_000_000, 69_000, -13_000_000)
+    }
+
+    fn square(x: i64, z: i64, side: i64) -> Quad {
+        let h = side / 2;
+        [
+            [x - h, z - h],
+            [x + h, z - h],
+            [x + h, z + h],
+            [x - h, z + h],
+        ]
+    }
+
+    /// The rectangle read before #8569: the bounds of the load as it is turned in its node, along the node's turn.
+    fn along_the_line(load: &Load, (p, crew): (Vec3, Quat)) -> Quad {
+        let (plan, _) = load.as_held().unwrap();
+        let u = crew.rotate(Vec3::new(1 << 20, 0, 0)).unwrap();
+        outline([p.x + u.x, p.z + u.z], [p.x - u.x, p.z - u.z], &plan)
+    }
+
+    /// The false support of #8569: a 50 mm square strip 1100 mm to one side of the sheet's middle, its top 45 mm up,
+    /// under the 60 mm underside. It is beyond the sheet's 450 mm half width and inside the rectangle along its
+    /// carriers' line, which read it as what the sheet rests on. Lowered, the sheet goes to the floor beside it.
+    #[test]
+    fn a_strip_beside_a_load_held_across_its_carriers_line_does_not_bear_it_up() {
+        let crew = across();
+        let (load, p) = (held(crew), node());
+        let under = load.as_held().unwrap().1[0];
+        assert!((under - 60_000).abs() <= 1, "its underside is 60 mm up");
+        for side in [1, -1] {
+            let strip = square(p.x, p.z + side * 1_100_000, 50_000);
+            assert!(
+                overlap(&along_the_line(&load, (p, crew)), &strip),
+                "the strip is inside the rectangle along its carriers' line"
+            );
+            assert!(
+                !overlap(&resting_outline(&load, (p, crew)).unwrap(), &strip),
+                "no material is over the strip"
+            );
+            for top in [under - 15_000, under] {
+                let fixed = Fixed::with_heights(vec![strip], vec![[0, top]]);
+                assert_eq!(rest_top(&fixed, &load, (p, crew), &[]).unwrap(), 0);
+            }
+        }
+    }
+
+    /// A box under the sheet itself bears it: as high as its underside (the top it was carried over) and not a
+    /// micrometre higher (one it would be carried into, which its step refuses instead), and never one of its own.
+    #[test]
+    fn a_box_under_the_material_bears_it_up_to_its_underside_and_no_higher() {
+        let crew = across();
+        let (load, p) = (held(crew), node());
+        let under = load.as_held().unwrap().1[0];
+        for (sx, sz) in [(1, 1), (1, -1), (-1, -1), (-1, 1)] {
+            // Under a corner of the sheet: 1200 mm along it and 400 mm across.
+            let real = square(p.x + sx * 1_200_000, p.z + sz * 400_000, 50_000);
+            for (top, rests) in [
+                (under - 15_000, under - 15_000),
+                (under, under),
+                (under + 1, 0),
+            ] {
+                let fixed = Fixed::with_heights(vec![real], vec![[0, top]]);
+                assert_eq!(rest_top(&fixed, &load, (p, crew), &[]).unwrap(), rests);
+                assert_eq!(rest_top(&fixed, &load, (p, crew), &[real]).unwrap(), 0);
+            }
+        }
+    }
+
+    /// The edge of the sheet is the edge of what can bear it: a strip 2 mm clear of its long side does not, one 2 mm
+    /// under that side does.
+    #[test]
+    fn the_edge_of_the_material_is_the_edge_of_its_support() {
+        let crew = across();
+        let (load, p) = (held(crew), node());
+        let top = load.as_held().unwrap().1[0] - 15_000;
+        for side in [1, -1] {
+            for (gap, rests) in [(2_000, 0), (-2_000, top)] {
+                let strip = square(
+                    p.x + 700_000,
+                    p.z + side * (450_000 + 25_000 + gap),
+                    50_000,
+                );
+                let fixed = Fixed::with_heights(vec![strip], vec![[0, top]]);
+                assert_eq!(rest_top(&fixed, &load, (p, crew), &[]).unwrap(), rests);
+            }
+        }
+    }
+
+    /// The same sheet over the same ground rests alike however its carriers' line runs: carried by its ends (the old
+    /// central carry, whose outline is exactly the one read before), from opposite sides either way round, or square
+    /// across. A strip is tried every 250 mm about it.
+    #[test]
+    fn the_same_material_rests_alike_however_its_carriers_line_runs() {
+        let p = node();
+        let plain = held(Quat::IDENTITY);
+        let top = plain.as_held().unwrap().1[0] - 15_000;
+        assert_eq!(
+            resting_outline(&plain, (p, Quat::IDENTITY)).unwrap(),
+            along_the_line(&plain, (p, Quat::IDENTITY))
+        );
+        let lines = [
+            across(),
+            yaw_toward([1_900_000, -1_830_000]).unwrap(),
+            Quat::from_yaw_mdeg(90_000).unwrap(),
+        ];
+        let mut bears = [0, 0];
+        for dx in (-6..=6).map(|k: i64| k * 250_000) {
+            for dz in (-6..=6).map(|k: i64| k * 250_000) {
+                let strip = square(p.x + dx, p.z + dz, 50_000);
+                let fixed = Fixed::with_heights(vec![strip], vec![[0, top]]);
+                let inside = dx.abs() < 1_300_000 && dz.abs() < 450_000;
+                let rests = if inside { top } else { 0 };
+                assert_eq!(
+                    rest_top(&fixed, &plain, (p, Quat::IDENTITY), &[]).unwrap(),
+                    rests
+                );
+                for crew in lines {
+                    assert_eq!(
+                        rest_top(&fixed, &held(crew), (p, crew), &[]).unwrap(),
+                        rests,
+                        "a strip at ({dx}, {dz}) µm from its middle"
+                    );
+                }
+                bears[usize::from(inside)] += 1;
+            }
+        }
+        assert_eq!(bears, [136, 33]);
+    }
+
+    /// A load or a node turned off level keeps the bounds of its turned corners along the node's turn, as before.
+    #[test]
+    fn a_load_or_a_node_off_level_keeps_the_bounds_along_the_nodes_turn() {
+        let tilt = Quat::new(0, 1 << 30, 0, 0).unwrap();
+        let p = node();
+        for (turn, crew) in [
+            (tilt, Quat::IDENTITY),
+            (Quat::IDENTITY, tilt),
+            (super::super::inverse(tilt).unwrap(), tilt),
+        ] {
+            let load = Load { turn, ..sheet() };
+            assert_eq!(
+                resting_outline(&load, (p, crew)).unwrap(),
+                along_the_line(&load, (p, crew))
+            );
+        }
+    }
+
+    /// A carry found after a restart reads what its load rests on from its recorded height over its floor
+    /// ([`Load::at_height`]) under the same material: the strip beside it bears nothing at any recorded height, a box
+    /// under it bears the load from the height that clears its top.
+    #[test]
+    fn a_recorded_height_reads_the_same_material_after_a_restart() {
+        let crew = across();
+        let (p, floor, top) = (node(), 320_000, 45_000);
+        let beside = square(p.x, p.z + 1_100_000, 50_000);
+        let below = square(p.x + 1_200_000, p.z + 400_000, 50_000);
+        let load = lying(crew);
+        for (height, rests) in [(53_999, 0), (54_000, top), (69_000, top)] {
+            let recorded = load.at_height(floor + height, floor);
+            assert_eq!(recorded.as_held().unwrap().1[0], height - 9_000);
+            let fixed = Fixed::with_heights(vec![beside], vec![[0, top]]);
+            assert_eq!(rest_top(&fixed, &recorded, (p, crew), &[]).unwrap(), 0);
+            let fixed = Fixed::with_heights(vec![below], vec![[0, top]]);
+            assert_eq!(rest_top(&fixed, &recorded, (p, crew), &[]).unwrap(), rests);
+        }
+    }
+
+    /// A step stopped by a wall leaves what its set-down falls back on (`Carry::raise`) read under the material where
+    /// its carriers last had it: nothing for the strip beside it, the top of the box under it. A set-down that cannot
+    /// read its ground (another node) rests on that.
+    #[test]
+    fn a_stopped_step_records_what_is_under_the_material() {
+        let w = testworld::generate(1, 40).unwrap();
+        let im = import_eden::load(&w.text).unwrap();
+        let (tree, ground, world) = (&im.tree, im.nodes["ground"], im.nodes["world"]);
+        let board = replica::ids::Id::new(world.scope(), 999_999).unwrap();
+        let crew = across();
+        let load = held(crew);
+        let top = load.as_held().unwrap().1[0] - 15_000;
+        let (x, z) = (8_000_000, -13_000_000);
+        let stand = |dx: i64| {
+            (
+                Vec3::new(x + dx + 950_000, 0, z + 915_000),
+                Vec3::new(x + dx - 950_000, 0, z - 915_000),
+            )
+        };
+        // A wall across the way, 50 mm clear of all the carry takes up where it stands and met 600 mm on.
+        let wall = [
+            [x + 1_800_000, z - 3_000_000],
+            [x + 2_000_000, z - 3_000_000],
+            [x + 2_000_000, z + 3_000_000],
+            [x + 1_800_000, z + 3_000_000],
+        ];
+        for (low, rests) in [
+            (square(x, z + 1_100_000, 50_000), 0),
+            (square(x + 1_200_000, z + 400_000, 50_000), top),
+        ] {
+            let fixed = Fixed::with_heights(vec![low, wall], vec![[0, top], [0, 2_400_000]]);
+            let mut carry = Carry::new(
+                world,
+                board,
+                ground,
+                Audience::Everyone,
+                super::header(world),
+                im.rules.clone(),
+            );
+            carry.load = load;
+            carry.span = 2_000_000;
+            let (front, back) = stand(0);
+            let here = carry.node_at(front, back).unwrap();
+            assert_eq!(here.1, crew, "its node is turned as its carriers' line");
+            carry.track.push((0, here.0, here.1));
+            let (front, back) = stand(600_000);
+            let stopped = carry.stage(1, front, back, &fixed).unwrap_err();
+            assert_eq!(stopped.name, "carry-load-blocked");
+            assert_eq!(carry.raise, rests);
+            let floor = Vec3::new(x, 0, z);
+            assert_eq!(carry.rests_on(tree, world, floor, crew).unwrap(), rests);
+        }
+    }
+
+    /// The fresh reading of a set-down on a real ground (`Carry::rests_on`, N2's test world, its 0.3 m box on the open
+    /// ground): the sheet held across its carriers' line over the box rests on it; held beside the box, its long side
+    /// 50 mm clear, the box bears nothing of it, so the reading is the same with the box counted or not.
+    #[test]
+    fn a_set_down_beside_a_box_on_the_ground_is_not_borne_by_it() {
+        let w = testworld::generate(1, 40).unwrap();
+        let im = import_eden::load(&w.text).unwrap();
+        let (tree, ground, world) = (&im.tree, im.nodes["ground"], im.nodes["world"]);
+        let gh = tree.handle(ground).unwrap();
+        let bx = (1..=40)
+            .map(|n| im.nodes[&format!("box-{n:05}")])
+            .find(|b| tree.node(tree.handle(*b).unwrap()).unwrap().parent() == Some(ground))
+            .expect("a box on the open ground");
+        let bh = tree.handle(bx).unwrap();
+        let at = crate::ground::scene::xform_to(tree, bh, gh).unwrap().pos;
+        let rings: Vec<Quad> = crate::ground::scene::solids_under(tree, bh, gh)
+            .map(|v| v.into_iter().map(|s| s.ring).collect())
+            .unwrap_or_default();
+        let reach = rings
+            .iter()
+            .flatten()
+            .map(|c| (c[1] - at.z).abs())
+            .max()
+            .expect("the box has a solid");
+        let crew = across();
+        let mut carry = Carry::new(
+            world,
+            replica::ids::Id::new(world.scope(), 999_999).unwrap(),
+            ground,
+            Audience::Everyone,
+            super::header(world),
+            im.rules.clone(),
+        );
+        carry.load = lying(crew).at_height(HEIGHT, 0);
+        let over = Vec3::new(at.x, 0, at.z);
+        assert_eq!(carry.rests_on(tree, ground, over, crew).unwrap(), 300_000);
+        let beside = Vec3::new(at.x, 0, at.z + reach + 450_000 + 50_000);
+        let line = along_the_line(&carry.load, (beside, crew));
+        assert!(
+            rings.iter().any(|r| overlap(&line, r)),
+            "the box is inside the rectangle along its carriers' line"
+        );
+        let counted = carry.rests_on(tree, ground, beside, crew).unwrap();
+        // The box as the load's own is not counted: the same reading, since it bore nothing.
+        carry.board = bx;
+        assert_eq!(carry.rests_on(tree, ground, beside, crew).unwrap(), counted);
+    }
+}
+
 /// A different held frame must not enlarge physically identical yaw-held material.
 mod held_outline {
     use replica::pose::{Quat, Vec3};
@@ -3105,7 +3423,7 @@ fn recovery_uses_the_recorded_height_over_the_floor_to_find_what_the_load_rests_
         ]],
         vec![[0, top]],
     );
-    let ends = ([1_350_000, 0], [-1_350_000, 0]);
+    let node = (Vec3::ZERO, Quat::IDENTITY);
     let floor = 320_000;
     for (height, expected) in [
         (1_050_000, 0),
@@ -3115,6 +3433,6 @@ fn recovery_uses_the_recorded_height_over_the_floor_to_find_what_the_load_rests_
     ] {
         let recorded = load.at_height(floor + height, floor);
         assert_eq!(recorded.as_held().unwrap().1[0], height - 51_000);
-        assert_eq!(rest_top(&fixed, &recorded, ends, &[]).unwrap(), expected);
+        assert_eq!(rest_top(&fixed, &recorded, node, &[]).unwrap(), expected);
     }
 }
