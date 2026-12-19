@@ -102,7 +102,12 @@ const LIGHTHOUSE: (&str, &str, i64, i64) = ("the lighthouse", "core-lighthouse@"
 
 /// Walks every one of `places` with every one of `sizes` in the world `text` tells of, and returns what goes wrong,
 /// each once. A floor is where `drawn` draws it: the same facts, unless the world's walking floor is made wrong.
-fn faults(text: &str, drawn: &str, places: &[(&str, &str, i64, i64)], sizes: &[Size]) -> BTreeSet<String> {
+fn faults(
+    text: &str,
+    drawn: &str,
+    places: &[(&str, &str, i64, i64)],
+    sizes: &[Size],
+) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let drawn = import_eden::load(drawn).expect("Eden loads");
     let im = import_eden::load(text).expect("Eden loads");
@@ -140,7 +145,11 @@ fn faults(text: &str, drawn: &str, places: &[(&str, &str, i64, i64)], sizes: &[S
         let (f0, f1) = (floors[&0], floors[&1]);
         // The opening over the stair at the first landing: midway between where the flight up from the ground floor
         // last stands on its treads and where the next flight first does.
-        let building = t.buildings.iter().find(|b| b.floors.contains_key(&f1)).unwrap();
+        let building = t
+            .buildings
+            .iter()
+            .find(|b| b.floors.contains_key(&f1))
+            .unwrap();
         let flights = |up: bool| {
             (building.links.iter())
                 .filter(|l| l.kind == Kind::Stairs && l.line.len() > 2)
@@ -158,7 +167,10 @@ fn faults(text: &str, drawn: &str, places: &[(&str, &str, i64, i64)], sizes: &[S
                 let scene = Scene::of(&t.tree, *f).unwrap();
                 let patch = cut_floor(&scene, size.radius_mm(), Turn::NONE)
                     .unwrap_or_else(|e| panic!("{what} floor {l}: {e}"));
-                assert!(!patch.pieces.is_empty(), "{what} floor {l}: ground for {size:?}");
+                assert!(
+                    !patch.pieces.is_empty(),
+                    "{what} floor {l}: ground for {size:?}"
+                );
                 for p in patch.pieces.iter().flat_map(|p| &p.vertices) {
                     let at = Vec3::new(i64::from(p[0]) * 1000, 0, i64::from(p[2]) * 1000);
                     match held(&outlines[f], at) {
@@ -170,13 +182,17 @@ fn faults(text: &str, drawn: &str, places: &[(&str, &str, i64, i64)], sizes: &[S
                 }
             }
             if least < room - 2_000.0 {
-                out.insert(format!("{what}, {size:?}: ground nearer a floor's edge than the body's room"));
+                out.insert(format!(
+                    "{what}, {size:?}: ground nearer a floor's edge than the body's room"
+                ));
             }
             // The place nearest `to` on the floor's ground for `size`, on a 25 mm lattice.
             let nearest = |t: &Town, size: Size, f: Id, to: Vec3| -> Vec3 {
                 let ground = &t.surfaces_for(size).unwrap()[&f];
                 (-100..=100i64)
-                    .flat_map(|i| (-100..=100i64).map(move |j| Vec3::new(i * 25_000, 0, j * 25_000)))
+                    .flat_map(|i| {
+                        (-100..=100i64).map(move |j| Vec3::new(i * 25_000, 0, j * 25_000))
+                    })
                     .filter(|p| ground.place(id(1), frame(f), *p, Quat::IDENTITY).is_ok())
                     .min_by_key(|p| dist(*p, to))
                     .unwrap_or_else(|| panic!("{what}: a standing point for {size:?}"))
@@ -185,7 +201,10 @@ fn faults(text: &str, drawn: &str, places: &[(&str, &str, i64, i64)], sizes: &[S
             let mut ladder = Ladder::new();
             let mut put = |t: &mut Town, size: Size, f: Id, at: Vec3| {
                 who += 1;
-                let build = Build { size, ..Build::STANDARD };
+                let build = Build {
+                    size,
+                    ..Build::STANDARD
+                };
                 let body = t.surfaces_for(size).unwrap()[&f]
                     .place_built(id(who), frame(f), at, Quat::IDENTITY, build)
                     .unwrap_or_else(|e| panic!("{what} {size:?}: {}: {}", e.name, e.detail));
@@ -194,7 +213,10 @@ fn faults(text: &str, drawn: &str, places: &[(&str, &str, i64, i64)], sizes: &[S
             };
             // A body too wide for the flights is refused them by name. It can still stand on the landing, where a god may
             // put it: two standard bodies then pass it.
-            let (low, high) = (nearest(&t, size, f0, Vec3::ZERO), nearest(&t, size, top, Vec3::ZERO));
+            let (low, high) = (
+                nearest(&t, size, f0, Vec3::ZERO),
+                nearest(&t, size, top, Vec3::ZERO),
+            );
             let (asks, _) = put(&mut t, size, f0, low);
             let walkers = match t.plan_with_metrics(&asks, top, high) {
                 Ok(_) => size,
@@ -209,17 +231,25 @@ fn faults(text: &str, drawn: &str, places: &[(&str, &str, i64, i64)], sizes: &[S
                     Size::Standard
                 }
             };
-            let (low, high) = (nearest(&t, walkers, f0, Vec3::ZERO), nearest(&t, walkers, top, Vec3::ZERO));
+            let (low, high) = (
+                nearest(&t, walkers, f0, Vec3::ZERO),
+                nearest(&t, walkers, top, Vec3::ZERO),
+            );
             let by_the_opening = nearest(&t, size, f1, opening);
-            let [up, down, still] = [(walkers, f0, low), (walkers, top, high), (size, f1, by_the_opening)]
-                .map(|(size, f, at)| {
-                    let (body, build) = put(&mut t, size, f, at);
-                    r.controller.add_built(humanoid(), body, build).unwrap();
-                    body
-                });
+            let [up, down, still] = [
+                (walkers, f0, low),
+                (walkers, top, high),
+                (size, f1, by_the_opening),
+            ]
+            .map(|(size, f, at)| {
+                let (body, build) = put(&mut t, size, f, at);
+                r.controller.add_built(humanoid(), body, build).unwrap();
+                body
+            });
             for (body, f, goal) in [(up, top, high), (down, f0, low)] {
-                let legs = walk(&mut r, &mut t, body, SPEED, f, goal)
-                    .unwrap_or_else(|e| panic!("{what} {size:?}: no way: {}: {}", e.name, e.detail));
+                let legs = walk(&mut r, &mut t, body, SPEED, f, goal).unwrap_or_else(|e| {
+                    panic!("{what} {size:?}: no way: {}: {}", e.name, e.detail)
+                });
                 ladder.add(body.id, body.id, SPEED, f, goal, legs);
             }
             let (mut ticks, mut on_stair, mut moved, mut closest) = (0i64, 0i64, 0i64, f64::MAX);
@@ -234,17 +264,25 @@ fn faults(text: &str, drawn: &str, places: &[(&str, &str, i64, i64)], sizes: &[S
                     let (f, p) = (pose.frame.node, pose.position);
                     if r.controller.carrying(body).is_some() {
                         on_stair += 1;
-                        let tread = (solids.iter()).any(|s| (s.y1 - p.y).abs() < 400_000 && over(&s.ring, p));
+                        let tread = (solids.iter())
+                            .any(|s| (s.y1 - p.y).abs() < 400_000 && over(&s.ring, p));
                         let floor = (outlines.values().flatten())
                             .any(|s| (s.y - p.y).abs() < 400_000 && over(&s.ring, p));
                         if !tread && !floor {
-                            out.insert(format!("{what}, {size:?}: nothing under the feet on a flight"));
+                            out.insert(format!(
+                                "{what}, {size:?}: nothing under the feet on a flight"
+                            ));
                         }
                     } else if f != f0 {
                         match held(&outlines[&f], p) {
-                            Some(off) => closest = closest.min(off - (size.radius_mm() + MARGIN) as f64 * 1000.0),
+                            Some(off) => {
+                                closest =
+                                    closest.min(off - (size.radius_mm() + MARGIN) as f64 * 1000.0)
+                            }
                             None => {
-                                out.insert(format!("{what}, {size:?}: a body stands off the floor"));
+                                out.insert(format!(
+                                    "{what}, {size:?}: a body stands off the floor"
+                                ));
                             }
                         }
                     }
@@ -270,7 +308,10 @@ fn faults(text: &str, drawn: &str, places: &[(&str, &str, i64, i64)], sizes: &[S
             );
             for body in [up.id, down.id] {
                 if arrived(&r, body).is_none() {
-                    out.insert(format!("{what}, {size:?}: no arrival, {:?}", r.ended.get(&body)));
+                    out.insert(format!(
+                        "{what}, {size:?}: no arrival, {:?}",
+                        r.ended.get(&body)
+                    ));
                 }
             }
         }
