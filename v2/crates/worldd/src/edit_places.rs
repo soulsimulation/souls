@@ -109,6 +109,9 @@ fn entry_of<'a>(
     }
 }
 
+/// Each place's slot with its line of holds and its grips ([`declared`]).
+type Lines = Vec<(u64, Vec<Vec3>, Vec<Vec3>)>;
+
 /// The places `thing` (of `kind`, with `fields`) declares by `entry`, each where it is now on the floor above the
 /// thing in `tree` (its point, its facing and that floor), with the thing's own boxes on that floor (E11d) and each
 /// place's line of holds and grips. A place under no floor is left out. The one reading of a thing's pose into its
@@ -120,11 +123,7 @@ fn declared(
     kind: &str,
     fields: &BTreeMap<u64, replica::encode::Value>,
     entry: &Json,
-) -> (
-    Vec<PlaceAt>,
-    sim::slots::Footprint,
-    Vec<(u64, Vec<Vec3>, Vec<Vec3>)>,
-) {
+) -> (Vec<PlaceAt>, sim::slots::Footprint, Lines) {
     let entry_kind = import_eden::entry_name(kind, fields);
     let slots = import_eden::body_slots_of(
         thing,
