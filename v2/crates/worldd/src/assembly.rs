@@ -121,6 +121,7 @@ use replica::time::Micros;
 use replica::tree::{Rules, Tree};
 use replica::world_model::{Audience, show};
 use sim::activity::Activities;
+use sim::activity::carry::clear::{self, Holder};
 use sim::activity::carry::grips::{self, Grip};
 use sim::activity::carry::{Carry, Fixed, GRIP_REACH, HEIGHT, Load, between, yaw_toward};
 use sim::activity::seating::{Seating, Target};
@@ -2719,6 +2720,7 @@ impl Assembly {
         unseat: bool,
         reach: i64,
         crew: Option<&Crew>,
+        holders: &[Holder],
     ) -> R<Taken> {
         let (taken, held) = self.take_check(
             tree,
@@ -2730,6 +2732,7 @@ impl Assembly {
             unseat,
             reach,
             crew,
+            holders,
         )?;
         let was = tree
             .handle(part)
@@ -2808,6 +2811,7 @@ impl Assembly {
         unseat: bool,
         reach: i64,
         crew: Option<&Crew>,
+        holders: &[Holder],
     ) -> R<(Taken, (Vec3, Quat))> {
         if self.held.contains_key(&activity) {
             return Err(refusal("part.held", show(activity)));
@@ -2952,6 +2956,59 @@ impl Assembly {
         // it brings the part to their middle on its track, and reach is judged there (`Carry::take_up`).
         let up = Carry::straight_up((from, turn), (frame, turn)).0;
         let held = !unseat && out_of_reach(&carriers, (up, turn)).is_ok();
+        // #8486: the part goes into its carriers' hands clear of their own bodies. The track the rule above gives is
+        // kept when it is; else the other of the two (straight up and held there, or to their middle) when every hand
+        // reaches there and it is clear; else the take is refused here, before the part moves or leaves its support.
+        let held = match crew {
+            Some(c) if !holders.is_empty() => {
+                let load = c.load.held_at(slot, inside)?;
+                let met = |to: Vec3| clear::meets(&load, (from, turn), (to, turn), holders);
+                let (first, other) = if held { (up, frame) } else { (frame, up) };
+                match met(first)? {
+                    None => held,
+                    Some(_)
+                        if out_of_reach(&carriers, (other, turn)).is_ok()
+                            && met(other)?.is_none() =>
+                    {
+                        !held
+                    }
+                    Some((body, deep)) => {
+                        let role = if body == c.front.body {
+                            "the front".to_owned()
+                        } else if body == c.back.body {
+                            "the back".to_owned()
+                        } else {
+                            format!("the side carrier {}", show(body))
+                        };
+                        let next = match c.load.lies_along(at.rot)? {
+                            Some(a) => {
+                                let m = [at.pos.x + off.x, at.pos.z + off.z];
+                                let [b, f] = c.load.places();
+                                let (b, f) =
+                                    (Load::stand_at(m, a, [b, 0]), Load::stand_at(m, a, [f, 0]));
+                                format!(
+                                    "stand beyond its ends, at ({}, {}) mm and ({}, {}) mm",
+                                    b[0] / 1000,
+                                    b[1] / 1000,
+                                    f[0] / 1000,
+                                    f[1] / 1000
+                                )
+                            }
+                            None => "stand beside its edges, off its faces".to_owned(),
+                        };
+                        return Err(refusal(
+                            "part.through-holder",
+                            format!(
+                                "{} would go {} mm into the body of {role} on its way into its carriers' hands, and no                                  other way to hold it from where they stand is clear and in reach; next: {next}",
+                                show(part),
+                                deep / 1000
+                            ),
+                        ));
+                    }
+                }
+            }
+            _ => held,
+        };
         let held_at = if held { up } else { frame };
         // E202: refused naming the grip and where to stand for it.
         if let Some(c) = crew {
@@ -6166,6 +6223,7 @@ mod tests {
                 false,
                 2_060_000,
                 reach.as_ref(),
+                &[],
             );
             let taken = taken?;
             let (turn, straight) = (taken.to.1, taken.held);

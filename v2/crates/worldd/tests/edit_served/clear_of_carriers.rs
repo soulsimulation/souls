@@ -216,20 +216,20 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How) {
         _ => (-4_000, y.w.ground),
     };
     if how == How::Unseat {
-    y.walk(
-        &[(0, (-4_000, ends[0])), (5, (-4_000, ends[1]))],
-        "to the stock's ends",
-    );
-    let c = y.crew(0, &[5]);
-    y.ok(0, "part:take", c, Yard::part(stock), "stock taken");
-    y.walk(
-        &[(0, (out, ends[0])), (5, (out, ends[1]))],
-        "carried beside its seat",
-    );
-    y.ok(0, "part:put", c, into.clone(), "seated");
-    assert_eq!(where_is(&y.w, stock).0, Some(site), "seated in its place");
-    y.leave(0, c);
-    y.leave(5, c);
+        y.walk(
+            &[(0, (-4_000, ends[0])), (5, (-4_000, ends[1]))],
+            "to the stock's ends",
+        );
+        let c = y.crew(0, &[5]);
+        y.ok(0, "part:take", c, Yard::part(stock), "stock taken");
+        y.walk(
+            &[(0, (out, ends[0])), (5, (out, ends[1]))],
+            "carried beside its seat",
+        );
+        y.ok(0, "part:put", c, into.clone(), "seated");
+        assert_eq!(where_is(&y.w, stock).0, Some(site), "seated in its place");
+        y.leave(0, c);
+        y.leave(5, c);
     }
     let lay = {
         let (copy, _) = served_copy(&y.w);
@@ -299,12 +299,8 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How) {
         let now = {
             let (copy, _) = served_copy(&y.w);
             let t = copy.tree();
-            sim::ground::scene::xform_to(
-                t,
-                t.handle(stock).unwrap(),
-                t.handle(y.w.ground).unwrap(),
-            )
-            .unwrap()
+            sim::ground::scene::xform_to(t, t.handle(stock).unwrap(), t.handle(y.w.ground).unwrap())
+                .unwrap()
         };
         assert_eq!(where_is(&y.w, stock).0, Some(home), "still in its place");
         assert_eq!((now.pos, now.rot), (lay.pos, lay.rot), "the part not moved");
@@ -357,12 +353,7 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How) {
         None => -600,
     };
     let now = ids.map(|b| body_at(&y.w, b));
-    let to = |k: usize| {
-        (
-            (now[k].x / 1000 - y.x) + away,
-            now[k].z / 1000 - y.z,
-        )
-    };
+    let to = |k: usize| ((now[k].x / 1000 - y.x) + away, now[k].z / 1000 - y.z);
     let (a, b) = (to(0), to(1));
     let g = y.w.ground;
     for (k, (dx, dz)) in [(0, a), (5, b)] {
@@ -371,7 +362,10 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How) {
     }
     for k in [0, 5] {
         let got = socket_end(&mut y.hands[k].s);
-        println!("#8486 {tag}: the first carried walk of Soul {}: {got:?}", k + 1);
+        println!(
+            "#8486 {tag}: the first carried walk of Soul {}: {got:?}",
+            k + 1
+        );
     }
     pass(&y.w, Duration::from_secs(1));
     let n = samples(&y.w, c, ids).len();

@@ -1859,6 +1859,28 @@ fn feet(m: &sim::mover::Body) -> Option<Vec3> {
     Some(at)
 }
 
+/// #8486: the bodies of a crew's carriers as their part is judged against them: its ends where they stand (or
+/// where an unseat walks them), its sides where they stand, each by its own class's radius and its own height.
+fn holders_of(
+    c: &Controller,
+    ends: &[(Id, Vec3)],
+    sides: &[crate::assembly::Stood],
+) -> Vec<sim::activity::carry::clear::Holder> {
+    ends.iter()
+        .copied()
+        .chain(sides.iter().map(|s| (s.body, s.feet)))
+        .filter_map(|(body, feet)| {
+            let build = c.build(body)?;
+            Some(sim::activity::carry::clear::Holder {
+                body,
+                feet,
+                radius: build.size.radius_mm() * 1000,
+                height: build.height_mm * 1000,
+            })
+        })
+        .collect()
+}
+
 fn stands(c: &Controller, body: Id) -> R<(Id, Vec3)> {
     c.body(body)
         .and_then(|m| Some((sim::index::place_of(m).0, feet(m)?)))
@@ -3656,6 +3678,7 @@ impl Engine {
                                     true,
                                     reach,
                                     Some(crew),
+                                    &holders_of(c, &[(front, f), (back, k)], &beside),
                                 )
                             };
                             match check((f, k), &crew) {
@@ -3775,6 +3798,7 @@ impl Engine {
                         a.verb == Verb::Unseat,
                         reach,
                         crew.as_ref(),
+                        &holders_of(c, &[(front, f), (back, k)], &beside),
                     )?;
                     // Both ends were free of any track ([`crate::assembly::unseat_ends`]): each is carried on its walk now.
                     for w in &out {
@@ -7015,6 +7039,7 @@ impl Engine {
             false,
             slots.shared_reach(&[front, back]),
             crew.as_ref(),
+            &holders_of(c, &[(front, f), (back, k)], &beside),
         )?;
         Ok((load, "part:take"))
     }
