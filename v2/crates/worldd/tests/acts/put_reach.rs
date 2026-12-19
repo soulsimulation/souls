@@ -415,6 +415,20 @@ fn i8799_at_the_edge_of_the_reach_a_put_that_is_begun_is_done() {
     });
 }
 
+/// The world time from the first effect `run` logged to its last, µs.
+fn world_time(run: &Run) -> i64 {
+    let log = run.store.0.lock().unwrap().bytes.clone();
+    let at: Vec<i64> = recover(&log)
+        .unwrap()
+        .records
+        .iter()
+        .filter(|rec| !sim::recorder::is_input(rec))
+        .flat_map(|rec| Part::read(rec).unwrap().effects)
+        .map(|e| e.envelope.at)
+        .collect();
+    at.iter().max().expect("an effect") - at.iter().min().expect("an effect")
+}
+
 /// Where a body stands in `now`, µm.
 fn stands_at(now: &Replica, who: Id) -> Vec3 {
     let t = now.tree();
@@ -472,15 +486,14 @@ fn i8799_a_stand_point_taken_ends_the_walk_and_says_how_far() {
     let from = spot((put.stand - 3_000) * 1_000);
     let taken = |off: i64, tag: &str| {
         let (run, mut a, made) = put_world_taken(put, At::Off(off), None, (from, stand), tag);
-        let began = std::time::Instant::now();
         let (got, words) = ask(&mut a, put);
-        let took = began.elapsed();
-        println!("#8799 a stand point taken, {off} µm off: {got:?} in {took:?}: {words}");
+        let took = world_time(&run);
+        println!("#8799 a stand point taken, {off} µm off: {got:?} in {took} µs: {words}");
         let now = run.replay_on(made);
         run.stop();
         assert!(
-            took.as_secs() < 30,
-            "never held to a walk's deadline: {took:?}"
+            took < 30_000_000,
+            "never held to a walk's deadline: {took} µs"
         );
         assert_eq!(stands_at(&now, w2()), stand, "nobody moved them");
         (got, words, stands_at(&now, w1()), parent(&now, thing()).0)
