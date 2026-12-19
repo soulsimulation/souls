@@ -20,7 +20,7 @@
 //   node tools/client-eval/every-act.mjs table <table.json> --dir <its run dir> [--out <t.json>] [--md <t.md>]
 //     (judge a finished run again from its seats' command logs, after RULES changed)
 //   --add <addition.json>: the world's creator first adds those kinds and things (library-growth/addition.mjs, #8645)
-//   --requests <requests.json>: in place of the sweep, one Soul makes those requests (library-growth/requests.mjs)
+//   --requests <requests.json>: in place of the sweep, scripted Souls make those requests (library-growth/requests.mjs)
 //   SOUL_CLIENT_RELEASE=<dist>/release.json serves a client built from soulsimulation/soul (`node tools/release.mjs
 //     build --version <v> --out <dist>`) in place of the pinned one (#7282)
 //
@@ -597,7 +597,7 @@ export async function run({ dir, template = TEMPLATE, seats: nSeats = 6, kinds: 
     const site = `${door.url}/w/${world.world}/`;
     for (let i = 0; i < nSeats; i++) seats.push(await pairSeat({ client: join(clientDir, 'soul.mjs'), site, directory: world.directory, dir, name: NAMES[i] }));
     log(`${seats.length} Souls paired through the pinned client`);
-    if (instead) return { ...await instead({ seat: seats[0], log }), ms: Date.now() - t0, set };
+    if (instead) return { ...await instead({ seats, log }), ms: Date.now() - t0, set };
     const all = await catalog(seats[0]);
     const nearest = new Map(all.map((k) => [k.kind, k.nearest ?? null]));
     const queue = all.filter((k) => (k.offers ?? []).some((o) => !NOT_ACTS.has(o)) && (!only || only.includes(k.kind)))
@@ -652,8 +652,8 @@ if (isMain(import.meta.url)) {
     const rowsFile = join(dir, 'rows.jsonl');
     const setup = opt('add') ? (await import('./library-growth/addition.mjs')).adding(resolve(opt('add'))) : null;
     if (opt('requests')) {
-      const { requesting } = await import('./library-growth/requests.mjs');
-      const r = await run({ dir, template: opt('template') ?? TEMPLATE, seats: 1, setup, instead: requesting(JSON.parse(readFileSync(opt('requests'), 'utf8')), { added: !!opt('add'), sweep: { finish, judge, heldIds, catalog } }) });
+      const { requesting, startsOf } = await import('./library-growth/requests.mjs'), asked = JSON.parse(readFileSync(opt('requests'), 'utf8'));
+      const r = await run({ dir, template: opt('template') ?? TEMPLATE, seats: startsOf(asked).length, setup, instead: requesting(asked, { added: !!opt('add'), sweep: { finish, judge, heldIds, catalog } }) });
       writeFileSync(opt('out') ?? join(dir, 'requests.json'), JSON.stringify({ schema: 'souls-library-requests/1', added: !!opt('add'), ran_s: Math.round(r.ms / 1000), catalog: r.catalog, rows: r.rows }, null, 1) + '\n');
       process.exit(0);
     }

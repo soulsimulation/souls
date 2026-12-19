@@ -1,6 +1,6 @@
 {
   "schema": "souls-library-requests/1",
-  "note": "#8645: requests as an owner would put them, written before any run and the same in both arms. `group`: old (a kind the addition comes near), control (a kind it does not), new (only asked with the addition). `start` is metres [x, z] on Eden. `kind` is never given to the Soul.",
+  "note": "#8645: requests as an owner would put them, written before any run and the same in both arms. `group`: old (a kind the addition comes near), control (a kind it does not), new (only asked with the addition). `start` is metres [x, z] on Eden. Eden's lamps are lit when it starts, so the old ones are asked to be switched off. `kind` is never given to the Soul.",
   "requests": [
     {"id": "bench", "group": "old", "start": [6, 12], "find": "bench", "act": "sit", "kind": "eden:bench"},
     {"id": "park-bench", "group": "old", "start": [6, 12], "find": "park bench", "act": "sit", "kind": "eden:bench"},
@@ -11,9 +11,9 @@
     {"id": "cup", "group": "old", "start": [33, 11.6], "find": "cup", "act": "take", "kind": "eden:cup"},
     {"id": "mug", "group": "old", "start": [33, 11.6], "find": "mug", "act": "take", "kind": "eden:cup"},
     {"id": "drink", "group": "old", "start": [33, 11.6], "find": "something to drink from", "act": "take", "kind": "eden:cup"},
-    {"id": "floor-lamp", "group": "old", "start": [34, 18.8], "find": "floor lamp", "act": "switch_on", "kind": "eden:floor_lamp", "undo": "switch_off"},
-    {"id": "lamp", "group": "old", "start": [34, 18.8], "find": "lamp", "act": "switch_on", "kind": "eden:floor_lamp", "undo": "switch_off"},
-    {"id": "reading-lamp", "group": "old", "start": [34, 18.8], "find": "reading lamp", "act": "switch_on", "kind": "eden:floor_lamp", "undo": "switch_off"},
+    {"id": "floor-lamp", "group": "old", "start": [34, 18.8], "find": "floor lamp", "act": "switch_off", "kind": "eden:floor_lamp", "undo": "switch_on"},
+    {"id": "lamp", "group": "old", "start": [34, 18.8], "find": "lamp", "act": "switch_off", "kind": "eden:floor_lamp", "undo": "switch_on"},
+    {"id": "reading-lamp", "group": "old", "start": [34, 18.8], "find": "reading lamp", "act": "switch_off", "kind": "eden:floor_lamp", "undo": "switch_on"},
     {"id": "radio", "group": "old", "start": [34, 18.8], "find": "radio", "act": "switch_on", "kind": "eden:radio", "undo": "switch_off"},
     {"id": "wireless", "group": "old", "start": [34, 18.8], "find": "wireless", "act": "switch_on", "kind": "eden:radio", "undo": "switch_off"},
     {"id": "music", "group": "old", "start": [34, 18.8], "find": "something to play music", "act": "switch_on", "kind": "eden:radio", "undo": "switch_off"},

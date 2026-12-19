@@ -42,6 +42,7 @@ test('ask: goes down the answer in its own order, and the kind meant is only com
   const r = await ask(seat, q);
   assert.deepEqual([r.shown, r.more, r.rank, r.accepted.place, r.accepted.kind, r.asks, r.errors], [2, 2, 2, 2, 'eden:floor_lamp', 2, { 'no-such-act': 1 }]);
   assert.ok(seat.said.indexOf('act switch_on:n --wait') < seat.said.indexOf('act switch_on:o --wait'));
+  assert.ok(!seat.said.some((w) => w.startsWith('act walk:n')), 'no walk of its own unless the act is out of reach');
   const none = await ask(seatOf([], null), q);
   assert.deepEqual([none.completed, none.accepted, none.rank, none.asks], [false, null, null, 0]);
 });

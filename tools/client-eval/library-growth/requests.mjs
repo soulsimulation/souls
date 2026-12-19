@@ -1,6 +1,7 @@
 // The same requests in the same rooms, with and without a small addition to the library (#8645). One scripted Soul,
 // no mind: for each request it walks to the request's room, looks, asks `find` in the request's words, and goes down
-// the answer in its order: it walks to each thing named and asks for the act the request wants, until one is accepted.
+// the answer in its order: it asks each thing named for the act the request wants (the act walks there itself; one
+// refused as out of reach is asked again after a walk to the thing), until one is accepted. Each start has its own Soul.
 // It never reads which kind is the right one; `kind` in requests.json is only compared with the answer afterwards.
 // So it measures what the world and the client offer and accept, not how a mind would choose.
 //
@@ -43,10 +44,13 @@ export async function ask(seat, q, sweep) {
   const answer = await cli('find', ...q.find.split(' ')), findMs = Date.now() - tf, findBytes = bytes - lookBytes;
   const found = (answer.found ?? []).filter((f) => f.id);
   for (const [i, f] of found.slice(0, TRIED_MOST).entries()) {
-    const walked = judge(await finish(seat, await cli('act', `walk:${f.id}`, '--wait')));
-    if (walked.result !== 'done') { const c = `walk ${walked.code ?? walked.why}`; errors[c] = (errors[c] ?? 0) + 1; }
-    const t = Date.now(), a = await finish(seat, await cli('act', `${q.act}:${f.id}`, '--wait')), v = judge(a);
-    asks++;
+    const t = Date.now(), tryIt = async () => { asks++; return judge(await finish(seat, await cli('act', `${q.act}:${f.id}`, '--wait'))); };
+    let v = await tryIt();
+    if (/^out.of.reach$/.test(v.code ?? '')) {
+      errors[v.code] = (errors[v.code] ?? 0) + 1;
+      await finish(seat, await cli('act', `walk:${f.id}`, '--wait'));
+      v = await tryIt();
+    }
     if (v.result === 'done') { accepted = { place: i + 1, kind: plain(f.kind), name: f.name }; completed = true; actMs = Date.now() - t; id = f.id; break; }
     const code = v.code ?? v.why; errors[code] = (errors[code] ?? 0) + 1;
   }
@@ -57,16 +61,21 @@ export async function ask(seat, q, sweep) {
     accepted, completed, asks, errors, bytes, lookBytes, findBytes, ms, findMs, actMs };
 }
 
+/** The places requests start from: one Soul each, the same in both arms. */
+export const startsOf = (set) => [...new Set(set.requests.map((q) => String(q.start)))];
+
 /** The run: the old requests, then (with the addition) the new ones; and the size of the whole catalog as it is read. */
-export const requesting = (set, { added, sweep }) => async ({ seat, log }) => {
-  const rows = [];
-  for (const q of set.requests.filter((q) => added || q.group !== 'new')) {
-    const r = await ask(seat, q, sweep);
-    rows.push(r);
-    log(`${r.id}: ${r.completed ? `${r.accepted.kind} at ${r.accepted.place} of ${r.shown}` : 'NOT DONE'} ${JSON.stringify(r.errors)} ${r.bytes} B ${r.ms} ms`);
-  }
-  const all = await sweep.catalog(seat);
-  return { rows, catalog: { kinds: all.length, acts: all.reduce((n, k) => n + (k.offers ?? []).length, 0), bytes: size(all) } };
+export const requesting = (set, { added, sweep }) => async ({ seats, log }) => {
+  const wanted = set.requests.filter((q) => added || q.group !== 'new'), rows = new Map();
+  await Promise.all(startsOf(set).map(async (start, i) => {
+    for (const q of wanted.filter((q) => String(q.start) === start)) {
+      const r = await ask(seats[i], q, sweep);
+      rows.set(r.id, r);
+      log(`${r.id}: ${r.completed ? `${r.accepted.kind} at ${r.accepted.place} of ${r.shown}` : 'NOT DONE'} ${JSON.stringify(r.errors)} ${r.bytes} B ${r.ms} ms`);
+    }
+  }));
+  const all = await sweep.catalog(seats[0]);
+  return { rows: wanted.map((q) => rows.get(q.id)), catalog: { kinds: all.length, acts: all.reduce((n, k) => n + (k.offers ?? []).length, 0), bytes: size(all) } };
 };
 
 const median = (v) => { const s = v.filter((x) => x != null).sort((a, b) => a - b); return s.length ? (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2 : null; };
