@@ -2515,7 +2515,7 @@ fn i8380_rows_that_no_longer_go_into_the_field_at_the_commit_are_refused_stale_n
     )
     .expect("the field set to a number");
     // Planned on the version before that change, it is refused by the guard on what it read.
-    let r = w.commit(&a).err().expect("the crate changed since");
+    let r = w.commit(&a).expect_err("the crate changed since");
     assert_eq!(r.name, "edit.stale", "{r:?}");
     // The version comes from the sender. Named as the world's own now, that guard passes, and the rows still do
     // not go into the field.
@@ -2524,8 +2524,7 @@ fn i8380_rows_that_no_longer_go_into_the_field_at_the_commit_are_refused_stale_n
     let state = state_hash(w.live.tree()).expect("a hash");
     let r = w
         .commit(&a)
-        .err()
-        .expect("rows that go into no field of rows commit nothing, by name");
+        .expect_err("rows that go into no field of rows commit nothing, by name");
     assert_eq!((r.name, r.op), ("edit.stale", Some(0)), "{r:?}");
     assert_eq!(w.log_hash(), hash, "nothing logged");
     assert_eq!(
@@ -2553,8 +2552,7 @@ fn i8380_an_edit_planned_on_a_version_ahead_of_the_world_is_refused_by_name() {
     for ahead in [1, 1_000, u64::MAX - w.live.version()] {
         let r = w
             .edit(w.creator(), w.live.version() + ahead, set(5))
-            .err()
-            .expect("planned ahead of the world");
+            .expect_err("planned ahead of the world");
         assert_eq!(r.name, "edit.planned-ahead", "{ahead} ahead: {r:?}");
     }
     assert_eq!(w.log_hash(), hash, "nothing logged");
@@ -2563,7 +2561,7 @@ fn i8380_an_edit_planned_on_a_version_ahead_of_the_world_is_refused_by_name() {
     let mut a = i8380_planned(&mut w, v, set(6)).expect("checked");
     w.edit(w.creator(), v, set(7)).expect("the crate changed");
     a.checked.edit.planned = u64::MAX;
-    let r = w.commit(&a).err().expect("ahead of the world");
+    let r = w.commit(&a).expect_err("ahead of the world");
     assert_eq!(r.name, "edit.planned-ahead", "{r:?}");
     // On the world's own version it commits.
     let v = w.live.version();
@@ -2642,15 +2640,14 @@ fn i8380_a_cells_row_is_added_once_on_the_bytes_it_was_made_on_or_refused_stale(
         .expect("the row changed");
     a.checked.edit.planned = w.live.version();
     let before = field(&w.live);
-    let r = w.commit(&a).err().expect("made on other bytes");
+    let r = w.commit(&a).expect_err("made on other bytes");
     assert_eq!(r.name, "edit.stale", "{r:?}");
     assert_eq!(field(&w.live), before, "nothing added");
     // The same at the check.
     let v = w.live.version();
     let r = w
         .edit(w.creator(), v, op(vec![made.clone()]))
-        .err()
-        .expect("made on other bytes");
+        .expect_err("made on other bytes");
     assert_eq!(r.name, "edit.stale", "{r:?}");
     // On the bytes it was made on it is added once: the field is as the whole row would leave it.
     let made = cells::write(&arr(row(2, 101)), &arr(row(2, 500))).expect("a cells row");
@@ -2666,8 +2663,7 @@ fn i8380_a_cells_row_is_added_once_on_the_bytes_it_was_made_on_or_refused_stale(
     let v = w.live.version();
     let r = w
         .edit(w.creator(), v, op(vec![made.clone()]))
-        .err()
-        .expect("a second time");
+        .expect_err("a second time");
     assert_eq!(r.name, "edit.stale", "{r:?}");
     assert_eq!(field(&w.live), want, "never added twice");
     // A malformed one is refused as rows that go into no field.
@@ -2677,8 +2673,7 @@ fn i8380_a_cells_row_is_added_once_on_the_bytes_it_was_made_on_or_refused_stale(
     m.insert(11, Value::Uint(0));
     let r = w
         .edit(w.creator(), v, op(vec![Value::Map(m.clone())]))
-        .err()
-        .expect("an unknown key");
+        .expect_err("an unknown key");
     assert_eq!(r.name, "edit.rows", "{r:?}");
     // An array with a cells row's values, set as a whole field's row, is that array.
     m.remove(&11);
