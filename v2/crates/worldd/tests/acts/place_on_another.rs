@@ -34,17 +34,12 @@ fn made_up() -> [(&'static str, Json); 6] {
     };
     let sorter = format!(
         r#"{{ "format": "souls-entry/1", "kind": "test:sorter", "owner": "thing",
-      "forms": {{ "sort": {}, "sort_unsaid": {}, "sort_away": {},
-        "sort_out": {} }} }}"#,
+      "forms": {{ "sort": {}, "sort_unsaid": {}, "sort_away": {} }} }}"#,
         sort(&format!(r#""type": "slot", {select}"#)),
         sort(r#""type": "slot""#),
         sort(
             r#""type": "slot", "select": { "of": "free_slots", "kind": "test:locker", "in": "here", "anchor": "me",
         "order": "nearest", "rank": 1 }"#
-        ),
-        sort(
-            r#""type": "slot", "select": { "of": "free_slots", "kind": ["test:cup_rail", "test:tray"], "in": "here",
-        "anchor": "me", "order": "nearest", "rank": 1 }"#
         ),
     );
     // The rail's and the tray's own act, over their own places (`in` `this`).
@@ -107,7 +102,13 @@ fn made_up() -> [(&'static str, Json); 6] {
       "geometry": { "bounds_mm": [100, 20, 60] },
       "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }],
         "steps": [{ "step": "take" }],
-        "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } },
+        "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] },
+        "sort_out": { "who": "anyone", "starts": "act",
+          "takes": { "hook": { "type": "slot", "select": { "of": "free_slots", "kind": ["test:cup_rail", "test:tray"],
+            "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } } },
+          "needs": [{ "need": "held_by_actor" }],
+          "steps": [{ "step": "walk_to", "point": { "arg": "hook" } }, { "step": "put", "slot": { "arg": "hook" } }],
+          "effects": [{ "change": "reparent", "what": "this", "into": { "arg": "hook" }, "event": "sorted" }] } },
       "motion": { "how": "one_hand" }, "loose": { "ever": true } }"#,
             )
             .unwrap(),
@@ -670,9 +671,9 @@ fn i8745_a_thing_somebody_uses_still_takes_what_is_put_on_it() {
 
 /// A place whose kinds do not take the thing is passed over: the put would refuse it (`child-not-admitted`) and, asked
 /// again, be given it again for ever. The nearer place of one tray takes cups alone; the rail, nearer still, has no
-/// other. Left out, the tag goes into the tray's second place. With nothing that takes it, and with the one place that
-/// does taken, the refusal says which of the two it is, and the tag stays in the hand. Each world reads back from its
-/// log by its hash.
+/// other. Left out, by the tag's own act or the tray's, the tag goes into the tray's second place. With nothing that
+/// takes it, and with the one place that does taken, the refusal says which of the two it is, and the tag stays in the
+/// hand. Each world reads back from its log by its hash.
 #[test]
 fn i8745_a_place_that_does_not_take_the_thing_is_passed_over() {
     use replica::hash::state_hash;
@@ -743,7 +744,7 @@ fn i8745_a_place_that_does_not_take_the_thing_is_passed_over() {
     for (n, (form, things, full, then)) in cases.into_iter().enumerate() {
         let on = match (form, &things[0]) {
             ("stow", (_, Change::Create { node, .. })) => *node,
-            _ => sorter(),
+            _ => tag,
         };
         let made = laid_out(false, full, things);
         let mut w = Laid::from(made, Mem::with(Vec::new()));
