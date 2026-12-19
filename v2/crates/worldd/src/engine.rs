@@ -10748,10 +10748,8 @@ mod seated_floor_tests {
         const UP: i64 = 3_000_000;
         let im = import_eden::load(FACTS).unwrap();
         let (tree, upper) = (&im.tree, im.nodes["e_hall/floor-1"]);
-        let kind = tree
-            .node(tree.handle(im.nodes["e_part"]).unwrap())
-            .unwrap()
-            .kind();
+        let part = tree.node(tree.handle(im.nodes["e_part"]).unwrap()).unwrap();
+        let kind = part.kind();
         let load = Load {
             half: Vec3::new(1_000_000, 50_000, 50_000),
             ..Load::board()

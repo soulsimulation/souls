@@ -3696,7 +3696,10 @@ mod on_its_own_floor {
     /// What a step of `carry` to a crew about (x, z) with its feet `y` up answers: nothing, or its refusal's name.
     fn step(carry: &mut Carry, fixed: &Fixed, along: bool, at: [i64; 3]) -> Option<String> {
         let (f, b) = crew(along, at[0], at[1], at[2]);
-        let r = carry.stage(1, f, b, fixed).err().map(|r| r.name.to_string());
+        let r = carry
+            .stage(1, f, b, fixed)
+            .err()
+            .map(|r| r.name.to_string());
         if r.is_none() {
             let node = carry.staged.take().expect("a staged step").node;
             carry.track.push((1, node.0, node.1));
@@ -3792,7 +3795,11 @@ mod on_its_own_floor {
                 (x, y) = (x + 300_000, y + 300_000);
                 let (f, b) = (Vec3::new(x + M, y, 0), Vec3::new(x - M, y - 300_000, 0));
                 let r = carry.stage(1, f, b, &fixed);
-                assert!(r.is_ok(), "climbing, feet {y} up: {:?}", r.err().map(|r| r.name));
+                assert!(
+                    r.is_ok(),
+                    "climbing, feet {y} up: {:?}",
+                    r.err().map(|r| r.name)
+                );
                 let node = carry.staged.take().unwrap().node;
                 carry.track.push((1, node.0, node.1));
             }
@@ -3806,7 +3813,10 @@ mod on_its_own_floor {
         // Over the wall downstairs: clear upstairs.
         let mut over = carry.planning_copy();
         assert_eq!(step(&mut over, &fixed, true, [-1_600_000, UP, -M]), None);
-        assert_eq!(step(&mut over, &fixed, true, [-1_600_000, UP, -3 * M]), None);
+        assert_eq!(
+            step(&mut over, &fixed, true, [-1_600_000, UP, -3 * M]),
+            None
+        );
         assert_eq!(step(&mut over, &fixed, true, [-M, UP, -3 * M]), None);
         // Into the wall upstairs: stopped.
         let mut into = carry.planning_copy();
@@ -3862,14 +3872,21 @@ mod on_its_own_floor {
                         &fixed,
                         |_| BTreeSet::new(),
                         |_, band| {
-                            assert_eq!(band[0], UP, "it would rest on the floor its carriers stand on");
+                            assert_eq!(
+                                band[0], UP,
+                                "it would rest on the floor its carriers stand on"
+                            );
                             true
                         },
                         1_000,
                     )
                     .unwrap();
                 let over: Vec<_> = found.iter().filter(|d| d[0] >= 600_000).collect();
-                assert_eq!(!over.is_empty(), across, "ground {ground}, z {z}: {found:?}");
+                assert_eq!(
+                    !over.is_empty(),
+                    across,
+                    "ground {ground}, z {z}: {found:?}"
+                );
             }
         }
     }
@@ -3944,12 +3961,18 @@ mod on_its_own_floor {
                         heights.push([s.y0 - g, s.y1 - g]);
                     }
                 }
-                assert_eq!((&new.quads, &new.heights), (&quads, &heights), "floor {id:?}");
+                assert_eq!(
+                    (&new.quads, &new.heights),
+                    (&quads, &heights),
+                    "floor {id:?}"
+                );
                 floors += 1;
                 boxes += quads.len();
             }
         }
-        println!("#8766 ground storeys compared: {floors} floors, {boxes} boxes; floors off their origin: {other}");
+        println!(
+            "#8766 ground storeys compared: {floors} floors, {boxes} boxes; floors off their origin: {other}"
+        );
         assert!(floors > 0 && boxes > 0);
     }
 }

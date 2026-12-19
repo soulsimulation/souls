@@ -158,7 +158,8 @@ async fn upstairs_a_crew_carries_a_beam_up_a_stair_through_a_doorway_and_sets_it
     let on = |x: i64, y: i64| point(Vec3::new(x, y * 1000, 0));
 
     // To the beam's ends on the deck, Soul 1 at its east end.
-    a.send("eden:walk", deck, on(-8_500_000 + front, DECK)).await;
+    a.send("eden:walk", deck, on(-8_500_000 + front, DECK))
+        .await;
     b.send("eden:walk", deck, on(-8_500_000 + back, DECK)).await;
     let (wa, wb) = (a.answer().await, b.answer().await);
     wa.expect("Soul 1 walks up onto the deck to the beam's east end");
@@ -185,10 +186,15 @@ async fn upstairs_a_crew_carries_a_beam_up_a_stair_through_a_doorway_and_sets_it
         .expect("lifted from the deck");
 
     // Up the stair, through the doorway upstairs (2 m east) and on to 4.5 m east: over the deck's wall.
-    a.send("eden:walk", upper, on(4_500_000 + front, UPPER)).await;
-    b.send("eden:walk", upper, on(4_500_000 + back, UPPER)).await;
+    a.send("eden:walk", upper, on(4_500_000 + front, UPPER))
+        .await;
+    b.send("eden:walk", upper, on(4_500_000 + back, UPPER))
+        .await;
     let (wa, wb) = (a.answer().await, b.answer().await);
-    println!("upstairs: the walks up answered {wa:?} and {wb:?}; broke off: {:?}", broke(&dir));
+    println!(
+        "upstairs: the walks up answered {wa:?} and {wb:?}; broke off: {:?}",
+        broke(&dir)
+    );
     wa.expect("the front carries it upstairs and through the doorway");
     wb.expect("the back carries it upstairs and through the doorway");
     b.act("carry:set-down", carry, BTreeMap::new())
@@ -202,13 +208,20 @@ async fn upstairs_a_crew_carries_a_beam_up_a_stair_through_a_doorway_and_sets_it
     tokio::time::sleep(Duration::from_millis(500)).await;
     drop(served);
 
-    assert_eq!(broke(&dir), Vec::<String>::new(), "the world never broke it off");
+    assert_eq!(
+        broke(&dir),
+        Vec::<String>::new(),
+        "the world never broke it off"
+    );
     let moved = moves_of(&dir, beam);
     let [lift, down] = &moved[..] else {
         panic!("lifted once and set down once: {moved:?}")
     };
     assert_eq!(lift.frame.node, carry, "lifted into the carry");
-    println!("upstairs: set down at {:?} on {:?}", down.position, down.frame.node);
+    println!(
+        "upstairs: set down at {:?} on {:?}",
+        down.position, down.frame.node
+    );
     assert!(
         down.frame.node == upper || down.frame.node == deck,
         "set down on a floor of the building: {down:?}"
