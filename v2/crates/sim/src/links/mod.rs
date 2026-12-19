@@ -761,6 +761,43 @@ impl Building {
         Building::read_sized(tree, thing, open, HUMAN_RADIUS)
     }
 
+    /// As [`Building::read_sized`], then [`Building::check_room`]: each crossing a whole body has no room on is
+    /// `link-no-room`. No map or town reads a building this way yet (#8412): the campus's first hall would lose
+    /// every way to its upper levels, each of which passes through a partition or a table today.
+    pub fn read_with_room(
+        tree: &Tree,
+        thing: Id,
+        open: Option<Open>,
+        radius: i64,
+    ) -> Result<Building, String> {
+        let mut b = Building::read_sized(tree, thing, open, radius)?;
+        b.check_room(tree, radius)?;
+        Ok(b)
+    }
+
+    /// Refuses each of the building's own stairs, ramps, ladders and steps on whose line a body of `radius` mm, with
+    /// the clearance its floors are cut with, meets one of the building's solids ([`swept`]): `link-no-room`, its
+    /// line emptied as any link's that cannot be crossed. The line is the one the mover follows and the solids are
+    /// in the building's frame with it, so the route that leaves the link out and the move that is refused at it
+    /// read one geometry. Only the building's own solids: what stands beside it on the open ground or on another
+    /// thing is not seen here (#8498). Links joined on later ([`Building::join`]) are not checked.
+    pub fn check_room(&mut self, tree: &Tree, radius: i64) -> Result<(), String> {
+        let th = tree.handle(self.thing).ok_or("no such thing")?;
+        let solids = crate::ground::scene::solids_under(tree, th, th)?;
+        let reach = (radius + MARGIN) * 1000;
+        for l in &mut self.links {
+            let walked = matches!(
+                l.kind,
+                Kind::Stairs | Kind::Ramp | Kind::Ladder | Kind::Step
+            );
+            if walked && l.blocked.is_none() && !swept::clear(&l.line, &solids, reach) {
+                l.blocked = Some("link-no-room");
+                l.line.clear();
+            }
+        }
+        Ok(())
+    }
+
     /// As [`Building::read_on`], for a body of `radius` mm (B12: one cut per size class).
     pub fn read_sized(
         tree: &Tree,

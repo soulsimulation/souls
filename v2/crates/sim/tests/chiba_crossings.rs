@@ -192,6 +192,38 @@ fn chiba_crossings_against_chibas_solids() {
     println!("{steps} steps, {steps_met} of them meeting a solid (printed above); the rest clear");
     assert_eq!(steps_met, 0, "every step of Chiba keeps a body's room");
 
+    // Read with the room check (no town reads it so yet), exactly the first upper level's five approaches are
+    // refused, and every flight above them is kept.
+    let roomy =
+        sim::links::Building::read_with_room(&t.tree, thing, None, sim::ground::HUMAN_RADIUS)
+            .expect("Chiba reads");
+    let no_room: Vec<usize> = links
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| {
+            roomy
+                .link(l.id)
+                .is_some_and(|r| r.blocked == Some("link-no-room"))
+        })
+        .map(|(n, _)| n)
+        .collect();
+    println!("read with the room check: no room on {no_room:?}");
+    for n in &no_room {
+        let l = &links[*n];
+        let levels: Vec<i64> = l
+            .ends
+            .iter()
+            .flatten()
+            .filter_map(|e| level.get(&e.floor).copied())
+            .collect();
+        assert_eq!(
+            (l.kind, levels),
+            (Kind::Stairs, vec![0, 1]),
+            "#{n} is an approach to the first upper level"
+        );
+    }
+    assert_eq!(no_room.len(), 5, "all five approaches that have ends");
+
     // 2. The movement: a standard body walked by the runner between standing points, sampled every tick.
     let f0 = floors[&0];
     let f1 = floors[&1];
