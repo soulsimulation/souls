@@ -478,121 +478,138 @@ fn a_carried_chair_and_a_pushed_table_are_sat_on_and_left_where_they_now_stand()
         "the table starts outside"
     );
 
-    let served = serve(&dir);
-    let mut a = connect(&dir, 1, 0, lineage);
-    a.act(JOIN, None, BTreeMap::new())
-        .expect("born by the entry");
-    let mut b = connect(&dir, 2, 0, lineage);
-    b.act(JOIN, None, BTreeMap::new())
-        .expect("born by the entry");
-    let born = bodies(&dir);
-    assert_eq!(born.len(), 2, "two bodies");
-    let (me, other) = (born[0], born[1]);
+    // The scenario, played to its end or to its first act that is not answered as it should be: the check below reads
+    // the log either way, so a world that moves a body at once is told by its rows, whatever its receipts said.
+    let souls = std::cell::Cell::new(None);
+    let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let served = serve(&dir);
+        let mut a = connect(&dir, 1, 0, lineage);
+        a.act(JOIN, None, BTreeMap::new())
+            .expect("born by the entry");
+        let mut b = connect(&dir, 2, 0, lineage);
+        b.act(JOIN, None, BTreeMap::new())
+            .expect("born by the entry");
+        let born = bodies(&dir);
+        assert_eq!(born.len(), 2, "two bodies");
+        let (me, other) = (born[0], born[1]);
+        souls.set(Some((me, other)));
 
-    // Carried: into the hall with free hands (its door opens), out, and in again with the chair.
-    a.walk(mark_chair);
-    a.walk(chair);
-    a.done("eden:pick_up", me, thing_arg(chair));
-    assert_eq!(placed(&dir, chair).0, me, "in the body's hands");
-    a.walk(mark_chair);
-    // A failed placement: `on` needs an anchor. Refused, the chair still held.
-    let failed = a.act("hands:set-down", Some(chair), word("on"));
-    assert!(failed.is_err(), "a set-down on nothing: {failed:?}");
-    assert_eq!(placed(&dir, chair).0, me, "still in the body's hands");
-    a.done("hands:set-down", chair, word("here"));
-    let (parent, chair_at) = now(chair);
-    println!("the chair: on {parent:?} (the hall's floor {hall:?}) at {chair_at:?}");
-    assert!(
-        parent != ground && in_hall(chair_at),
-        "set down in the hall: on {parent:?} at {chair_at:?}"
-    );
-    assert!(
-        flat(chair_at, start(chair)) > 10_000_000,
-        "more than 10 m from where it stood"
-    );
-    a.form("sit", chair);
-    a.form("stand", me);
+        // Carried: into the hall with free hands (its door opens), out, and in again with the chair.
+        a.walk(mark_chair);
+        a.walk(chair);
+        a.done("eden:pick_up", me, thing_arg(chair));
+        assert_eq!(placed(&dir, chair).0, me, "in the body's hands");
+        a.walk(mark_chair);
+        // A failed placement: `on` needs an anchor. Refused, the chair still held.
+        let failed = a.act("hands:set-down", Some(chair), word("on"));
+        assert!(failed.is_err(), "a set-down on nothing: {failed:?}");
+        assert_eq!(placed(&dir, chair).0, me, "still in the body's hands");
+        a.done("hands:set-down", chair, word("here"));
+        let (parent, chair_at) = now(chair);
+        println!("the chair: on {parent:?} (the hall's floor {hall:?}) at {chair_at:?}");
+        assert!(
+            parent != ground && in_hall(chair_at),
+            "set down in the hall: on {parent:?} at {chair_at:?}"
+        );
+        assert!(
+            flat(chair_at, start(chair)) > 10_000_000,
+            "more than 10 m from where it stood"
+        );
+        a.form("sit", chair);
+        a.form("stand", me);
 
-    // Another body: the first Soul steps away from the chair's stand point; the second sits on the chair where it now
-    // stands, and rises there.
-    a.walk(mark_table);
-    b.form("sit", chair);
-    b.form("stand", other);
-    assert_eq!(now(chair), (parent, chair_at), "left where it is");
-    // Out of the first Soul's way: onto the square, west of everything the first Soul goes to.
-    let int =
-        |v: i64| u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint);
-    let aside = Value::Array(vec![int(-14_000_000), int(0), int(24_000_000)]);
-    b.done("eden:walk", ground, BTreeMap::from([(1, aside)]));
+        // Another body: the first Soul steps away from the chair's stand point; the second sits on the chair where it now
+        // stands, and rises there.
+        a.walk(mark_table);
+        b.form("sit", chair);
+        b.form("stand", other);
+        assert_eq!(now(chair), (parent, chair_at), "left where it is");
+        // Out of the first Soul's way: onto the square, west of everything the first Soul goes to.
+        let int = |v: i64| {
+            u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
+        };
+        let aside = Value::Array(vec![int(-14_000_000), int(0), int(24_000_000)]);
+        b.done("eden:walk", ground, BTreeMap::from([(1, aside)]));
 
-    // Pushed: the card table, into the other half of the foyer.
-    a.walk(table);
-    a.done("eden:push", me, thing_arg(table));
-    assert_eq!(placed(&dir, table).0, me, "held to push");
-    a.walk(mark_table);
-    a.done("hands:set-down", table, word("here"));
-    let (table_on, table_at) = now(table);
-    println!("the table: on {table_on:?} at {table_at:?}");
-    assert!(
-        table_on != ground && in_hall(table_at),
-        "set down in the hall: on {table_on:?} at {table_at:?}"
-    );
-    a.form("sit_in", table);
-    a.form("leave", table);
+        // Pushed: the card table, into the other half of the foyer.
+        a.walk(table);
+        a.done("eden:push", me, thing_arg(table));
+        assert_eq!(placed(&dir, table).0, me, "held to push");
+        a.walk(mark_table);
+        a.done("hands:set-down", table, word("here"));
+        let (table_on, table_at) = now(table);
+        println!("the table: on {table_on:?} at {table_at:?}");
+        assert!(
+            table_on != ground && in_hall(table_at),
+            "set down in the hall: on {table_on:?} at {table_at:?}"
+        );
+        a.form("sit_in", table);
+        a.form("leave", table);
 
-    // Not moved: the bench on the square.
-    a.form("sit", bench);
-    a.form("stand", me);
+        // Not moved: the bench on the square.
+        a.form("sit", bench);
+        a.form("stand", me);
 
-    // Opened again: the same from the log.
-    let (seq, lineage) = (a.2, a.3);
-    drop(a);
-    drop(b);
-    drop(served);
-    let served = serve(&dir);
-    let mut a = connect(&dir, 1, seq, lineage);
-    assert_eq!(now(chair), (parent, chair_at), "kept over the restart");
-    assert_eq!(now(table), (table_on, table_at), "kept over the restart");
-    a.form("sit", chair);
-    a.form("stand", me);
-    a.form("sit_in", table);
-    a.form("leave", table);
-    drop(a);
-    drop(served);
+        // Opened again: the same from the log.
+        let (seq, lineage) = (a.2, a.3);
+        drop(a);
+        drop(b);
+        drop(served);
+        let served = serve(&dir);
+        let mut a = connect(&dir, 1, seq, lineage);
+        assert_eq!(now(chair), (parent, chair_at), "kept over the restart");
+        assert_eq!(now(table), (table_on, table_at), "kept over the restart");
+        a.form("sit", chair);
+        a.form("stand", me);
+        a.form("sit_in", table);
+        a.form("leave", table);
+        drop(a);
+        drop(served);
+    }));
 
-    // The check: every row of both bodies, in the world's frame.
-    let things = BTreeMap::from([(chair, chair_at), (table, table_at), (bench, start(bench))]);
+    // The check: every row of both bodies, in the world's frame. A thing still in a body's hands has no place here.
+    let (me, other) = souls.get().expect("both Souls were born");
+    let mut things = BTreeMap::from([(bench, start(bench))]);
+    for thing in [chair, table] {
+        let (parent, at) = placed(&dir, thing);
+        if let Some(at) = in_world(&im.tree, parent, at) {
+            things.insert(thing, at);
+        }
+    }
     let mut all = Vec::new();
+    let mut seated = Vec::new();
     for (who, body) in [("the first Soul", me), ("the second Soul", other)] {
         let rows = rows(&dir, &im.tree, &things, body);
         let (found, longest) = jumps(&rows);
+        let sat = [chair, table, bench].map(|t| seated_rows(&rows, t));
         println!(
             "{who}: {} rows; in the chair {}, at the table {}, on the bench {}; longest step in one tick {:.3} m; \
              jumps {}",
             rows.len(),
-            seated_rows(&rows, chair),
-            seated_rows(&rows, table),
-            seated_rows(&rows, bench),
+            sat[0],
+            sat[1],
+            sat[2],
             longest as f64 / 1e6,
             found.len()
         );
         for j in &found {
             println!("  {who}: {j}");
         }
-        if who == "the first Soul" {
-            // The check sees what it judges: the body was in each place.
-            for (name, thing) in [("chair", chair), ("table", table), ("bench", bench)] {
-                assert!(seated_rows(&rows, thing) > 0, "no row in the {name}");
-            }
-        } else {
-            assert!(seated_rows(&rows, chair) > 0, "no row in the chair");
-        }
+        seated.push(sat);
         all.extend(found.into_iter().map(|j| format!("{who}: {j}")));
     }
     assert!(
         all.is_empty(),
         "bodies changed place without the way between:\n{}",
         all.join("\n")
+    );
+    if let Err(stopped) = played {
+        std::panic::resume_unwind(stopped);
+    }
+    // The check saw what it judges: the first body was in each place, the second in the chair.
+    assert!(
+        seated[0].iter().all(|n| *n > 0) && seated[1][0] > 0,
+        "rows in each place: {seated:?}"
     );
     let _ = std::fs::remove_dir_all(&tmp);
 }
