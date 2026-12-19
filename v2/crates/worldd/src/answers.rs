@@ -3461,6 +3461,12 @@ impl Clock {
                 }
             }
         }
+        // #8719: a line said to what is no body is refused before its words are kept too, by one name whatever it is.
+        if let Err(reason) = words::to_a_body(self.replica.tree(), form, &intent) {
+            let reason = if unnamed { TEXT_NOT_A_NAME } else { reason };
+            let a = self.refusal(actor, sequence, reason);
+            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+        }
         let mut kept = Vec::new();
         // #8271: a check-only edit writes nothing, so it keeps no words: one that carries some is refused by name.
         if check && has_words(&value) {

@@ -11,6 +11,10 @@
 //! - **Hearers resolved at write.** Field 3 lists the hearing Souls (their bodies, which name them by `souls:body-of`;
 //!   never an account), in id order, worked out by the world when it writes the entry. A replay and every view read
 //!   this list; nothing works hearers out again when read.
+//! - **The Soul it was said to** (#8719): a line said aloud to a named Soul carries that Soul's body as field 5, a
+//!   fact the world records when it writes the entry ([`TO`], [`addressee`]), so a replay and every view read the
+//!   same addressee. A record with no field 5 (every one written before) names no one. [`Said`] does not hold it: the
+//!   view tier reads it from the event beside the record.
 //! - **Its length in time** comes from its words at [`RATE`] characters a second, at least [`SHORTEST`]: one timer.
 //! - **Heard, as a Soul's view stream carries it** (C6, #3390): the view tier addresses an utterance to each
 //!   subscription that follows one of its hearers, as R4's item `{1: 9, 2: entry, 3: words}`, the words read from
@@ -41,6 +45,18 @@ pub const SAID: &str = "souls:said";
 pub const RATE: u64 = 15;
 /// The shortest an utterance lasts, µs.
 pub const SHORTEST: Micros = 500_000;
+/// The said event's field naming the body a line was said to (#8719); left out when it names no one.
+pub const TO: u64 = 5;
+
+/// The body a said event's line was said to (field [`TO`]), if it names one.
+pub fn addressee(ev: &Event) -> Option<Id> {
+    read_id(ev.fields.get(&TO)?).ok()
+}
+
+/// `ev`, a said event, naming `to` as the body its line was said to.
+pub fn address(ev: &mut Event, to: Id) {
+    ev.fields.insert(TO, to.to_value());
+}
 
 /// How long `words` take to say: their characters at [`RATE`] a second, at least [`SHORTEST`].
 pub fn length_of(words: &str) -> Micros {
@@ -201,6 +217,9 @@ pub const HEARD_WORDS: u64 = 3;
 /// The field of the speaker's own copy of its utterance that counts the others who heard it (#5880), so an agent can
 /// tell that a line reached no one.
 pub const HEARD_BY: u64 = 4;
+/// The field of the speaker's own copy of a line said to a named Soul ([`addressee`]) that tells whether that Soul
+/// heard it (#8719): 1 when it did, 0 when it did not (out of reach, or gone).
+pub const HEARD_TO: u64 = 5;
 
 /// An utterance as a Soul's view stream hands it on: who said it, when, to which audience, and its words when the
 /// subscriber may read them.
@@ -215,6 +234,32 @@ pub struct Heard {
     pub words: Option<Vec<u8>>,
     /// On the speaker's own copy, how many others heard it ([`HEARD_BY`]); none on a hearer's copy.
     pub heard_by: Option<u64>,
+    /// On the speaker's own copy of a line said to a named Soul, whether that Soul heard it ([`HEARD_TO`]).
+    pub heard_to: Option<bool>,
+}
+
+impl Heard {
+    /// The line the wire code's `wireHeard` gives a client: `heard <sequence> <world µs> <speaker id> <audience id or ->
+    /// <words hex or ->`, and on a speaker's own copy that tells it ([`HEARD_TO`]) one more field, `1` or `0`.
+    pub fn line(&self) -> String {
+        let text = |id: Id| {
+            let scope = crate::encode::to_hex(&id.scope().0);
+            format!("{scope}-{}", id.counter())
+        };
+        let audience = match self.said.audience {
+            Audience::Everyone => "-".to_owned(),
+            Audience::Of(a) => text(a),
+        };
+        let words = self.words.as_deref().map(crate::encode::to_hex);
+        let heard_to = self.heard_to.map_or("", |h| if h { " 1" } else { " 0" });
+        format!(
+            "heard {} {} {} {audience} {}{heard_to}",
+            self.sequence,
+            self.at,
+            text(self.speaker),
+            words.as_deref().unwrap_or("-")
+        )
+    }
 }
 
 fn unread(e: impl std::fmt::Display) -> Refusal {
@@ -253,6 +298,10 @@ pub fn heard(item: &[u8]) -> R<Option<Heard>> {
         Some(Value::Uint(n)) => Some(n),
         _ => None,
     };
+    let heard_to = match m.remove(&HEARD_TO) {
+        Some(Value::Uint(n)) => Some(n == 1),
+        _ => None,
+    };
     Ok(Some(Heard {
         sequence: e.envelope.sequence,
         at: e.envelope.at,
@@ -260,5 +309,6 @@ pub fn heard(item: &[u8]) -> R<Option<Heard>> {
         said,
         words,
         heard_by,
+        heard_to,
     }))
 }
