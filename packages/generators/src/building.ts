@@ -85,6 +85,7 @@ export function buildingLayout(params: Record<string, unknown>, args: Record<str
   if (!args.bareDoors) for (const e of plan.ext) delete e.leaf;
   // #2434 (doorThings 2): every doorway takes a real door, so inside doorways are made as wide as an outside one
   if (args.doorThings === 2) plan.minDoorW = FITTED_MIN_W;
+  if (Number(args.stairTurn) > 0) plan.stairTurn = Math.min(0.6, Number(args.stairTurn));
   const L = realize(plan);
   // #2383 a door-fitted revision (make.args.doorThings): every ground-floor doorway is bare, and a real door thing set in
   // it (buildingDoorFits) is the door. A doorway narrower than FITTED_MIN_W is widened to it, so the door's frame stands

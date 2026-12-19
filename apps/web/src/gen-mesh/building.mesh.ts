@@ -167,7 +167,9 @@ export function buildingJob(ctx: Pick<MeshCtx, 'def' | 'params' | 'args'>, L: Bu
   const plan = legacyParams.plan as Record<string, unknown> | undefined;
   if (plan && typeof plan === 'object' && ('size' in plan || 'landing' in plan)) { const { size: _size, landing: _landing, ...rest } = plan; legacyParams.plan = rest as Value; }
   const look = (buildingLooks as Record<string, string>)[ctx.def.hash] ?? ctx.def.hash;
-  const seed = hashStr(`${look}|${JSON.stringify(legacyParams)}|${paint}|${JSON.stringify(ctx.args)}`);
+  // Nor may where a stair's line turns (args.stairTurn, #8772): it moves nothing that is drawn.
+  const { stairTurn: _turn, ...legacyArgs } = ctx.args as Record<string, unknown>;
+  const seed = hashStr(`${look}|${JSON.stringify(legacyParams)}|${paint}|${JSON.stringify(legacyArgs)}`);
   // Keep the library's original sill palette at its preset trim (drawBuilding)
   const presetTrim = (ctx.def.params.trim as { default?: unknown } | undefined)?.default ?? '#6b4a2b';
   return { L, params: ctx.params as Record<string, Value>, presetTrim, paint, seed };
