@@ -392,7 +392,7 @@ fn i8726_a_sitter_moved_with_its_thing_rises_where_the_thing_now_is() {
     w.run(contact + 1);
     let p = stepped_off(&mut w, b, contact).position;
     let off = (p.x - moved.point.x).abs().max((p.z - moved.point.z).abs());
-    assert!(off < 1_000_000, "{off} µm from the seat it rose from");
+    assert!(off < 1_000_000, "{off} µm from the thing it rose from");
     assert_eq!(w.slots.holder(w.chair), None);
 }
 

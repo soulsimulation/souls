@@ -10666,19 +10666,14 @@ mod joint_tests {
             .and_then(|h| town.tree.node(h))
             .expect("a thing on the ground")
             .id();
-        let chair = replica::encode::decode(
-            &replica::effects::fixture_bytes(include_str!(
-                "../../replica/fixtures/seats/chair.diag"
-            ))
-            .unwrap(),
-        )
-        .unwrap()
-        .value;
+        const CHAIR: &str = include_str!("../../replica/fixtures/seats/chair.diag");
+        let chair = replica::effects::fixture_bytes(CHAIR).unwrap();
+        let chair = replica::encode::decode(&chair).unwrap().value;
         let mut slots = Slots::new();
         slots
             .add(sim::slots::PlaceAt {
                 thing,
-                place: replica::moves::Place::from_value(&chair).expect("a seat"),
+                place: replica::moves::Place::from_value(&chair).expect("reads"),
                 point: Vec3::new(-36_000_000, 450_000, 30_000_000),
                 facing: replica::pose::Quat::IDENTITY,
                 floor: ground,

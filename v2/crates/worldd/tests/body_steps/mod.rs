@@ -54,8 +54,11 @@ pub struct Row {
 /// one of `things`, that thing's point at that row (the log's moves of it up to then; while another body holds it,
 /// where that body is). So a body in a thing that is moved with it goes where the thing goes, and one sat in a thing
 /// before it was moved is where the thing was. A row in any other frame fails the test.
+///
+/// A body in a place writes no row of its own while its thing is moved, so a row is added wherever its thing then is:
+/// a body carried off in its thing and then put back where the thing had stood is a step as long as the carry.
 pub fn rows(dir: &Path, tree: &Tree, things: &[Id], body: Id) -> Vec<Row> {
-    let mut out = Vec::new();
+    let mut out: Vec<Row> = Vec::new();
     let mut placed: BTreeMap<Id, (Id, Vec3)> = BTreeMap::new();
     let mut walkers: BTreeMap<Id, Vec3> = BTreeMap::new();
     for p in parts(dir) {
@@ -82,6 +85,28 @@ pub fn rows(dir: &Path, tree: &Tree, things: &[Id], body: Id) -> Vec<Row> {
         let Some(Value::Uint(tick)) = p.rest.get(&answers::TICK) else {
             continue;
         };
+        let place = |walkers: &BTreeMap<Id, Vec3>, (parent, own): &(Id, Vec3)| {
+            let held = walkers.get(parent).copied();
+            held.or_else(|| in_world(tree, *parent, *own))
+                .unwrap_or_else(|| panic!("tick {tick}: a thing on a node not known"))
+        };
+        if let Some(Row {
+            at,
+            seat: Some(thing),
+            ..
+        }) = out.last()
+        {
+            let (was, thing) = (*at, *thing);
+            let at = place(&walkers, &placed[&thing]);
+            if at != was {
+                walkers.insert(body, at);
+                out.push(Row {
+                    tick: *tick,
+                    at,
+                    seat: Some(thing),
+                });
+            }
+        }
         let Some(Value::Array(list)) = p.rest.get(&answers::BODIES) else {
             continue;
         };
@@ -89,14 +114,7 @@ pub fn rows(dir: &Path, tree: &Tree, things: &[Id], body: Id) -> Vec<Row> {
             let (id, pose, _): (Id, Pose, _) =
                 worldd::bodies::read_row(v).expect("a body's row reads");
             let (at, seat) = match placed.get(&pose.frame.node) {
-                Some((parent, own)) => (
-                    walkers
-                        .get(parent)
-                        .copied()
-                        .or_else(|| in_world(tree, *parent, *own))
-                        .unwrap_or_else(|| panic!("tick {tick}: a thing on a node not known")),
-                    Some(pose.frame.node),
-                ),
+                Some(on) => (place(&walkers, on), Some(pose.frame.node)),
                 None => (
                     in_world(tree, pose.frame.node, pose.position).unwrap_or_else(|| {
                         panic!("tick {tick}: a row in a frame the test does not know")

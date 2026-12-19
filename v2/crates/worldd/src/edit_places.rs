@@ -1456,8 +1456,15 @@ mod tests {
                         .unwrap(),
                     );
                     a.push(on_ground("chair-still", "chair", [-10_000, 10_000], ""));
-                    // It gives its slot no point, as a hand and a crew's frame give none.
+                    // Its kind admits a thing in the slot (the other table's row says so), and it gives the slot no
+                    // point, as a hand and a crew's frame give none.
                     a.push(on_ground("table", "table", [10_000, 10_000], ""));
+                    a.push(on_ground(
+                        "table-other",
+                        "table",
+                        [14_000, 10_000],
+                        r#","slots":[{"n":1,"id":"top","kind":"surface","at":[0,750,0],"yaw":0,"capacity":4}]"#,
+                    ));
                     a.push(
                         json::parse(
                             r#"{"id":"chair-held","def":"core-chair@1","ref":"core-chair@1","parent":"table",
