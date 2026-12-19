@@ -125,7 +125,8 @@ carry the same place at least every 200 ms, as a walk's do. A restart reads no r
 its last row off the link has it.
 
 A part with someone on its floor cannot be taken out of its bay (`part.stood-on`), and nor can a part under it
-(`support.none`). The rows are in the kind's hash (section 7's keys 4 to 6).
+(`support.none`). Nor is any other thing taken while a body stands on a floor of it, lying loose on the ground or
+not (`thing-stood-on`, #8774). Each refusal says who is on what, naming only a body everyone may see, and the next step. The rows are in the kind's hash (section 7's keys 4 to 6).
 
 `howtos` declares recipe metadata: a text key and an ordered chain of this kind's forms. A step may give the values its
 act is sent with, `{"form": "move_white", "args": {"from": 12, "to": 28, "promotion": 0}}`: a count or duration the form

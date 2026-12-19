@@ -36,7 +36,7 @@
 //!   `support.none` (the part, and what it would hang by), each part named by its kind's name and id, each brace by its
 //!   entry's name. The verdict is computed each time, never stored.
 //! - **Nothing leaves with someone on it** (racks T6, T9): a part taken out of its assembly, or removed from it, while
-//!   anything is on it is refused `part.stood-on`, naming what is on it and the part. On it: a child of the part that
+//!   anything is on it is refused `part.stood-on`, naming what is on it (by [`named`]) and the part. On it: a child of the part that
 //!   is not a crew holding it (a body in a standing place the part gives, a thing in its slot), and whoever or
 //!   whatever is on a floor the part holds (a body standing on a seated sheet; a floor's rooms, windows and places
 //!   are the floor's own). What leaves in the same change does not count. With `support.none` under it, nobody is
