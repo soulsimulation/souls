@@ -17,5 +17,7 @@ $L/sweep-branch.bin --nocapture > $L/sweep-branch.txt 2>&1 &
 wait; cd ../../..
 for k in branch main; do echo "== side $k"; tail -25 $L/side-$k.txt | cut -c1-420; done
 for k in branch main; do echo "== sweep $k"; grep -E "^SWEEP|test result|panicked" $L/sweep-$k.txt; grep -E "^BAD|^   " $L/sweep-$k.txt | cut -c1-250 | head -70; done
-echo "== worlds"; bash v2/crates/worldd/tests/probe_dump.sh branch | tail -12; (cd $L; diff -r places-base places-branch | cut -c1-900 | head -40)
+bash v2/crates/worldd/tests/probe_dump.sh branch > $L/worlds.txt 2>&1 & w=$!
+echo "== clippy"; (cd v2; cargo clippy -p worldd --lib --test stand_side --locked -- -D warnings 2>&1 | grep -E "^(error|warning)|Finished" -A9 | head -60)
+wait $w; echo "== worlds"; tail -12 $L/worlds.txt; (cd $L; diff -r places-base places-branch | cut -c1-900 | head -40)
 echo "== suites"; (cd v2; cargo test -p worldd --lib places 2>&1 | grep -E "^test |test result|panicked"; cargo test -p worldd --no-fail-fast --test pockets --test no_reach --test class_seats --test restart_places --test resting_slots --test moved_places 2>&1 | grep -E "^test |test result|panicked|Running" | cut -c1-200)

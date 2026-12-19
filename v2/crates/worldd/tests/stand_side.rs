@@ -168,7 +168,7 @@ fn judged(kind: &str, site: Site) -> (Vec<String>, Vec<PlaceAt>) {
 
 /// Every case, each in its own world, a few at a time.
 pub fn all(cases: &[(&'static str, Site)]) -> Vec<(Vec<String>, Vec<PlaceAt>)> {
-    let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(12));
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(6));
     let mut out = Vec::new();
     for part in cases.chunks(threads) {
         std::thread::scope(|s| {

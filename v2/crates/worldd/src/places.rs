@@ -261,7 +261,8 @@ pub fn stand_clear(
     };
     // By a doorway, the point stays on the thing's own side of it (#8754).
     let side = OwnSide::new(view, buildings, ground, place, floor_y);
-    let by_doorway = passage(stand) || side.across(stand) || clear.is_some_and(|c| side.across(c));
+    let by_doorway = side.reaches(stand)
+        && (passage(stand) || side.across(stand) || clear.is_some_and(|c| side.across(c)));
     let clear = match clear {
         Some(c) if !side.across(c) => Some(c),
         c if by_doorway => side.clear(view, stand, &passage).or(c),
@@ -379,6 +380,13 @@ impl<'a> OwnSide<'a> {
             at,
             doorways,
         }
+    }
+
+    /// Whether a doorway is near and the stand point `stand` is within a form's reach of its slot: one authored farther
+    /// out is no step from its seat, so ground round the seat does not stand in for it.
+    fn reaches(&self, stand: Vec3) -> bool {
+        !self.doorways.is_empty()
+            && sim::spots::flat(stand, self.slot) <= skills::form_runner::REACH
     }
 
     /// Whether `p` lies past a doorway from the thing: the straight way between them goes through the doorway, or
