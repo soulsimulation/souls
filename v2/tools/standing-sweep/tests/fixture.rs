@@ -179,10 +179,19 @@ fn a_class_with_no_floor_takes_neither_place() {
     assert_eq!(row("lectern-hemmed ").classes, hemmed, "{r:?}");
     let none: Vec<&str> = r.none_take().map(|w| w.thing.as_str()).collect();
     let some: Vec<&str> = r.some_take().map(|w| w.thing.as_str()).collect();
-    assert!(none.len() == 1 && none[0].starts_with("lectern-hemmed "), "{none:?}");
-    assert!(some.len() == 1 && some[0].starts_with("lectern-open "), "{some:?}");
+    assert!(
+        none.len() == 1 && none[0].starts_with("lectern-hemmed "),
+        "{none:?}"
+    );
+    assert!(
+        some.len() == 1 && some[0].starts_with("lectern-open "),
+        "{some:?}"
+    );
     let report = json::parse(&r.to_json()).unwrap();
-    let giant = report.get("classes").and_then(|c| c.get(giant.name())).unwrap();
+    let giant = report
+        .get("classes")
+        .and_then(|c| c.get(giant.name()))
+        .unwrap();
     assert_eq!(giant.get("takes"), Some(&Json::Int(0)));
     assert_eq!(giant.get("noFloor"), Some(&Json::Int(2)));
 }
