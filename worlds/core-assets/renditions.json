@@ -7,6 +7,12 @@
    "bytes": 6104,
    "source": "worlds/core-assets/mars/bus-seat.glb"
   },
+  "06f3c2538553c1262646a1707908d6f2c0ed0d9899bd47862e641a8771699558": {
+   "sha": "bc7598c3d0efd2edd6af9172ea42bc74bf0cc80c522d9861381337d369fa80a2",
+   "path": "worlds/core-assets/renditions/bc7598c3d0efd2edd6af9172ea42bc74bf0cc80c522d9861381337d369fa80a2.glb",
+   "bytes": 765832,
+   "source": "worlds/core-assets/mars-fidelity/chiba-2.glb"
+  },
   "082482e2c6a81745d90a7044e6058da0e026d380f46575455766d14446c7c354": {
    "sha": "779514127d8991df107da6508974819b74ee9cf8e73823f27b0f04654b9950c5",
    "path": "worlds/core-assets/renditions/779514127d8991df107da6508974819b74ee9cf8e73823f27b0f04654b9950c5.glb",
