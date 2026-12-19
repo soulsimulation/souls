@@ -158,8 +158,8 @@ export function stepsMarkdown(rows) {
   const cell = (s) => String(s ?? '').replace(/\|/g, '/').replace(/\s+/g, ' ').slice(0, 140);
   const lines = ['| # | Phase | Who | Sent | Answer | Public stream |', '| --- | --- | --- | --- | --- | --- |'];
   for (const r of rows) {
-    const checks = (r.checks ?? []).map((c) => `${c.pass ? 'ok' : 'FAIL'} ${c.name}${c.detail ? `: ${c.detail}` : ''}`).join('; '), late = r.late_ms > LATE_MS ? `picture late by ${round(r.late_ms / 1000)} s; ` : '';
-    lines.push(`| ${r.n} | ${cell(r.phase)} | ${cell(r.who)} | \`${cell(r.words.join(' '))}\` | ${failed(r) ? '**' : ''}${cell(r.outcome)}${failed(r) ? `** (${classify(r)})` : ''} | ${cell(late + (checks || (r.note ?? '')))} |`);
+    const checks = (r.checks ?? []).map((c) => `${c.pass ? 'ok' : 'FAIL'} ${c.name}${c.detail ? `: ${c.detail}` : ''}`).join('; '), late = r.late_ms > LATE_MS ? `picture late by ${round(r.late_ms / 1000)} s` : '';
+    lines.push(`| ${r.n} | ${cell(r.phase)} | ${cell(r.who)} | \`${cell(r.words.join(' '))}\` | ${failed(r) ? '**' : ''}${cell(r.outcome)}${failed(r) ? `** (${classify(r)})` : ''} | ${cell([late, checks || r.note].filter(Boolean).join('; '))} |`);
   }
   return lines.join('\n') + '\n';
 }

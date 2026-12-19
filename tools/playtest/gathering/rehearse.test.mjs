@@ -106,7 +106,7 @@ test('a late picture is counted apart and is no failure', () => {
   const rows = [row({ late_ms: 300 }), row({ n: 2, late_ms: 14_260 }), row({ n: 3, outcome: 'refused:x', late_ms: 5_000 })], s = summarise(rows);
   assert.deepEqual(s.late, [{ n: 2, s: 14.3 }, { n: 3, s: 5 }]);
   assert.equal(s.failed, 1);
-  assert.match(stepsMarkdown(rows), /\| picture late by 14\.3 s; \|/);
+  assert.match(stepsMarkdown(rows), /\| picture late by 14\.3 s \|/);
 });
 
 test('the scenario is one intention, five scripted Souls and no new construction', () => {
