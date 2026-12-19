@@ -278,6 +278,8 @@ type View = {
   heldArmOrigin?:HeldArmOrigin;
   heldArmKnown?:boolean;
   heldArmCache?:Map<string,DrawnOrigin>;
+  /** #8653: a held thing had no picture when this frame's pose was made (`heldAgain`). */
+  heldRefused?:boolean;
   instrument?:string;
   game?:RecordedGame;
   gameTick?:number;
@@ -2119,8 +2121,18 @@ export class HumanViews {
     return { shHalf: d.shHalf, ...(p ? { meetUp: (shoulder(p) - shoulder(d)) / 2 } : {}) };
   }
 
+  /** #8653: asks once more, in the same frame, for what a hand holds and got no picture of. The page poses the people before
+   *  its world layer gives up the copy it drew at the place, and while that is there no second is made: at every take the
+   *  thing was in neither for a frame. Called once the layer is brought up to the frame; the pose is as it was. */
+  heldAgain() {
+    for (const v of this.views.values()) if (v.heldRefused && this.prepareHeld(v,false)) {
+      this.drawHeld(v);
+      for (const item of this.heldPictures.get(v.rig.holder.name)?.values() ?? []) item.picture.object.visible = v.rig.holder.visible;
+    }
+  }
+
   private prepareHeld(v: View, blocked: boolean): boolean {
-    const id = v.rig.holder.name;
+    const id = v.rig.holder.name; v.heldRefused = false;
     if (blocked || !this.heldPictureFactory) { this.clearHeldPictures(id); return false; }
     const projections = heldProjections(v.heldEntries, v.nativeHands);
     if (!projections.length) { this.clearHeldPictures(id); return false; }
@@ -2134,7 +2146,7 @@ export class HumanViews {
         current?.picture.dispose(); pictures.delete(entry.id);
         const picture = this.heldPictureFactory!(entry);
         if (picture) { this.group.add(picture.object); current = {key,picture,hand}; pictures.set(entry.id,current); }
-        else current = undefined;
+        else { current = undefined; v.heldRefused = true; }
       }
       if (current) { if (current.hand !== hand) v.carrySince = undefined; current.hand = hand; kept.add(entry.id); }
     }

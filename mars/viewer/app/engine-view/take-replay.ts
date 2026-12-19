@@ -291,6 +291,8 @@ export class TakePeople {
   activityAgeOf(id:string){return this.humans.activityAgeOf(id);}
   /** Observed public metadata only; does not establish a drawn hand attachment. */
   heldEntriesOf(id:string){return this.humans.heldEntriesOf(id);}
+  /** #8653: after the world layer is brought up to the frame shown (humans.ts). */
+  heldAgain(){this.humans.heldAgain();}
   consumeMoveOf(id:string){return this.humans.consumeMoveOf(id);}
   /** Seconds until `id`'s current activity ends at the depicted tick, when the take already records the change (#422:
    *  a pianist's notes stop where the release pose freezes the score); undefined while the end is not yet known. */

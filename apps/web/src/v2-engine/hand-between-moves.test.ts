@@ -73,7 +73,10 @@ function play(tpl: Awaited<ReturnType<typeof template>>, again: number, contact 
   }
   const takes = b.view.takes.chunks.map((c) => c.take as unknown as Take).sort((x, y) => x.startTick - y.startTick);
   probes = 0; takesPlayed = takes;
-  const picture = (_entry?: unknown, mode?: string) => { if (mode === 'probe') probes++; const object = new THREE.Mesh(new THREE.BoxGeometry(.08, .08, .08), new THREE.MeshBasicMaterial()); return { object, grip: [0, .04, 0] as [number, number, number], bounds: { min: [-.04, 0, -.04] as [number, number, number], max: [.04, .08, .04] as [number, number, number] }, dispose() { object.geometry.dispose(); } }; };
+  // the page's order in a frame: the people are posed, then its world layer gives up the cup it drew at the place (from
+  // then on a hand's picture is made), then the people are asked again
+  let inLayer = true;
+  const picture = (_entry?: unknown, mode?: string) => { if (mode === 'probe') probes++; else if (inLayer) return null; const object = new THREE.Mesh(new THREE.BoxGeometry(.08, .08, .08), new THREE.MeshBasicMaterial()); return { object, grip: [0, .04, 0] as [number, number, number], bounds: { min: [-.04, 0, -.04] as [number, number, number], max: [.04, .08, .04] as [number, number, number] }, dispose() { object.geometry.dispose(); } }; };
   const people = new TakePeople(takes[0], { heldPicture: picture as never }), views = (people as unknown as { humans: HumanViews }).humans, out: Frame[] = [];
   const setFrame = views.setFrame.bind(views); let off = 0;
   views.setFrame = (s, ...more) => setFrame(s.map(({ bodyModel: _, ...p }) => ({ ...p, p: [p.p[0], p.p[1], p.p[2] + off] }) as never), ...more); // each rig in turn, whatever look the id picks
@@ -85,6 +88,7 @@ function play(tpl: Awaited<ReturnType<typeof template>>, again: number, contact 
       off = drift(t);
       people.setTake(take); people.setWaterHistory(takes.filter((x) => x.startTick <= take.startTick && x.startTick + x.ticks >= tick - 80)); // the four seconds the live page keeps (WorldMotionHistory)
       people.show((tick - take.startTick) * 0.05, t / 1e6 + phase);
+      inLayer = !people.heldEntriesOf(Object.keys(views.bones())[0])?.entries.length; people.heldAgain();
       const [id, bones] = Object.entries(views.bones())[0], arms = (bones as unknown as { arms: { side: 'left' | 'right'; palm: [number, number, number] }[] }).arms;
       const held = [...((views as unknown as { heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D } }>> }).heldPictures.get(id)?.values() ?? [])][0];
       out.push({ at: t, activity: people.frame!.entities[id].activity!, palm: Object.fromEntries(arms.map((a) => [a.side, new THREE.Vector3(...a.palm)])) as Frame['palm'],
@@ -116,8 +120,8 @@ test('#8653: a hand that takes or puts a thing while the body\'s other move begi
         }
         // the palm is at the cup's grip where the world has it rest: at the take's moment, and at the put's
         for (const [moment, want] of [[TAKE, [0.4, 0.8, -0.3]], [PUT, [0.4, 0.8, 0.25]]] as const) assert.ok(at(moment).palm.left.distanceTo(new THREE.Vector3(...want)) < 0.03, `at ${s(moment)} s the palm is at ${at(moment).palm.left.toArray()}`);
-        // held from the take's moment to the put's, and no longer
-        for (const x of f) if (Math.abs(x.at - TAKE) > 50_000 && Math.abs(x.at - PUT) > 50_000) assert.equal(!!x.cup, x.at > TAKE && x.at < PUT, `${s(x.at)} s: in the hand or not`);
+        // in the hand on each frame from the take's moment to the put's, and no longer
+        for (const x of f) if (Math.abs(x.at - TAKE) > 1 && Math.abs(x.at - PUT) > 1) assert.equal(!!x.cup, x.at > TAKE && x.at < PUT, `${s(x.at)} s: in the hand or not`);
         // once the hand is back with it, the cup's foot is kept above the place the other hand works at (0.79 m)
         for (const x of f) if (x.at > TAKE + 1_300_000 && x.at < PUT - 450_000) assert.ok(x.cup!.y > 0.785, `${s(x.at)} s: the cup's foot at ${x.cup!.y.toFixed(3)} m is in the bench`);
         // the pose a fade starts from is worked out once for the fade, not on each of its frames, nor again when one of the
