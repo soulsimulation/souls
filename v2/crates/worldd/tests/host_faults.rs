@@ -806,13 +806,11 @@ echo "o10: exited $?""#;
             let err = read
                 .recv_timeout(Duration::from_secs(10))
                 .expect("its stderr ends");
-            let named = err
-                .ok()
-                .and_then(|e| {
-                    e.lines()
-                        .find(|l| l.contains("disk-failed:"))
-                        .map(String::from)
-                });
+            let named = err.ok().and_then(|e| {
+                e.lines()
+                    .find(|l| l.contains("disk-failed:"))
+                    .map(String::from)
+            });
             println!("5634 {case}: stderr said {named:?}");
             if !named.is_some_and(|l| l.contains("worldd: disk-failed: ")) {
                 wrong.push(format!("{case}: disk-failed is not said"));
