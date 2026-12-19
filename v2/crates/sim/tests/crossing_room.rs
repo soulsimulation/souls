@@ -1,13 +1,25 @@
 //! A whole body's room on a crossing between two small surfaces (#8412): a thing with a lower floor and an upper one
-//! 400 mm higher, 2 m apart, joined by a flight. With nothing in the way the flight is crossed, read either way. A
-//! soffit over its middle, a post beside its middle and a table across its middle each leave both ends standing
-//! clear, so the building read as the towns read it today ([`Building::read_sized`]) still offers the flight; read
-//! with the room check ([`Building::read_with_room`]) it is refused `link-no-room`, and so is its return, which is
-//! the same link. No town reads buildings that way yet: what carries a crossing is told from what stands in its way
-//! by one rule (`sim::links::swept::tops_out`), which Eden's coarse flight boxes do not all meet.
+//! 400 mm higher, 2 m apart, joined by a flight. With nothing in the way the flight is crossed, read either way, and
+//! a body walks up it and back. A soffit over its middle, a post beside its middle and a table across its middle
+//! each leave both ends standing clear; the flight is refused `link-no-room`, and so is its return, which is the
+//! same link: no route takes it, and a body sent up stays on the floor it stands on, free to walk about it.
+//!
+//! Before #8412 a crossing was judged by its two ends alone, so every refusal here was a flight offered and walked
+//! through the thing in its way. This file reads buildings and walks only as a town does (nothing of the check's
+//! own): it is the same test on either side of the change.
 
+mod common;
+
+use common::{arrived, id, stand, walk};
+use import_eden::{F_LEVEL, FLOOR};
+use replica::encode::Value;
+use replica::ids::Id;
+use replica::pose::Vec3;
+use replica::world_model::plain;
 use sim::ground::HUMAN_RADIUS;
+use sim::host::Runner;
 use sim::links::{Building, Kind};
+use sim::walk::node_of;
 
 /// The pair of floors and their flight, with `solids` rows (`[x, z, half x, half z, yaw, y0, y1]`, mm).
 fn pair(solids: &str) -> String {
@@ -32,87 +44,183 @@ fn pair(solids: &str) -> String {
     )
 }
 
-/// The flight's `blocked` and line length, read as today and read with the room check.
-fn flight(solids: &str) -> [(Option<&'static str>, usize); 2] {
+/// The flight's `blocked` and line length, as every reader of buildings reads it.
+fn flight(solids: &str) -> (Option<&'static str>, usize) {
     let im = import_eden::load(&pair(solids)).expect("loads");
     let thing = im.nodes["e_pair"];
-    let of = |b: Building| {
-        let l = b
-            .links
-            .iter()
-            .find(|l| l.kind == Kind::Stairs)
-            .expect("the flight")
-            .clone();
+    let b = Building::read_sized(&im.tree, thing, None, HUMAN_RADIUS).expect("reads");
+    let l = b
+        .links
+        .iter()
+        .find(|l| l.kind == Kind::Stairs)
+        .expect("the flight")
+        .clone();
+    if l.blocked.is_none() {
         assert!(
-            l.blocked.is_some() || l.ends.iter().all(Option::is_some),
+            l.ends.iter().all(Option::is_some),
             "a flight that is crossed has both its ends"
         );
-        if l.blocked.is_none() {
-            // Level along each floor's edge band, rising 400 mm over the 2 m between the floors.
-            let at = |k: usize| [l.line[k].x / 1000, l.line[k].y / 1000, l.line[k].z / 1000];
-            assert_eq!(
-                (l.line.len(), at(1), at(2)),
-                (4, [0, 1000, 0], [2000, 1400, 0]),
-                "the flight's line: {:?}",
-                l.line
-            );
-        }
-        (l.blocked, l.line.len())
-    };
-    [
-        of(Building::read_sized(&im.tree, thing, None, HUMAN_RADIUS).expect("reads")),
-        of(Building::read_with_room(&im.tree, thing, None, HUMAN_RADIUS).expect("reads")),
-    ]
+        // Level along each floor's edge band, rising 400 mm over the 2 m between the floors.
+        let at = |k: usize| [l.line[k].x / 1000, l.line[k].y / 1000, l.line[k].z / 1000];
+        assert_eq!(
+            (l.line.len(), at(1), at(2)),
+            (4, [0, 1000, 0], [2000, 1400, 0]),
+            "the flight's line: {:?}",
+            l.line
+        );
+    }
+    (l.blocked, l.line.len())
 }
+
+/// What stands clear of the flight: nothing; then each refused case moved just out of the body's way.
+const CLEAR: [&str; 6] = [
+    "",
+    // The soffit where the head only reaches it as the body leaves it (3108 mm).
+    "[1000, 0, 200, 600, 0, 3108, 3200]",
+    // The post's face 342 mm from the line.
+    "[1000, 392, 50, 50, 0, 1000, 3500]",
+    // A kerb across the line whose top is 220 mm over the feet where the body first reaches it (1348 mm).
+    "[1000, 0, 20, 600, 0, 1000, 1348]",
+    // A kerb the body walks out over the top of is stepped onto, as a flight's own body is climbed: the feet pass
+    // over it 204 mm up and, within the body's reach along the line (340 mm, 68 mm of rise), stand a step below
+    // its top. The rule's stated limit: a top 490 mm over the lower floor, 286 over the feet that pass over it.
+    "[1000, 0, 20, 600, 0, 1000, 1490]",
+    "[1000, 0, 200, 600, 0, 3108, 3200], [1000, 392, 50, 50, 0, 1000, 3500], \
+     [1000, -392, 50, 50, 0, 1000, 3500], [1000, 0, 20, 600, 0, 1000, 1348]",
+];
+
+/// What leaves a whole body no room on the flight, though both its ends stand clear.
+const NO_ROOM: [(&str, &str); 5] = [
+    // 1900 mm over the lower floor, over the flight's middle: the head, 2000 up there, meets it.
+    ("a low soffit", "[1000, 0, 200, 600, 0, 2900, 3000]"),
+    // The same 8 mm under where the head clears it.
+    (
+        "a soffit just too low",
+        "[1000, 0, 200, 600, 0, 3100, 3200]",
+    ),
+    // Its near face 338 mm from the line: inside a standard body's 340.
+    ("a post beside it", "[1000, 388, 50, 50, 0, 1000, 3500]"),
+    // 750 mm high across the line.
+    ("a table across it", "[1000, 0, 100, 600, 0, 1000, 1950]"),
+    // A kerb 4 mm higher: its top still stands more than a step over the feet when the body has left it behind.
+    ("a kerb too high", "[1000, 0, 20, 600, 0, 1000, 1494]"),
+];
 
 #[test]
 fn an_open_flight_between_two_small_surfaces_is_crossed_either_way() {
-    // Nothing near; then each of the refused cases below moved just out of the body's way: the soffit where the
-    // head only reaches it as the body leaves it (3108 mm), the post's face 342 mm from the line, and a kerb across
-    // the line whose top is 220 mm over the feet where the body first reaches it (1348 mm).
-    for solids in [
-        "",
-        "[1000, 0, 200, 600, 0, 3108, 3200]",
-        "[1000, 392, 50, 50, 0, 1000, 3500]",
-        "[1000, 0, 20, 600, 0, 1000, 1348]",
-        // A kerb the line comes out on top of (a step below its top where the feet pass over it) is stepped onto,
-        // as a flight's own body is climbed: the rule's stated limit, a riser of up to 220 mm more than a tread.
-        "[1000, 0, 20, 600, 0, 1000, 1420]",
-        "[1000, 0, 200, 600, 0, 3108, 3200], [1000, 392, 50, 50, 0, 1000, 3500], \
-         [1000, -392, 50, 50, 0, 1000, 3500], [1000, 0, 20, 600, 0, 1000, 1348]",
-    ] {
-        let [today, room] = flight(solids);
-        assert_eq!(today.0, None, "crossed today");
-        assert_eq!(room, today, "and with the room check, the same line");
+    for solids in CLEAR {
+        assert_eq!(flight(solids), (None, 4), "crossed, on its whole line");
     }
 }
 
 #[test]
 fn a_soffit_a_post_and_a_table_over_the_middle_refuse_the_flight_though_its_ends_are_clear() {
-    for (what, solids) in [
-        // 1900 mm over the lower floor, over the flight's middle: the head, 2000 up there, meets it.
-        ("a low soffit", "[1000, 0, 200, 600, 0, 2900, 3000]"),
-        // The same 8 mm under where the head clears it.
-        (
-            "a soffit just too low",
-            "[1000, 0, 200, 600, 0, 3100, 3200]",
-        ),
-        // Its near face 338 mm from the line: inside a standard body's 340.
-        ("a post beside it", "[1000, 388, 50, 50, 0, 1000, 3500]"),
-        // 750 mm high across the line.
-        ("a table across it", "[1000, 0, 100, 600, 0, 1000, 1950]"),
-        // A kerb whose top stands more than a step over the feet even where they pass over it (1204 mm there).
-        ("a kerb too high", "[1000, 0, 20, 600, 0, 1000, 1430]"),
-    ] {
-        let [today, room] = flight(solids);
+    for (what, solids) in NO_ROOM {
         assert_eq!(
-            today.0, None,
-            "{what}: both ends stand clear, crossed today"
-        );
-        assert_eq!(
-            room,
+            flight(solids),
             (Some("link-no-room"), 0),
             "{what}: no room for a whole body"
         );
+    }
+}
+
+const SPEED: i64 = 1_400_000; // µm a second
+const TICK: i64 = 50_000; // µs
+
+/// The pair as a town: the town, its lower and upper floors.
+fn town(solids: &str) -> (sim::walk::town::Town, Id, Id) {
+    let im = import_eden::load(&pair(solids)).expect("loads");
+    let thing = im.nodes["e_pair"];
+    let t = &im.tree;
+    let mut floors: Vec<(u64, Id)> = t
+        .children(t.handle(thing).unwrap())
+        .unwrap()
+        .iter()
+        .filter_map(|&c| {
+            let n = t.node(c).unwrap();
+            match n.fields().get(&F_LEVEL) {
+                Some(Value::Uint(l)) if plain(n.kind().as_str()) == FLOOR => Some((*l, n.id())),
+                _ => None,
+            }
+        })
+        .collect();
+    floors.sort();
+    let (lower, upper) = (floors[0].1, floors[1].1);
+    let (t, _) = common::town_of(im, b"souls/crossing-room/1");
+    (t, lower, upper)
+}
+
+/// A point of each floor to stand on, away from the flight (the thing's frame, µm).
+const BELOW: Vec3 = Vec3 {
+    x: -1_500_000,
+    y: 1_000_000,
+    z: 0,
+};
+const ABOVE: Vec3 = Vec3 {
+    x: 3_500_000,
+    y: 1_400_000,
+    z: 0,
+};
+
+/// Walks `who` to `goal` on `node` until its walk ends: Ok when it arrived.
+fn go(
+    r: &mut Runner,
+    t: &mut sim::walk::town::Town,
+    who: Id,
+    node: Id,
+    goal: Vec3,
+) -> Result<(), String> {
+    let body = *r.controller.body(who).expect("the body");
+    walk(r, t, body, SPEED, node, goal).map_err(|e| format!("{}: {}", e.name, e.detail))?;
+    for _ in 0..4_000 {
+        if r.runs.is_empty() {
+            break;
+        }
+        r.tick(t).map_err(|e| format!("{}: {}", e.name, e.detail))?;
+    }
+    arrived(r, who).map(|_| ()).ok_or_else(|| "the walk did not arrive".to_string())
+}
+
+#[test]
+fn a_body_walks_an_open_flight_up_and_back() {
+    for solids in CLEAR {
+        let (mut t, lower, upper) = town(solids);
+        let mut r = Runner::new(TICK);
+        let who = id(11);
+        let on = stand(&t, who, lower, BELOW);
+        r.add_body(common::humanoid(), on).expect("the body joins");
+        go(&mut r, &mut t, who, upper, ABOVE).expect("up the open flight");
+        assert_eq!(node_of(r.controller.body(who).unwrap()), upper);
+        go(&mut r, &mut t, who, lower, BELOW).expect("and back down it");
+        assert_eq!(node_of(r.controller.body(who).unwrap()), lower);
+    }
+}
+
+#[test]
+fn a_body_sent_up_a_flight_with_no_room_stays_on_its_floor_and_walks_about_it() {
+    for (what, solids) in NO_ROOM {
+        for (from, at, to, goal) in [(0, BELOW, 1, ABOVE), (1, ABOVE, 0, BELOW)] {
+            let (mut t, lower, upper) = town(solids);
+            let floors = [lower, upper];
+            let mut r = Runner::new(TICK);
+            let who = id(12);
+            let on = stand(&t, who, floors[from], at);
+            r.add_body(common::humanoid(), on).expect("the body joins");
+            let sent = go(&mut r, &mut t, who, floors[to], goal);
+            assert!(
+                sent.is_err(),
+                "{what}: a walk from floor {from} to floor {to} is refused, not walked through it"
+            );
+            let b = *r.controller.body(who).unwrap();
+            assert_eq!(
+                (node_of(&b), b.pose.position),
+                (floors[from], at),
+                "{what}: the body has not left where it stood: {sent:?}"
+            );
+            // Its own floor is still its to walk: a metre along it.
+            let aside = Vec3::new(at.x, at.y, at.z + 1_000_000);
+            go(&mut r, &mut t, who, floors[from], aside)
+                .unwrap_or_else(|e| panic!("{what}: a walk on its own floor: {e}"));
+        }
     }
 }

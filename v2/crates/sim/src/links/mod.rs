@@ -61,7 +61,11 @@ pub mod boarding;
 pub mod swept;
 pub mod turns;
 
-use crate::ground::scene::{DOORWAY, F_OPEN_DOOR_LINK, FLOOR, Terrain, Xform};
+/// Whether every building is read with the room check (#8412, [`Building::read_sized`]): a crossing between two
+/// walking surfaces is offered only where a whole body has room all along its line, not at its two ends alone.
+pub const WHOLE_BODY: bool = true;
+
+use crate::ground::scene::{DOORWAY, F_OPEN_DOOR_LINK, FLOOR, Solid, Terrain, Xform};
 use crate::ground::{HUMAN_RADIUS, MARGIN, Meet, Patch, SQUARE, Scene, Turn, cut_floor};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Header, Part, Refusal, Rest,
@@ -761,53 +765,57 @@ impl Building {
         Building::read_sized(tree, thing, open, HUMAN_RADIUS)
     }
 
-    /// As [`Building::read_sized`], then [`Building::check_room`]: each crossing a whole body has no room on is
-    /// `link-no-room`. No map or town reads a building this way yet (#8412): the campus's first hall would lose
-    /// every way to its upper levels, each of which passes through a partition or a table today, and Eden would
-    /// lose 82 flights whose own body the rule does not yet tell from an obstacle ([`swept`]).
+    /// As [`Building::read_sized`] with the room check on, whatever [`WHOLE_BODY`] says.
     pub fn read_with_room(
         tree: &Tree,
         thing: Id,
         open: Option<Open>,
         radius: i64,
     ) -> Result<Building, String> {
-        let mut b = Building::read_sized(tree, thing, open, radius)?;
-        b.check_room(tree, radius)?;
-        Ok(b)
+        Building::read_checked(tree, thing, open, radius, true)
     }
 
-    /// Refuses each of the building's own stairs, ramps, ladders and steps on whose line a body of `radius` mm, with
-    /// the clearance its floors are cut with, meets one of the building's solids that does not carry the line
-    /// ([`swept::in_the_way`]): `link-no-room`, its line emptied as any link's that cannot be crossed. The line is the one the mover follows and the solids are
-    /// in the building's frame with it, so the route that leaves the link out and the move that is refused at it
-    /// read one geometry. Only the building's own solids: what stands beside it on the open ground or on another
-    /// thing is not seen here (#8498). Links joined on later ([`Building::join`]) are not checked.
-    pub fn check_room(&mut self, tree: &Tree, radius: i64) -> Result<(), String> {
-        let th = tree.handle(self.thing).ok_or("no such thing")?;
-        let solids = crate::ground::scene::solids_under(tree, th, th)?;
-        let reach = (radius + MARGIN) * 1000;
-        for l in &mut self.links {
-            let walked = matches!(
-                l.kind,
-                Kind::Stairs | Kind::Ramp | Kind::Ladder | Kind::Step
-            );
-            if walked
-                && l.blocked.is_none()
-                && !swept::in_the_way(&l.line, &solids, reach).is_empty()
-            {
-                l.blocked = Some("link-no-room");
-                l.line.clear();
-            }
-        }
-        Ok(())
+    /// As [`Building::read_sized`] with the room check off: each crossing is judged by its two ends alone, as every
+    /// building was read before #8412. Kept for the comparison of the two readings.
+    pub fn read_by_ends(
+        tree: &Tree,
+        thing: Id,
+        open: Option<Open>,
+        radius: i64,
+    ) -> Result<Building, String> {
+        Building::read_checked(tree, thing, open, radius, false)
     }
 
-    /// As [`Building::read_on`], for a body of `radius` mm (B12: one cut per size class).
+    /// As [`Building::read_on`], for a body of `radius` mm (B12: one cut per size class). Every reader of buildings
+    /// (the routes' map, a town's towns of each size, the sizes' patches) reads through here, so the room check
+    /// ([`WHOLE_BODY`]) is on or off for the route and for the move it authorises alike.
     pub fn read_sized(
         tree: &Tree,
         thing: Id,
         open: Option<Open>,
         radius: i64,
+    ) -> Result<Building, String> {
+        Building::read_checked(tree, thing, open, radius, WHOLE_BODY)
+    }
+
+    /// [`Building::read_sized`], with the room check on (`room`) or off.
+    ///
+    /// **The room check (#8412).** A stair, ramp, ladder or step whose two ends stand clear is crossed only if a
+    /// whole body has room all along its line: one on whose line a body of `radius` mm, with the clearance its
+    /// floors are cut with, meets a solid that does not carry the line ([`swept::in_the_way`]) is `link-no-room`,
+    /// its line emptied as any link's that cannot be crossed. The line is the one the mover follows, and the solids
+    /// are the ones the building's floors are cut with (everything the building holds but its doors and what is
+    /// carried, in the building's frame: [`Scene::solids`]), so the route that leaves the link out and the move
+    /// that is refused at it ([`Link::blocked`]) read one geometry, read again whenever the building is. A flight
+    /// whose top lands on another thing's floor ([`Building::loose`]) is checked as far as its own top. Not seen
+    /// here: what stands beside the building on the open ground or on a neighbour (#8498), and the short step
+    /// between two things' floors ([`floor_joins`]).
+    fn read_checked(
+        tree: &Tree,
+        thing: Id,
+        open: Option<Open>,
+        radius: i64,
+        room: bool,
     ) -> Result<Building, String> {
         let th = tree.handle(thing).ok_or("no such thing")?;
         let mut floors = BTreeMap::new();
@@ -816,6 +824,7 @@ impl Building {
         let mut acrosses: BTreeMap<Id, [i64; 2]> = BTreeMap::new();
         let mut loose = Vec::new();
         let mut all_floors = Vec::new();
+        let mut solids: Option<Vec<Solid>> = None;
         for &c in tree.children(th).ok_or("a node that is gone")? {
             let n = tree.node(c).ok_or("a node that is gone")?;
             if plain(n.kind().as_str()) == FLOOR {
@@ -832,6 +841,10 @@ impl Building {
                 }
                 if let Ok(patch) = cut_floor(&scene, radius, Turn::NONE) {
                     floors.insert(n.id(), (level, patch));
+                }
+                // What the building holds is the same from each of its floors: kept once, for the room check.
+                if room && solids.is_none() {
+                    solids = Some(scene.solids);
                 }
             } else if let Some(l) = n.fields().get(&F_OPEN_DOOR_LINK) {
                 doors.insert(read_id(l).map_err(|e| e.detail)?, n.id());
@@ -1274,6 +1287,23 @@ impl Building {
                     door: None,
                     blocked,
                 });
+            }
+        }
+        if let Some(solids) = solids.filter(|s| !s.is_empty()) {
+            let reach = (radius + MARGIN) * 1000;
+            let no_room = |line: &[Vec3]| !swept::in_the_way(line, &solids, reach).is_empty();
+            // A flight that lands on another thing's floor, as far as its own top: with no room it is not kept to
+            // be joined to that floor, and stays the link with no upper end it is read as alone.
+            loose.retain(|l| !l.stair.as_ref().is_some_and(|st| no_room(&st.line)));
+            for l in &mut links {
+                let walked = matches!(
+                    l.kind,
+                    Kind::Stairs | Kind::Ramp | Kind::Ladder | Kind::Step
+                );
+                if walked && l.blocked.is_none() && no_room(&l.line) {
+                    l.blocked = Some("link-no-room");
+                    l.line.clear();
+                }
             }
         }
         Ok(Building {

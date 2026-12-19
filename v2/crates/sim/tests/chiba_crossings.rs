@@ -1,9 +1,10 @@
 //! Traces for #8412: a standard body's whole path between Chiba's walking surfaces, read against Chiba's own solids
-//! in Chiba's frame (`sim::links::swept`). Two readings, neither through the route planner: each crossing's published
-//! line sampled every 10 mm (the geometry), and a body walked by the engine's runner, sampled every tick (the
-//! movement). Prints what each met. Holds only what is clear today (Chiba's steps and the flights between its upper
-//! levels; the test world's stair and ladder): no route or move reads the check yet, so the first upper level's
-//! approaches, which all meet a solid, are printed, not refused.
+//! in Chiba's frame (`sim::links::swept`). Two readings: each crossing's line as it is read by its ends alone
+//! (`Building::read_by_ends`), sampled every 10 mm and asked whole (the geometry), and a body walked by the engine's
+//! runner in the town as it is read today, sampled every tick (the movement). Prints what each met. Holds: Chiba's
+//! steps and the flights between its upper levels keep a body's room; exactly the five approaches to the first
+//! upper level that have ends do not, each passing through a partition or a table, and are `link-no-room`; the test
+//! world's stair and ladder keep theirs. The sweeps count, for a whole world, the crossings each reading offers.
 //! Needs the Mars campus's exported facts, as `chiba.rs` does:
 //! `cargo test -p sim --release --test chiba_crossings -- --ignored --nocapture`.
 
@@ -131,14 +132,15 @@ fn chiba_crossings_against_chibas_solids() {
     println!("Chiba: {} floors, {} solids", floors.len(), all.len());
     let (mut t, _) = common::town_of(im, b"souls/chiba-crossings/1");
 
-    // 1. The geometry: every crossing of Chiba that is no doorway, its line sampled every 10 mm, and asked whole.
-    let links: Vec<sim::links::Link> = t
-        .buildings
-        .iter()
-        .filter(|b| b.thing == thing)
-        .flat_map(|b| b.links.iter().cloned())
-        .filter(|l| l.kind != Kind::Doorway)
-        .collect();
+    // 1. The geometry: every crossing of Chiba that is no doorway, as its ends alone read it (Chiba read by itself:
+    // its steps to the open ground are not among them), its line sampled every 10 mm, and asked whole.
+    let links: Vec<sim::links::Link> =
+        sim::links::Building::read_by_ends(&t.tree, thing, None, sim::ground::HUMAN_RADIUS)
+            .expect("Chiba reads")
+            .links
+            .into_iter()
+            .filter(|l| l.kind != Kind::Doorway)
+            .collect();
     println!(
         "\n== lines ({} crossings that are no doorway) ==",
         links.len()
@@ -192,8 +194,8 @@ fn chiba_crossings_against_chibas_solids() {
     println!("{steps} steps, {steps_met} of them meeting a solid (printed above); the rest clear");
     assert_eq!(steps_met, 0, "every step of Chiba keeps a body's room");
 
-    // Read with the room check (no town reads it so yet), exactly the first upper level's five approaches are
-    // refused, and every flight above them is kept.
+    // Read with the room check, exactly the first upper level's five approaches are refused, and every flight
+    // above them is kept.
     let roomy =
         sim::links::Building::read_with_room(&t.tree, thing, None, sim::ground::HUMAN_RADIUS)
             .expect("Chiba reads");
@@ -223,6 +225,18 @@ fn chiba_crossings_against_chibas_solids() {
         );
     }
     assert_eq!(no_room.len(), 5, "all five approaches that have ends");
+    // The town reads Chiba as every reader does: with the check on, the same five are refused in it.
+    if sim::links::WHOLE_BODY {
+        for n in &no_room {
+            let refused = t
+                .buildings
+                .iter()
+                .filter(|b| b.thing == thing)
+                .filter_map(|b| b.link(links[*n].id))
+                .all(|l| l.blocked == Some("link-no-room"));
+            assert!(refused, "#{n} is refused in the town");
+        }
+    }
 
     // 2. The movement: a standard body walked by the runner between standing points, sampled every tick.
     let f0 = floors[&0];
@@ -304,12 +318,18 @@ fn chiba_crossings_against_chibas_solids() {
     }
 }
 
-/// Every crossing that is no doorway, of every building of `t`, against its own building's solids: by kind, how many
-/// lines there are and how many meet a solid at the centre, by the body, and within its clearance. Returns the last,
-/// over all kinds.
+/// Every crossing that is no doorway, of every building of `t` read by itself, against what the building holds: by
+/// kind, how many lines the reading by ends offers, how many of those meet a solid at the centre, by the body, and
+/// within its clearance, and how many the reading with room refuses (a solid in the way that does not carry the
+/// line). Each refused one is printed with what is in its way. Holds that no crossing the ends refuse is offered
+/// with room. Then, for the town as it was read (with the open ground), the crossings refused for room. Returns
+/// the crossings refused for room, of buildings read by themselves.
 fn sweep(t: &sim::walk::town::Town, what: &str) -> usize {
     use common::trace::{BODY, CENTRE};
+    use sim::ground::HUMAN_RADIUS;
+    use sim::links::Building;
     let mut by: BTreeMap<String, [usize; 5]> = BTreeMap::new();
+    let mut things: BTreeMap<String, [usize; 2]> = BTreeMap::new();
     for b in &t.buildings {
         let Some(h) = t.tree.handle(b.thing) else {
             continue;
@@ -317,43 +337,76 @@ fn sweep(t: &sim::walk::town::Town, what: &str) -> usize {
         if b.thing == t.ground {
             continue;
         }
+        let (Ok(ends), Ok(room)) = (
+            Building::read_by_ends(&t.tree, b.thing, None, HUMAN_RADIUS),
+            Building::read_with_room(&t.tree, b.thing, None, HUMAN_RADIUS),
+        ) else {
+            continue;
+        };
         let all = solids_under(&t.tree, h, h).unwrap();
-        for l in b
-            .links
-            .iter()
-            .filter(|l| l.kind != Kind::Doorway && !l.line.is_empty())
-        {
+        for l in ends.links.iter().filter(|l| l.kind != Kind::Doorway) {
+            let now = room.link(l.id).expect("the same links");
+            if let Some(why) = l.blocked {
+                assert_eq!(now.blocked, Some(why), "refused by its ends, refused with room");
+                continue;
+            }
             let e = by.entry(format!("{:?}", l.kind)).or_default();
             e[0] += 1;
             for (k, reach) in [CENTRE, BODY, ROOM].into_iter().enumerate() {
                 e[k + 1] += usize::from(!sim::links::swept::clear(&l.line, &all, reach));
             }
-            e[4] += usize::from(!sim::links::swept::in_the_way(&l.line, &all, ROOM).is_empty());
-            if !sim::links::swept::in_the_way(&l.line, &all, ROOM).is_empty() {
-                println!(
-                    "  {what}: a {:?} of {} with a solid of its building in a body's way: {:?}",
-                    l.kind,
-                    label(&t.tree, h),
-                    l.line.iter().map(|p| mm(*p)).collect::<Vec<_>>()
-                );
-                let way: Vec<usize> = sim::links::swept::in_the_way(&l.line, &all, ROOM)
-                    .iter()
-                    .map(|m| m.solid)
-                    .collect();
-                let mut tally = along(&l.line, &all);
-                tally.by.retain(|k, _| way.contains(k));
-                tally.print(&vec![String::new(); all.len()], &all, "samples");
+            let of = things.entry(label(&t.tree, h).split(" at ").next().unwrap().to_string());
+            let of = of.or_default();
+            of[0] += 1;
+            if now.blocked.is_none() {
+                assert_eq!(now.line, l.line, "offered with room, on the same line");
+                continue;
             }
+            assert_eq!(now.blocked, Some("link-no-room"));
+            e[4] += 1;
+            of[1] += 1;
+            println!(
+                "  {what}: a {:?} of {} with no room for a body: {:?}",
+                l.kind,
+                label(&t.tree, h),
+                l.line.iter().map(|p| mm(*p)).collect::<Vec<_>>()
+            );
+            let way: Vec<usize> = sim::links::swept::in_the_way(&l.line, &all, ROOM)
+                .iter()
+                .map(|m| m.solid)
+                .collect();
+            let mut tally = along(&l.line, &all);
+            tally.by.retain(|k, _| way.contains(k));
+            tally.print(&vec![String::new(); all.len()], &all, "samples");
         }
     }
-    let mut met = 0;
+    let mut refused = 0;
     for (kind, [lines, centre, body, room, way]) in by {
         println!(
-            "{what}: {kind}: {lines} lines; meeting a solid of their own building: {centre} at the centre, {body} by the body, {room} within its clearance; with one in the way that does not carry the line: {way}"
+            "{what}: {kind}: {lines} lines offered by their ends; meeting a solid of their own building: {centre} at the centre, {body} by the body, {room} within its clearance; refused for room: {way}"
         );
-        met += way;
+        refused += way;
     }
-    met
+    for (thing, [lines, way]) in things {
+        if way > 0 {
+            println!("{what}: {thing}: {way} of {lines} crossings refused for room");
+        }
+    }
+    let (mut offered, mut shut) = (0, 0);
+    for l in t
+        .buildings
+        .iter()
+        .flat_map(|b| &b.links)
+        .filter(|l| l.kind != Kind::Doorway)
+    {
+        offered += usize::from(l.blocked.is_none());
+        shut += usize::from(l.blocked == Some("link-no-room"));
+    }
+    println!(
+        "{what}: the town as read (the check {}): {offered} crossings offered, {shut} refused for room",
+        if sim::links::WHOLE_BODY { "on" } else { "off" }
+    );
+    refused
 }
 
 #[test]
