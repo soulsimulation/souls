@@ -1763,7 +1763,7 @@ fn i8798_a_seated_body_reaches_from_its_seat() {
     e.reach = true;
     let (_, near) = tiered(&mut e, lawn(), &[LOW_TOP], 760);
     let p = e.pos(near);
-    let seat = Vec3::new(p.x - 1_200_000, 0, p.z);
+    let sitting_at = Vec3::new(p.x - 1_200_000, 0, p.z);
     let g = e.ground;
     let slots = Value::Array(vec![Value::Array(
         [1, 4_000, 450, 0, 0, 9].map(Value::Uint).to_vec(),
@@ -1771,18 +1771,18 @@ fn i8798_a_seated_body_reaches_from_its_seat() {
     let bench = e.create_with(
         e.holder.clone(),
         g,
-        Vec3::new(seat.x - 4_000_000, 0, seat.z),
+        Vec3::new(sitting_at.x - 4_000_000, 0, sitting_at.z),
         g,
         BTreeMap::from([(crate::ground::scene::F_SLOTS, slots)]),
     );
-    let sitter = e.on_ground(Vec3::new(seat.x, 0, seat.z - 2_000_000));
+    let sitter = e.on_ground(Vec3::new(sitting_at.x, 0, sitting_at.z - 2_000_000));
     e.take(bench, sitter);
     let w = e.weight_for(sitter);
     e.plan(sitter, What::Held(w), Word::On, Some(near), Facing::AsItWas)
         .unwrap_or_else(|r| panic!("on the table in front: {}: {}", r.name, r.detail));
     let (_, across) = tiered(
         &mut e,
-        Vec3::new(seat.x - 3_000_000, 0, seat.z + 5_000_000),
+        Vec3::new(sitting_at.x - 3_000_000, 0, sitting_at.z + 5_000_000),
         &[LOW_TOP],
         760,
     );
