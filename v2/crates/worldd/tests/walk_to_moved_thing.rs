@@ -325,8 +325,12 @@ struct Run {
 
 impl Run {
     fn open(name: &str) -> Run {
-        let text = world();
-        let im = import_eden::load(&text).expect("the world loads");
+        Run::of(name, &world(), "0,26")
+    }
+
+    /// The world of facts `text`, its Souls born at `born` (m).
+    fn of(name: &str, text: &str, born: &str) -> Run {
+        let im = import_eden::load(text).expect("the world loads");
         let lineage = im.nodes["world"].scope();
         let base =
             std::env::var_os("MOVED_PLACES_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
@@ -334,7 +338,7 @@ impl Run {
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
         let facts = tmp.join("facts.json");
-        std::fs::write(&facts, &text).unwrap();
+        std::fs::write(&facts, text).unwrap();
         let dir = tmp.join("w");
         let seeded = Command::new(env!("CARGO_BIN_EXE_worldd"))
             .args(["seed", "--facts"])
@@ -343,7 +347,7 @@ impl Run {
             .arg(&dir)
             .arg("--entries")
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"))
-            .args(["--souls", "0", "--at", "0,26"])
+            .args(["--souls", "0", "--at", born])
             .output()
             .unwrap();
         assert!(
@@ -466,5 +470,96 @@ fn a_walk_to_a_thing_taken_while_it_walks_is_not_done_where_the_thing_was() {
     assert!(
         answer.is_err() || off < NEAR,
         "done {off} um from the thing: {end:?}"
+    );
+}
+
+/// Held: the first Soul has the cup in its hand, 20 m from where it took it. The second's walk to the cup is never
+/// answered done away from the body that holds it.
+#[test]
+fn a_walk_to_a_thing_in_a_hand_is_not_done_where_the_thing_was() {
+    let mut r = Run::open("held");
+    let (cup, second, ground) = (r.id("cup"), r.id("second"), r.id("ground"));
+    r.a.done("eden:walk", cup, BTreeMap::new());
+    r.a.done("eden:take", cup, BTreeMap::new());
+    r.a.done("eden:walk", second, BTreeMap::new());
+    let holder = last_end(&r.dir, &r.im.tree, r.me).at;
+    r.b.done("eden:walk", ground, ground_point(0, 22_000));
+    let answer = r.b.act("eden:walk", Some(cup), BTreeMap::new());
+    let end = last_end(&r.dir, &r.im.tree, r.other);
+    let off = flat(end.at, holder);
+    println!("held: {answer:?}; {end:?}; {off} um from the body that holds it");
+    assert!(
+        answer.is_err() || off < NEAR,
+        "done {off} um from the body that holds the thing: {end:?}"
+    );
+}
+
+/// The cup on the coffee table in Mimos and the projector table in the dojo, today's ids on the Mars template.
+const COFFEE_CUP: &str = "e_503a2c3b";
+const PROJECTOR_TABLE: &str = "e_d79f8ab5";
+
+/// The case as it was first seen, on the served Mars template, its layout as it is: a cup carried from the coffee
+/// table to the projector table, and a walk to it before and after. A walk answered done stands beside the cup; one
+/// that cannot come near says so by name (the way up to that table is #8412's).
+#[test]
+#[ignore = "needs the Mars template's facts file and a built worldd (see tests/mars.rs)"]
+fn a_walk_to_the_cup_carried_to_the_projector_table_is_done_only_beside_it() {
+    let facts = std::env::var("MARS_FACTS").unwrap_or_else(|_| {
+        format!(
+            "{}/../../../.local/import-eden/mars-two.facts.json",
+            env!("CARGO_MANIFEST_DIR")
+        )
+    });
+    let text = std::fs::read_to_string(&facts).expect("the Mars facts file");
+    let mut r = Run::of("mars", &text, "-6.0,-30.0");
+    let (cup, table) = (r.id(COFFEE_CUP), r.id(PROJECTOR_TABLE));
+    // Its place in the world's frame, from the facts (`world`, mm): it starts in a slot of the coffee table.
+    let home = json::parse(&text)
+        .unwrap()
+        .get("things")
+        .map(Json::arr)
+        .unwrap()
+        .unwrap()
+        .iter()
+        .find(|t| t.get("id").and_then(Json::str) == Some(COFFEE_CUP))
+        .and_then(|t| t.get("world")?.arr().map(<[Json]>::to_vec))
+        .map(|w| {
+            let um = |k: usize| match &w[k] {
+                Json::Int(n) => i64::try_from(*n).unwrap() * 1_000,
+                _ => panic!("whole mm"),
+            };
+            Vec3::new(um(0), um(1), um(2))
+        })
+        .expect("the cup's place in the facts");
+    let before = r.b.act("eden:walk", Some(cup), BTreeMap::new());
+    let end = last_end(&r.dir, &r.im.tree, r.other);
+    println!(
+        "Mars, before: {before:?}; {end:?}; {} um from the cup at {home:?}",
+        flat(end.at, home)
+    );
+    r.a.done("eden:walk", cup, BTreeMap::new());
+    r.a.done("eden:take", cup, BTreeMap::new());
+    let there = r.a.act("eden:walk", Some(table), BTreeMap::new());
+    println!(
+        "Mars, the carrier at the projector table: {there:?}; {:?}",
+        last_end(&r.dir, &r.im.tree, r.me)
+    );
+    let on = BTreeMap::from([
+        (1, Value::Text(Name::new("place:on").unwrap())),
+        (2, table.to_value()),
+    ]);
+    r.a.done("hands:set-down", cup, on);
+    let (parent, at) = r.now(cup);
+    assert_eq!(parent, table, "on the projector table");
+    let after = r.b.act("eden:walk", Some(cup), BTreeMap::new());
+    let end = last_end(&r.dir, &r.im.tree, r.other);
+    let off = flat(end.at, at);
+    println!(
+        "Mars, after: {after:?}; {end:?}; {off} um from the cup at {at:?}, {} um from its old home",
+        flat(end.at, home)
+    );
+    assert!(
+        after.is_err() || off < NEAR,
+        "done {off} um from the cup: {end:?}"
     );
 }
