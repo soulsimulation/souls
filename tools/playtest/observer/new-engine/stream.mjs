@@ -86,7 +86,7 @@ export async function streamViewer({ world = null, stream = null, pkg = REPLICA_
       ?? JSON.parse(readFileSync(join(world.dir, 'world/views/world.json'), 'utf8'));
     stream = streamUrl(world.page, advert);
   }
-  const v = { stream, nodes: new Map(), parts: 0, saidRecs: [], errors: [], played: null, pointer: null };
+  const v = { stream, nodes: new Map(), parts: 0, saidRecs: [], errors: [], played: null, pointer: null, copies: 0 };
   const self = {
     onmessage: null,
     postMessage: (m) => {
@@ -96,7 +96,7 @@ export async function streamViewer({ world = null, stream = null, pkg = REPLICA_
         for (const node of m.p.nodes) v.nodes.set(node.id, node);
         for (const s of m.p.said ?? []) v.saidRecs.push({ ...s, speaker: s.speaker, seenAt: Date.now() });
         onPart?.(v);
-      } else if (m.t === 'snapshot') { for (const id of m.s.removed) v.nodes.delete(id); for (const node of m.s.nodes) v.nodes.set(node.id, node); }
+      } else if (m.t === 'snapshot') { v.copies++; for (const id of m.s.removed) v.nodes.delete(id); for (const node of m.s.nodes) v.nodes.set(node.id, node); }
       else if (m.t === 'pointer') v.pointer = m.p;
       else if (m.t === 'error') v.errors.push(m.message);
     },
