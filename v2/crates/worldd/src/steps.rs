@@ -2,6 +2,9 @@
 //! a member's join remains the cause of each world-authored move until that member leaves.
 use super::*;
 
+/// How long a crew that holds its part may have a carrier still on its way to its place by it before its build says
+/// so, µs of world time (#8717): the carrier goes on, and the build says why it waits.
+const SETTLING_SAID: Micros = 5_000_000;
 fn off_place(body: Id, node: Id, at: Vec3) -> Refusal {
     refusal(
         "member.place-unreachable",
@@ -184,7 +187,8 @@ type Place = (Id, Id, Id, Id, Vec3, Quat);
 /// launch another round of retries to that same place on the next tick.
 #[derive(PartialEq, Eq)]
 pub(super) enum BuildWait {
-    Refused(Refusal),
+    /// The refusal, and what it was tested against where it states that (#8717).
+    Refused(Refusal, Option<sim::activity::Tested>),
     Held(Id, Vec3, Refusal),
     Off {
         join: Id,
@@ -283,6 +287,20 @@ impl Engine {
             .map(|(a, k, m)| (a, k.clone(), m.to_vec()))
             .collect();
         let active = |a: &Id| candidates.iter().any(|(id, _, _)| id == a);
+        // #8717: a build its last member left waits no more; its wait is taken back on its node, not only forgotten.
+        let left: Vec<Id> = self
+            .build_waits
+            .keys()
+            .copied()
+            .filter(|a| !active(a))
+            .collect();
+        if !left.is_empty()
+            && let Ok(mut tree) = self.member_tree(live)
+        {
+            for a in left {
+                self.build_wait(&mut tree, a, None, now);
+            }
+        }
         self.build_waits.retain(|a, _| active(a));
         self.joined_clearances.retain(|a, _| active(a));
         if candidates.is_empty() {
@@ -424,7 +442,8 @@ impl Engine {
             let (job, places) = match work {
                 Ok(v) => v,
                 Err(r) => {
-                    self.build_wait(&mut tree, activity, Some(BuildWait::Refused(r)), now);
+                    let wait = self.refused_wait(&tree, activity, r);
+                    self.build_wait(&mut tree, activity, Some(wait), now);
                     continue;
                 }
             };
@@ -459,12 +478,16 @@ impl Engine {
                 self.build_wait(
                     &mut tree,
                     activity,
-                    result.err().map(BuildWait::Refused),
+                    result.err().map(|r| BuildWait::Refused(r, None)),
                     now,
                 );
                 continue;
             }
-            self.build_wait(&mut tree, activity, None, now);
+            // #8717: a crew with a carrier still on its way to its place by the part says so while it goes on.
+            let short = child
+                .and_then(|a| self.asm.as_ref()?.short(a))
+                .map(|s| BuildWait::Refused(s.refusal.clone(), s.tested));
+            self.build_wait(&mut tree, activity, short, now);
             for (m, (node, point, facing)) in free.iter().zip(places) {
                 let key = (activity, m.body);
                 if !walking.contains(&key)
@@ -935,19 +958,39 @@ impl Engine {
         });
     }
 
+    /// A refused step of build `activity` as its wait (#8717): with what it was tested against, when one of the
+    /// build's crews was given exactly this refusal with that fact ([`crate::assembly::Assembly::tested`]).
+    fn refused_wait(&self, tree: &Tree, activity: Id, r: Refusal) -> BuildWait {
+        let tested = self.asm.as_ref().and_then(|asm| {
+            self.activities
+                .ids()
+                .into_iter()
+                .filter(|&a| a == activity || member_parent(tree, a) == Some(activity))
+                .find_map(|a| asm.tested(a, &r))
+        });
+        BuildWait::Refused(r, tested)
+    }
+
     fn build_wait(&mut self, tree: &mut Tree, activity: Id, next: Option<BuildWait>, now: Micros) {
-        if self.build_waits.get(&activity) == next.as_ref() {
+        // A wait written before a restart is on the node and not in memory (#8717): work that goes on empties it.
+        let kept = || {
+            let node = tree.handle(activity).and_then(|h| tree.node(h));
+            node.and_then(|n| n.fields().get(&sim::activity::F_MEMBER_WAIT))
+                .is_some_and(|v| !matches!(v, Value::Map(m) if m.is_empty()))
+        };
+        if self.build_waits.get(&activity) == next.as_ref() && (next.is_some() || !kept()) {
             return;
         }
-        let reason = match &next {
-            Some(BuildWait::Refused(r) | BuildWait::Held(_, _, r)) => r.clone(),
-            Some(BuildWait::Off { body, node, at, .. }) => off_place(*body, *node, *at),
-            None => refusal("", ""),
+        let (reason, tested) = match &next {
+            Some(BuildWait::Refused(r, tested)) => (r.clone(), *tested),
+            Some(BuildWait::Held(_, _, r)) => (r.clone(), None),
+            Some(BuildWait::Off { body, node, at, .. }) => (off_place(*body, *node, *at), None),
+            None => (refusal("", ""), None),
         };
         self.activities.next = tree.next();
         if self
             .activities
-            .member_wait(tree, activity, now, &reason)
+            .member_wait(tree, activity, now, &reason, tested, true)
             .is_ok()
         {
             if let Some(wait) = next {
@@ -973,7 +1016,8 @@ impl Engine {
             member_parent(&tree, a)
         });
         if let Some(parent) = parent {
-            self.build_wait(&mut tree, parent, Some(BuildWait::Refused(r.clone())), now);
+            let wait = self.refused_wait(&tree, parent, r.clone());
+            self.build_wait(&mut tree, parent, Some(wait), now);
         }
     }
 
@@ -2196,7 +2240,7 @@ impl Engine {
         if b.moving(body) == Some(walk) {
             return;
         }
-        let mut reason = BuildWait::Refused(why.clone());
+        let mut reason = BuildWait::Refused(why.clone(), None);
         if self
             .led
             .get(&a)
@@ -2572,9 +2616,9 @@ impl Engine {
             detail: String::new(),
         };
         self.activities.next = tree.next();
-        if let Err(r) = self
-            .activities
-            .member_wait(tree, activity, now, why.unwrap_or(&none))
+        if let Err(r) =
+            self.activities
+                .member_wait(tree, activity, now, why.unwrap_or(&none), None, false)
         {
             eprintln!("worldd: why a leave waits was not said: {r}");
         }
@@ -3105,6 +3149,9 @@ impl Engine {
             for h in hands.iter().skip(1) {
                 b.release_pickup(parent, h.body, h.intent);
             }
+            if let Some(asm) = self.asm.as_mut() {
+                asm.settled(crew);
+            }
             return Ok(Some(ApproachWalk::Lead(m, ground, goal, face)));
         }
         if hands.iter().any(|h| {
@@ -3114,7 +3161,36 @@ impl Engine {
                 || c.body(h.body).is_none_or(|p| p.linear != Vec3::ZERO)
                 || c.input(h.body).is_none_or(|v| v.velocity != Vec3::ZERO)
         }) {
+            // #8717: the crew holds its part, its leader's walk is over, and a carrier is still on its way to its
+            // place by the part. Past [`SETTLING_SAID`] the build says so, the reason alone. The carrier goes on all
+            // the same: saying is not giving up. Whenever that is not so, nothing is kept of it.
+            let still = |id: Id| c.body(id).filter(|p| p.linear != Vec3::ZERO);
+            if carry.is_some()
+                && !walking.contains(&(crew, m.body))
+                && let Some(mover) = hands.iter().find_map(|h| still(h.body))
+                && let Some(asm) = self.asm.as_mut()
+            {
+                let waited = asm.settling(crew, now);
+                if waited >= SETTLING_SAID && asm.short(crew).is_none() {
+                    // No fact is stated: what keeps the carrier from its place is not tested here.
+                    let refusal = refusal(
+                        "member.crew-settling",
+                        format!(
+                            "{} holds its crew's part and has not come to its place by it for {} s",
+                            show(mover.id),
+                            waited / 1_000_000
+                        ),
+                    );
+                    let tested = None;
+                    asm.say_short(crew, crate::assembly::Stated { refusal, tested });
+                }
+            } else if let Some(asm) = self.asm.as_mut() {
+                asm.settled(crew);
+            }
             return Ok(None);
+        }
+        if let Some(asm) = self.asm.as_mut() {
+            asm.settled(crew);
         }
         let back = stands(&b.runner.controller, hands.get(1).ok_or_else(stale)?.body)?.1;
         let c = &mut b.runner.controller;
@@ -3186,6 +3262,7 @@ impl Engine {
         } else {
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             asm.approaches.remove(&crew);
+            asm.unstate(crew);
             let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
             let Err(r) = act(self, Verb::Put, put) else {
                 return Ok(None);

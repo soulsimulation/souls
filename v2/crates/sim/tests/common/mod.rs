@@ -3,6 +3,8 @@
 
 #![allow(dead_code)]
 
+pub mod trace;
+
 use import_eden::Import;
 use replica::bodies::{Class, Family, Resource};
 use replica::effects::{Header, Refusal, schema_hash};
@@ -33,6 +35,16 @@ pub fn town(fixture: &[u8]) -> (Town, BTreeMap<String, Id>) {
 
 /// A loaded world as a town, with a door writer whose header names `fixture`, and its named nodes.
 pub fn town_of(im: Import, fixture: &[u8]) -> (Town, BTreeMap<String, Id>) {
+    town_read(im, fixture, None)
+}
+
+/// As [`town_of`], each building read with the room check (#8412) or by its crossings' ends alone, whatever the
+/// engine reads by default (`Town::new_reading`).
+pub fn town_reading(im: Import, fixture: &[u8], room: bool) -> (Town, BTreeMap<String, Id>) {
+    town_read(im, fixture, Some(room))
+}
+
+fn town_read(im: Import, fixture: &[u8], room: Option<bool>) -> (Town, BTreeMap<String, Id>) {
     let Import {
         tree, rules, nodes, ..
     } = im;
@@ -52,7 +64,12 @@ pub fn town_of(im: Import, fixture: &[u8]) -> (Town, BTreeMap<String, Id>) {
     let header = Header::read(&encode(&v).unwrap()).unwrap();
     let next = tree.to_state().next;
     let ground = nodes["ground"];
-    let t = Town::new(tree, ground, Doors::new(header, rules, next)).expect("the town");
+    let doors = Doors::new(header, rules, next);
+    let t = match room {
+        Some(room) => Town::new_reading(tree, ground, doors, room),
+        None => Town::new(tree, ground, doors),
+    }
+    .expect("the town");
     (t, nodes)
 }
 
