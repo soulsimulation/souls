@@ -3611,3 +3611,368 @@ mod set_down_on_another_floor {
         }
     }
 }
+
+/// One reading of a floor's boxes for every check of a carry (#8766): each box is measured from the floor its
+/// carriers stand on, never from its building's origin. On a building of two floors 3 m apart, each with a wall and a
+/// low box of its own, the load a 2 m board: a wall stops a load on its own storey and on no other, for a step, for the
+/// place beside and for the set-down; a crew that climbs from one storey to the next reads the boxes where it is; a
+/// load found in a wall may come out of it and be set down.
+mod on_its_own_floor {
+    use std::collections::BTreeSet;
+
+    use replica::ids::Id;
+    use replica::pose::{Quat, Vec3};
+    use replica::world_model::{Audience, plain};
+
+    use super::super::{Carry, Fixed, Quad};
+    use crate::ground::scene::{FLOOR, Scene, Terrain};
+
+    const UP: i64 = 3_000_000;
+    const M: i64 = 1_000_000;
+
+    /// Downstairs: a box 0.2 m high at (-3, -3) m and a wall on x = 0 for z from -4.5 to -1.5 m. Upstairs: a box 0.3 m
+    /// high at (3, 3) m and a wall on x = 0 for z from 1.5 to 4.5 m. Both walls 2.4 m high and 0.2 m thick.
+    const TWO_FLOORS: &str = r#"{
+      "format": "souls/import-eden/1",
+      "kinds": [{"ref": "core-hall@1", "hash": "aa", "name": "core:hall", "form": "point"},
+                {"ref": "core-crate@1", "hash": "ab", "name": "core:crate", "form": "point"}],
+      "things": [
+        {"id": "e_hall", "def": "core-hall@1", "ref": "core-hall@1", "parent": null, "pose": [0, 0, 0, 0],
+         "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-hall",
+         "floors": [{"level": 0, "y": 0, "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]},
+                    {"level": 1, "y": 3000, "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]}],
+         "rooms": [{"id": "low", "name": "Low", "floor": 0, "pose": [0, 0, 0, 0], "height": 2400,
+                    "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]},
+                   {"id": "high", "name": "High", "floor": 1, "pose": [0, 3000, 0, 0], "height": 2400,
+                    "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]}]},
+        {"id": "e_low", "def": "core-crate@1", "ref": "core-crate@1", "parent": "e_hall",
+         "pose": [-3000, 0, -3000, 0], "world": [-3000, 0, -3000, 0], "scale_ppm": 1000000,
+         "slot": {"room": "low"}, "name": "low-box", "solids": [[0, 0, 150, 150, 0, 0, 200, 0, 0]]},
+        {"id": "e_high", "def": "core-crate@1", "ref": "core-crate@1", "parent": "e_hall",
+         "pose": [3000, 0, 3000, 0], "world": [3000, 3000, 3000, 0], "scale_ppm": 1000000,
+         "slot": {"room": "high"}, "name": "high-box", "solids": [[0, 0, 150, 150, 0, 0, 300, 0, 0]]},
+        {"id": "e_wall_low", "def": "core-crate@1", "ref": "core-crate@1", "parent": "e_hall",
+         "pose": [0, 0, -3000, 0], "world": [0, 0, -3000, 0], "scale_ppm": 1000000,
+         "slot": {"room": "low"}, "name": "low-wall", "solids": [[0, 0, 100, 1500, 0, 0, 2400, 0, 0]]},
+        {"id": "e_wall_high", "def": "core-crate@1", "ref": "core-crate@1", "parent": "e_hall",
+         "pose": [0, 0, 3000, 0], "world": [0, 3000, 3000, 0], "scale_ppm": 1000000,
+         "slot": {"room": "high"}, "name": "high-wall", "solids": [[0, 0, 100, 1500, 0, 0, 2400, 0, 0]]}
+      ],
+      "doors": [],
+      "places": [],
+      "bake": {"things": 5},
+      "byRef": {"core-hall@1": 1, "core-crate@1": 4}
+    }"#;
+
+    const LOW: &str = "e_hall/floor-0";
+    const HIGH: &str = "e_hall/floor-1";
+
+    /// The two ends of a crew about (x, z) with its feet `y` up, its line along x (`along`) or along z.
+    fn crew(along: bool, x: i64, y: i64, z: i64) -> (Vec3, Vec3) {
+        match along {
+            true => (Vec3::new(x + M, y, z), Vec3::new(x - M, y, z)),
+            false => (Vec3::new(x, y, z + M), Vec3::new(x, y, z - M)),
+        }
+    }
+
+    /// A carry of the 2 m board whose ground is `ground`, held about (x, z) by a crew whose feet are `y` up.
+    fn held(im: &import_eden::Import, ground: &str, along: bool, at: [i64; 3]) -> Carry {
+        let world = im.nodes["world"];
+        let mut carry = Carry::new(
+            world,
+            Id::new(world.scope(), 999_999).unwrap(),
+            im.nodes[ground],
+            Audience::Everyone,
+            super::header(world),
+            im.rules.clone(),
+        );
+        carry.span = 2 * M;
+        let (f, b) = crew(along, at[0], at[1], at[2]);
+        let (p, q) = carry.node_at(f, b).unwrap();
+        carry.track.push((0, p, q));
+        carry
+    }
+
+    /// What a step of `carry` to a crew about (x, z) with its feet `y` up answers: nothing, or its refusal's name.
+    fn step(carry: &mut Carry, fixed: &Fixed, along: bool, at: [i64; 3]) -> Option<String> {
+        let (f, b) = crew(along, at[0], at[1], at[2]);
+        let r = carry
+            .stage(1, f, b, fixed)
+            .err()
+            .map(|r| r.name.to_string());
+        if r.is_none() {
+            let node = carry.staged.take().expect("a staged step").node;
+            carry.track.push((1, node.0, node.1));
+        }
+        r
+    }
+
+    const BLOCKED: &str = "carry-load-blocked";
+
+    /// A load carried into a wall is refused on the wall's own storey, and passes where a wall stands on the other:
+    /// alike for a carry whose ground is the storey it is on, and for one begun on the other storey, whose ground's
+    /// reading the engine keeps giving it. On main the upper storey answered the opposite, both ways.
+    #[test]
+    fn a_wall_stops_a_load_on_its_own_storey_and_on_no_other() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        for (ground, y, z, stopped) in [
+            (LOW, 0, -3 * M, true),
+            (LOW, 0, 3 * M, false),
+            (HIGH, UP, 3 * M, true),
+            (HIGH, UP, -3 * M, false),
+            // Its ground the other storey's.
+            (LOW, UP, 3 * M, true),
+            (LOW, UP, -3 * M, false),
+            (HIGH, 0, -3 * M, true),
+            (HIGH, 0, 3 * M, false),
+        ] {
+            let fixed = Fixed::of(&im.tree, im.nodes[ground]).unwrap();
+            // Its front end 0.6 m short of the wall's plan, then on it.
+            let mut carry = held(&im, ground, true, [-1_600_000, y, z]);
+            let answer = step(&mut carry, &fixed, true, [-M, y, z]);
+            assert_eq!(
+                answer.as_deref(),
+                stopped.then_some(BLOCKED),
+                "ground {ground}, feet {y} up, z {z}"
+            );
+        }
+    }
+
+    /// A floor's reading is measured from its own surface: upstairs the wall and the box there stand from 0, and what
+    /// stands downstairs is not among its outlines; downstairs as ever. Read from the other storey's height each is
+    /// the other's.
+    #[test]
+    fn a_floors_boxes_are_measured_from_its_own_surface() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let spans = |f: &Fixed| -> BTreeSet<(i64, [i64; 2])> {
+            f.quads
+                .iter()
+                .zip(&f.heights)
+                .map(|(q, h)| (q[0][1], *h))
+                .collect()
+        };
+        let low = Fixed::of(&im.tree, im.nodes[LOW]).unwrap();
+        let high = Fixed::of(&im.tree, im.nodes[HIGH]).unwrap();
+        assert_eq!((low.level(), high.level()), (Some(0), Some(UP)));
+        // Downstairs: its own two from 0, and the two upstairs 3 m up (as main read them).
+        let want_low = BTreeSet::from([
+            (-3_150_000, [0, 200_000]),
+            (-4_500_000, [0, 2_400_000]),
+            (2_850_000, [UP, UP + 300_000]),
+            (1_500_000, [UP, UP + 2_400_000]),
+        ]);
+        assert_eq!(spans(&low), want_low);
+        // Upstairs: its own two from 0; those downstairs do not rise above it.
+        let want_high = BTreeSet::from([(2_850_000, [0, 300_000]), (1_500_000, [0, 2_400_000])]);
+        assert_eq!(spans(&high), want_high);
+        // Each read from the other's height is the other's reading, and from its own height itself.
+        assert_eq!(spans(&low.seen_from(UP)), want_high);
+        assert_eq!(spans(&high.seen_from(0)), want_low);
+        assert_eq!(*low.seen_from(UP), high);
+        assert_eq!(*high.seen_from(0), low);
+        assert!(matches!(low.seen_from(0), std::borrow::Cow::Borrowed(_)));
+        // More outlines on it are read from another height with its own.
+        let more: Quad = [[0, 0], [M, 0], [M, M], [0, M]];
+        let with = high.with(&[more], &[[100_000, 200_000]]);
+        assert_eq!(with.level(), Some(UP));
+        assert!(spans(&with.seen_from(0)).contains(&(0, [UP + 100_000, UP + 200_000])));
+    }
+
+    /// A crew climbs from the lower storey to the upper with its load, its ground the lower storey's all the way and
+    /// its two carriers on different heights as it climbs (the front 0.3 m above the back): no step up the clear way
+    /// is refused, and upstairs the wall there stops it, the place over the wall downstairs does not, and its
+    /// set-down rests it on the box upstairs. Part of the way up, its feet 1.2 m up, the load (carried 1.05 m above
+    /// them) is still below the top of the wall downstairs (2.4 m): there it really meets that wall, and is refused.
+    #[test]
+    fn a_crew_that_climbs_to_the_next_storey_reads_the_boxes_where_it_is() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let fixed = Fixed::of(&im.tree, im.nodes[LOW]).unwrap();
+        let climb = |carry: &mut Carry, to: i64| {
+            // Along z = 0, clear of every box on both storeys: 0.3 m forward and 0.3 m up at each step.
+            let mut y = 0;
+            let mut x = -5 * M;
+            while y < to {
+                (x, y) = (x + 300_000, y + 300_000);
+                let (f, b) = (Vec3::new(x + M, y, 0), Vec3::new(x - M, y - 300_000, 0));
+                let r = carry.stage(1, f, b, &fixed);
+                assert!(
+                    r.is_ok(),
+                    "climbing, feet {y} up: {:?}",
+                    r.err().map(|r| r.name)
+                );
+                let node = carry.staged.take().unwrap().node;
+                carry.track.push((1, node.0, node.1));
+            }
+            (x, y)
+        };
+        // To the upper storey, then level on it.
+        let mut carry = held(&im, LOW, true, [-5 * M, 0, 0]);
+        let (x, y) = climb(&mut carry, UP);
+        assert_eq!((x, y), (-2 * M, UP));
+        assert_eq!(step(&mut carry, &fixed, true, [x, UP, 0]), None);
+        // Over the wall downstairs: clear upstairs.
+        let mut over = carry.planning_copy();
+        assert_eq!(step(&mut over, &fixed, true, [-1_600_000, UP, -M]), None);
+        assert_eq!(
+            step(&mut over, &fixed, true, [-1_600_000, UP, -3 * M]),
+            None
+        );
+        assert_eq!(step(&mut over, &fixed, true, [-M, UP, -3 * M]), None);
+        // Into the wall upstairs: stopped.
+        let mut into = carry.planning_copy();
+        assert_eq!(step(&mut into, &fixed, true, [-1_600_000, UP, M]), None);
+        assert_eq!(step(&mut into, &fixed, true, [-1_600_000, UP, 3 * M]), None);
+        assert_eq!(
+            step(&mut into, &fixed, true, [-M, UP, 3 * M]).as_deref(),
+            Some(BLOCKED)
+        );
+        // Set down over the box upstairs, on the node its carriers stand on and on its own ground alike: on its top.
+        for node in [HIGH, LOW] {
+            let mut down = held(&im, LOW, true, [3 * M, UP, 3 * M]);
+            let (f, b) = crew(true, 3 * M, UP, 3 * M);
+            let transfer = Id::new(im.nodes["world"].scope(), 999_998).unwrap();
+            down.set_down(&im.tree, 2, im.nodes[node], f, b, None, transfer)
+                .unwrap();
+            let (_, rest, _) = down.hoist.take().expect("on its way down").rest;
+            let (at, q): (Vec3, Quat) = (down.track[0].1, down.track[0].2);
+            let floor = Vec3::new(at.x, at.y - down.load.carried, at.z);
+            assert_eq!(
+                rest.y - down.load.resting(floor, q).unwrap().0.y,
+                300_000,
+                "on {node}"
+            );
+        }
+        // Part of the way up (feet 1.2 m), into the plan of the wall downstairs: its top is above the load.
+        let mut half = held(&im, LOW, true, [-5 * M, 0, 0]);
+        let (x, y) = climb(&mut half, 1_200_000);
+        assert_eq!(y, 1_200_000);
+        assert_eq!(step(&mut half, &fixed, true, [x, y, 0]), None);
+        assert_eq!(step(&mut half, &fixed, true, [-1_600_000, y, -M]), None);
+        assert_eq!(step(&mut half, &fixed, true, [-1_600_000, y, -3 * M]), None);
+        assert_eq!(
+            step(&mut half, &fixed, true, [-M, y, -3 * M]).as_deref(),
+            Some(BLOCKED)
+        );
+    }
+
+    /// The place beside a carry broken off upstairs: straight across where a wall stands downstairs, and nowhere
+    /// across the wall upstairs; alike whichever storey is the carry's ground. Only places 0.6 m or more toward +x are
+    /// let rest, so every one lies across the wall's plan.
+    #[test]
+    fn the_place_beside_reads_the_storey_its_carriers_stand_on() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        for ground in [HIGH, LOW] {
+            let fixed = Fixed::of(&im.tree, im.nodes[ground]).unwrap();
+            for (z, across) in [(-3 * M, true), (3 * M, false)] {
+                // Its line along z, 0.6 m short of the wall's plan.
+                let carry = held(&im, ground, false, [-600_000, UP, z]);
+                let found = carry
+                    .clear_asides(
+                        None,
+                        &fixed,
+                        |_| BTreeSet::new(),
+                        |_, band| {
+                            assert_eq!(
+                                band[0], UP,
+                                "it would rest on the floor its carriers stand on"
+                            );
+                            true
+                        },
+                        1_000,
+                    )
+                    .unwrap();
+                let over: Vec<_> = found.iter().filter(|d| d[0] >= 600_000).collect();
+                assert_eq!(
+                    !over.is_empty(),
+                    across,
+                    "ground {ground}, z {z}: {found:?}"
+                );
+            }
+        }
+    }
+
+    /// A carry that stands in a wall (main let one through upstairs; the world then restarted, or the carry is found
+    /// there): its first step reads what it stands in, so it may come out of the wall and never go deeper, and it may
+    /// be set down where it is.
+    #[test]
+    fn a_load_found_in_a_wall_comes_out_and_sets_down() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let fixed = Fixed::of(&im.tree, im.nodes[HIGH]).unwrap();
+        // Its front end 0.4 m past the wall's near face.
+        let at = [-700_000, UP, 3 * M];
+        let mut deeper = held(&im, HIGH, true, at);
+        assert_eq!(
+            step(&mut deeper, &fixed, true, [-400_000, UP, 3 * M]).as_deref(),
+            Some(BLOCKED)
+        );
+        let mut out = held(&im, HIGH, true, at);
+        assert_eq!(step(&mut out, &fixed, true, [-M, UP, 3 * M]), None);
+        assert_eq!(step(&mut out, &fixed, true, [-1_600_000, UP, 3 * M]), None);
+        // Clear of it, the wall stops it again.
+        assert_eq!(
+            step(&mut out, &fixed, true, [-M, UP, 3 * M]).as_deref(),
+            Some(BLOCKED)
+        );
+        let mut down = held(&im, HIGH, true, at);
+        let (f, b) = crew(true, at[0], at[1], at[2]);
+        let transfer = Id::new(im.nodes["world"].scope(), 999_998).unwrap();
+        down.set_down(&im.tree, 2, im.nodes[HIGH], f, b, None, transfer)
+            .expect("set down where it stands");
+    }
+
+    /// The ground storey and the open ground answer as before (#8766 decided: ground-floor answers do not change):
+    /// over the generated test worlds, every floor whose own surface is at its building's origin reads exactly what the
+    /// reading before read (each box from the ground under it by [`Terrain::ground`], those that rise above it), and
+    /// the open ground's reading has no level and is itself from any height.
+    #[test]
+    fn the_ground_storey_and_the_open_ground_read_as_before() {
+        let (mut floors, mut boxes, mut other) = (0, 0, 0);
+        for (seed, n) in [(1, 40), (2, 120), (7, 300)] {
+            let w = testworld::generate(seed, n).unwrap();
+            let im = import_eden::load(&w.text).unwrap();
+            let tree = &im.tree;
+            let open = Fixed::of(tree, im.nodes["ground"]).unwrap();
+            assert_eq!(open.level(), None);
+            assert!(!open.quads.is_empty());
+            assert_eq!(*open.seen_from(UP), open);
+            for id in im.nodes.values() {
+                let h = tree.handle(*id).unwrap();
+                if plain(tree.node(h).unwrap().kind().as_str()) != FLOOR {
+                    continue;
+                }
+                let Ok(scene) = Scene::of(tree, *id) else {
+                    continue;
+                };
+                let new = Fixed::of(tree, *id).unwrap();
+                if new.level() != Some(0) {
+                    other += 1;
+                    continue;
+                }
+                let t = scene.terrain.as_ref();
+                let (mut quads, mut heights) = (Vec::new(), Vec::new());
+                for s in &scene.solids {
+                    let c = s
+                        .ring
+                        .iter()
+                        .fold([0, 0], |a, p| [a[0] + p[0] / 4, a[1] + p[1] / 4]);
+                    let g = Terrain::ground(t, c[0], c[1], s.y0);
+                    if s.y1 > g {
+                        quads.push(s.ring);
+                        heights.push([s.y0 - g, s.y1 - g]);
+                    }
+                }
+                assert_eq!(
+                    (&new.quads, &new.heights),
+                    (&quads, &heights),
+                    "floor {id:?}"
+                );
+                floors += 1;
+                boxes += quads.len();
+            }
+        }
+        println!(
+            "#8766 ground storeys compared: {floors} floors, {boxes} boxes; floors off their origin: {other}"
+        );
+        assert!(floors > 0 && boxes > 0);
+    }
+}

@@ -223,6 +223,28 @@ fn the_last_two_are_kept() {
     fs::remove_dir_all(&d).unwrap();
 }
 
+/// #8770: the last checkpoint taken not yet written, the next one waits for it, and each time is counted; written, it
+/// does not.
+#[test]
+#[cfg(debug_assertions)]
+fn w8770_a_checkpoint_is_busy_until_the_last_is_on_the_disk() {
+    let h = header();
+    let d = dir("busy");
+    let mut t = tree(&h, "0-base");
+    let mut c = Checkpoints::open(&d, 1, Blobs::default()).unwrap();
+    assert!(!c.busy(), "none taken yet");
+    c.progress().hold_writer(true);
+    take(&mut c, &mut t, &h, 1, b"").unwrap();
+    assert!(c.busy() && c.busy());
+    c.progress().hold_writer(false);
+    c.wait().unwrap();
+    assert!(!c.busy());
+    let s = c.stats();
+    assert_eq!((s.taken, s.written, s.held_busy), (1, 1, 2));
+    drop(c);
+    fs::remove_dir_all(&d).unwrap();
+}
+
 /// The root record is read whole too (#5211's rule for a node's record): a key this build does not read, or a seed
 /// its keeper refuses, passes the checkpoint over by name for the one before. Neither is read in part.
 #[test]
