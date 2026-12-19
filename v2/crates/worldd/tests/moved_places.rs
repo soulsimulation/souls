@@ -527,7 +527,11 @@ fn scenario(
     name: &str,
     play: impl FnOnce(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path),
 ) {
-    reopened(name, play, None::<fn(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path)>);
+    reopened(
+        name,
+        play,
+        None::<fn(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path)>,
+    );
 }
 
 /// [`scenario`], the world killed after `play` and, with `again`, served again from its log for it.

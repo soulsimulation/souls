@@ -1769,13 +1769,7 @@ impl Slots {
     /// A thing already carried is passed over: its places are taken back ([`Slots::withhold`]), so nobody took one
     /// since the check, and a crew's landing or a put is never held up in its hands. `by`: the bodies that ask, besides
     /// whoever a thing goes to.
-    pub fn still_free(
-        &self,
-        c: &Controller,
-        tree: &Tree,
-        effects: &[Effect],
-        by: &[Id],
-    ) -> R<()> {
+    pub fn still_free(&self, c: &Controller, tree: &Tree, effects: &[Effect], by: &[Id]) -> R<()> {
         let mut moved: Vec<(Id, Option<Id>)> = Vec::new();
         for e in effects {
             match &e.body {

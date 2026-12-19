@@ -2380,8 +2380,9 @@ fn raced(
     let mut send = |tick: i64, who: Id, verb: &str, target: Option<Id>, to: Option<Vec3>| {
         let sequence = sequences.entry(who).or_insert(0u64);
         *sequence += 1;
-        let int =
-            |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);
+        let int = |n: i64| {
+            u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint)
+        };
         let i = Intent {
             actor: Actor::Soul(who),
             verb: name(verb),
@@ -2468,7 +2469,7 @@ fn raced(
 }
 
 /// The tick Ada's take arrives at ([`raced`]), long after Bo's walk.
-const TAKE_AT: i64 = 200;
+const TAKE_AT: i64 = 500;
 
 /// #8725 at the write: whichever tick Bo's sit on a place of `thing` falls in beside Ada's take of it, Bo is never in a
 /// thing in Ada's hands. Whoever is written first has it: the other is refused by name, and at least one sit of the
@@ -2477,46 +2478,49 @@ fn a_sit_beside_a_take(thing: Id, point: Vec3) {
     let (taken, _, at, _) = raced(thing, point, None);
     taken.expect("the take alone");
     let at = at.expect("the take alone is written");
-    let mut both = Vec::new();
+    let mut other = Vec::new();
     let (mut sitter, mut taker) = (0, 0);
-    for sit_at in at - 5..=at + 1 {
+    for sit_at in at - 5..=at + 2 {
         let (taken, sat, written, seated) = raced(thing, point, Some(sit_at));
         let sat = sat.expect("a sit was asked");
-        println!("take written at {at} alone; sit at {sit_at}: {sat:?}; take {taken:?} {written:?}");
+        println!(
+            "take written at {at} alone; sit at {sit_at}: {sat:?}; take {taken:?} {written:?}"
+        );
         match (&taken, &sat) {
-            (Err(why), Ok(())) => {
-                assert_eq!(why, "thing-in-use", "sit at {sit_at}");
+            (Err(why), Ok(())) if why == "thing-in-use" => {
                 assert_eq!((written, seated.len()), (None, 1), "sit at {sit_at}");
                 sitter += 1;
             }
-            (Ok(()), Err(why)) => {
-                assert_eq!(why, "thing-not-at-rest", "sit at {sit_at}");
+            (Ok(()), Err(why)) if why == "thing-not-at-rest" => {
                 assert!(seated.is_empty(), "sit at {sit_at}: {seated:?}");
                 taker += 1;
             }
-            _ => both.push((sit_at, taken, sat)),
+            _ => other.push((sit_at, taken, sat)),
         }
     }
-    assert!(both.is_empty(), "a body in a thing carried off: {both:?}");
-    assert!(sitter > 0 && taker > 0, "each first once: {sitter}, {taker}");
+    assert!(
+        other.is_empty(),
+        "a body in a thing carried off, or a refusal that names neither: {other:?}"
+    );
+    assert!(
+        sitter > 0 && taker > 0,
+        "each first once: {sitter}, {taker}"
+    );
 }
 
-/// [`a_sit_beside_a_take`] for a thing walkers go round, whose take waits for the walkers' maps before its write.
+/// [`a_sit_beside_a_take`] for a thing walkers go round, whose take waits for the walkers' maps before its write: with
+/// the sitter on the ground those maps cut again, and off it, where no check of the maps notices the sit.
 #[test]
 fn i8725_a_sit_between_a_held_takes_check_and_its_write_keeps_the_thing() {
     let s = first_spot();
-    a_sit_beside_a_take(
-        crate_(),
-        Vec3::new(s.x - 700_000, 450_000, s.z - 1_000_000),
-    );
+    for away in [1_000_000, 20_000_000] {
+        a_sit_beside_a_take(crate_(), Vec3::new(s.x - 700_000, 450_000, s.z - away));
+    }
 }
 
 /// [`a_sit_beside_a_take`] for a thing with no boxes, whose take is written at the end of the tick it is checked in.
 #[test]
 fn i8725_a_sit_in_the_tick_of_a_takes_check_keeps_the_thing() {
     let s = first_spot();
-    a_sit_beside_a_take(
-        vessel(),
-        Vec3::new(s.x + 300_000, 450_000, s.z - 1_100_000),
-    );
+    a_sit_beside_a_take(vessel(), Vec3::new(s.x + 300_000, 450_000, s.z - 1_100_000));
 }
