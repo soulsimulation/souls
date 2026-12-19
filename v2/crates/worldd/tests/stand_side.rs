@@ -114,7 +114,10 @@ fn judged(kind: &str, site: Site) -> (Vec<String>, Vec<PlaceAt>) {
     let mut town = sim::walk::town::Town::new(im.tree, ground, doors).unwrap();
     town.set_entry(Vec3::ZERO);
     let buildings = town.buildings.clone();
-    let (places, ..) = worldd::places::register(&mut town, &kinds);
+    let (places, ..) = worldd::places::register_on(&mut town, &kinds, 1);
+    // Registered again, on more threads: the same points, as after a restart and in a replay.
+    let (again, ..) = worldd::places::register_on(&mut town, &kinds, 8);
+    assert_eq!(places, again, "{kind} {site:?}");
     let places: Vec<_> = places.into_iter().filter(|p| p.thing == it).collect();
     let view = town.view();
     // A body on the open ground at the world's entry: every door is between it and a thing indoors.
@@ -197,12 +200,22 @@ const fn indoors(building: &'static str, room: &'static str, at: [i64; 2], yaw: 
     }
 }
 
-/// The rehearsal's table (#8646, step 31): 1.0 m inside the wall and 1.4 m to the side of the front door, turned as
-/// its pusher left it. Its west seat's stand point was beyond the wall.
+/// The rehearsal's table (#8646, step 31): 1.0 m inside the wall and 1.4 m to the side of the door, turned as its
+/// pusher left it. One seat's stand point was beyond the wall.
 #[test]
 fn a_table_set_down_inside_a_door_is_joined_from_its_own_side() {
     none_wrong(&[(
         "card_table",
         indoors("hall", "hall", [-1_411, 18_996], 79_100),
     )]);
+}
+
+/// The same holds for a bench, at the same door and at the narrow one.
+#[test]
+fn a_bench_set_down_inside_a_door_is_sat_on_from_its_own_side() {
+    none_wrong(&[
+        ("bench", indoors("hall", "hall", [-1_411, 19_000], 0)),
+        ("bench", indoors("hall", "hall", [0, 19_000], 0)),
+        ("bench", indoors("hall", "hall", [14_000, 10_000], 90_000)),
+    ]);
 }

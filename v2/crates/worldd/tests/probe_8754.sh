@@ -24,6 +24,8 @@ S="--test pockets --test no_reach --test class_seats --test restart_places --tes
 build branch --lib --test probe_dump $S || exit 1
 run branch & b=$!
 (cd ..; bash v2/crates/worldd/tests/probe_dump.sh branch > $L/worlds.txt 2>&1; echo "== worlds"; grep -E "places, | total" $L/worlds.txt; cd $L; diff -r places-base places-branch | sed -E "s/Scope\(\[[^]]*\]\)/S/g" | cut -c1-500 | head -40)
+# The tree as it would be published: the pre-push check on it, while the sweeps run from their own programs.
+(cd ..; rm -f v2/crates/worldd/tests/probe_* v2/crates/worldd/tests/places_main.txt; echo "== quick"; V2_QUICK_BASE=$BASE bash v2/tools/ci.sh quick 2>&1 | grep -E "^v2:|^error|^warning|Diff in|rror:" -A6 | head -60; echo "quick exit ${PIPESTATUS[0]}"; git status --short | head)
 wait $m $b
 echo "== suites"
 cargo test -p worldd --lib places 2>&1 | grep -E "^test .*(FAILED|places)|test result|panicked"
