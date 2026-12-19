@@ -602,11 +602,8 @@ fn seated_in<G: Reach>(cx: &Cx<'_, G>, thing: Id) -> R<()> {
 }
 
 fn occupied(slots: &Slots, tree: &Tree, to: Frame) -> R<()> {
-    match slots.occupant(tree, to) {
-        Some(t) => refuse(
-            "slot-occupied",
-            format!("slot {:?} of {} holds {}", to.slot, show(to.node), show(t)),
-        ),
+    match to.slot.filter(|_| slots.occupant(tree, to).is_some()) {
+        Some(slot) => Err(super::slot_taken(to.node, slot, 1)),
         None => Ok(()),
     }
 }

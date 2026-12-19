@@ -4,7 +4,7 @@
  * is part of arriving, and a quick drop-and-reconnect (the browser was busy, the network blinked) is invisible
  * because playback runs a moment behind the server on frames it already holds. */
 import type { InitialWorldProgress } from './InitialWorldReadiness.ts';
-import { STREAM_CATCHING, STREAM_NOTICE, STREAM_RELOADING } from './v2-engine/stream-health.ts';
+import { STREAM_CATCHING, STREAM_NOTICE, STREAM_OUT_OF_STEP, STREAM_RELOADING } from './v2-engine/stream-health.ts';
 
 export const RECONNECT_GRACE_MS = 3000;
 
@@ -40,7 +40,7 @@ export function heldLabel(reason: string | null | undefined): string {
 }
 
 /** #8082: the stream's own notices (stream-health.ts streamNotice). */
-const STREAM_NOTICES: ReadonlySet<string> = new Set([STREAM_NOTICE, STREAM_RELOADING, STREAM_CATCHING]);
+const STREAM_NOTICES: ReadonlySet<string> = new Set([STREAM_NOTICE, STREAM_RELOADING, STREAM_CATCHING, STREAM_OUT_OF_STEP]);
 
 /** #8082 (decided 13 Dec): what the status row shows, the pill and the settled reason beside it. While a stream notice
  *  shows, the pill shows nothing: the notice is the one message (no "Catching up" or "View unavailable" run into it).

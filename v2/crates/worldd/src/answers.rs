@@ -7054,9 +7054,10 @@ impl Clock {
         let mut ended = match self.engine.as_mut() {
             Some(e) => {
                 let mut joint = e.joint(self.replica.tree(), &b.town.versions);
-                b.step_jointly(now, &mut joint)
+                // #8513: beside the world, so a walk to a thing ends where the thing is now.
+                b.step_jointly_in(self.replica.tree(), now, &mut joint)
             }
-            None => b.step(now),
+            None => b.step_jointly_in(self.replica.tree(), now, &mut sim::controller::Alone),
         };
         self.follow_walks.ended(&ended);
         let orders = std::mem::take(&mut b.orders.log);
@@ -9057,7 +9058,8 @@ impl Clock {
                 .collect();
             b.runner.places_of(of);
         }
-        let started = b.start_committed(asks);
+        // #8513: beside the world, so a walk to a thing is sent to where the thing is now.
+        let started = b.start_committed_in(self.replica.tree(), asks);
         let mut walked = Vec::new();
         for (&body, &(_, id)) in &b.runner.asks {
             if started.iter().any(|(i, r)| *i == id && r.is_ok()) {
@@ -9157,6 +9159,8 @@ impl Clock {
             .and_then(|b| b.stopped_short.remove(&id));
         // #5254: one done at a place moved off its point (that point in a passage's clearance), within its tolerance.
         let moved = self.bodies.as_mut().and_then(|b| b.goal_moved.remove(&id));
+        // #8513: a walk that followed a thing as far as it is sent on, and ended away from it.
+        let thing = self.bodies.as_mut().and_then(|b| b.thing_moved.remove(&id));
         let held = self.bodies.as_mut().and_then(|b| b.held_off_by.remove(&id));
         let no_spot = self.bodies.as_mut().and_then(|b| b.no_spot.remove(&id));
         let said = said.or(no_spot.as_ref());
@@ -9172,7 +9176,7 @@ impl Clock {
             (Ok(()), Some((mm, false))) => {
                 stopped_refusal = Refusal {
                     name: "walk.stopped-short",
-                    detail: stopped_short_detail(mm),
+                    detail: stopped_short_detail(mm, thing),
                 };
                 (Err("walk.stopped-short".to_owned()), Some(&stopped_refusal))
             }
@@ -9991,7 +9995,18 @@ impl Clock {
 /// `walk.stopped-short`'s words (#5619 A4): its next must be able to change something. The walk was already sent
 /// again from where it stood, its place let go between sends (#5808), so the same walk ends the same way; a walk to
 /// another point moves it, and its place with it. Whole within an answer's [`replica::intents::DETAIL_MOST`] bytes.
-fn stopped_short_detail(mm: u64) -> String {
+///
+/// #8513: `thing` is given for a walk to a thing whose place had changed when the walk came to where it was last sent
+/// and that was not sent on again: how far from the thing the body stands now, mm, when both are in one frame. Its
+/// words say only that, with no count, and name nobody and no place.
+fn stopped_short_detail(mm: u64, thing: Option<Option<u64>>) -> String {
+    if let Some(away) = thing {
+        let far = away.map_or_else(String::new, |mm| format!(" {mm} mm from it"));
+        return format!(
+            "stopped{far}: it had moved again when the walk came to where it was sent; next: look for where it is \
+             now, then walk to it again once it is at rest"
+        );
+    }
     format!(
         "stopped {mm} mm short of the point it was sent to: no way nearer it that this body can walk (ground it \
          cannot stand on, or bodies in the way); walking there again changes nothing; next: walk to another point \
@@ -16566,7 +16581,7 @@ mod tests {
     /// something.
     #[test]
     fn a5619_a4_a_stopped_short_walks_next_is_whole_in_its_answer() {
-        let words = stopped_short_detail(999_999);
+        let words = stopped_short_detail(999_999, None);
         assert_eq!(
             replica::intents::answer_detail(&words).as_deref(),
             Some(words.as_str()),
