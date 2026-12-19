@@ -163,8 +163,9 @@ fn hands_on_load(body: Id, on: OnLoad) -> Refusal {
 
 /// Whether carrier `body`, whose hands are `all`, has the `need` hands free that its grip of `load` takes (#8800):
 /// `hands-full` otherwise, naming the carrier, what it holds and the way out. Read from what its hands hold alone: a
-/// thing worn is in no hand, and one held in the other hand leaves a grip of one hand free. A body of fewer hands than
-/// the grip takes is asked for those it has.
+/// thing worn is in no hand, and one held in the other hand leaves a grip of one hand free. Another crew's load is not
+/// asked for: a body is in one started crew at a time (`body-in-activity`). A body of fewer hands than the grip takes is
+/// asked for those it has.
 pub fn free_for_grip(
     tree: &Tree,
     rules: &Rules,
@@ -174,15 +175,9 @@ pub fn free_for_grip(
     load: Id,
 ) -> R<()> {
     let need = need.min(all.len());
-    let on = on_load(tree, body).filter(|o| o.load != load);
-    let free = free_hands(tree, rules, body, all)
-        .len()
-        .saturating_sub(on.map_or(0, |o| o.hands));
+    let free = free_hands(tree, rules, body, all).len();
     if free >= need {
         return Ok(());
-    }
-    if let Some(on) = on {
-        return Err(hands_on_load(body, on));
     }
     let held: Vec<String> = all
         .iter()
