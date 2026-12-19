@@ -3312,7 +3312,7 @@ fn headroom_rejects_a_persistent_roof_over_a_runners_live_landing() {
 
 /// #8752: a roof whose middle stands over low ground and whose low end stands over a pond on higher ground in the
 /// next square: the dry ground under that end is cut round the whole roof, the wading ground is left.
-fn roof_over_a_pond(y0: i64) -> Town {
+fn roof_over_a_pond(y0: i64, yaw: i64) -> Town {
     use crate::ground::scene::{F_PLACE_OF, F_WATER_LEVEL};
     let w = testworld::generate(1, 0).unwrap();
     let z = -88i64;
@@ -3331,7 +3331,10 @@ fn roof_over_a_pond(y0: i64) -> Town {
             Change::Create {
                 node: new_id(&t, 752),
                 kind: box_kind(&t),
-                pose: on_ground(&t, Vec3::new(7 * M, 0, z * M)),
+                pose: Pose {
+                    orientation: Quat::from_yaw_mdeg(yaw).unwrap(),
+                    ..on_ground(&t, Vec3::new(7 * M, 0, z * M))
+                },
                 audience: Audience::Everyone,
                 fields: BTreeMap::from([(
                     F_SOLIDS,
@@ -3358,154 +3361,142 @@ fn roof_over_a_pond(y0: i64) -> Town {
     t
 }
 
-#[test]
-fn o31_probe_wading_under_a_low_roof() {
-    use crate::gaits::Ground;
-    use crate::host::Runner;
+/// A body of `height_mm` that may wade, planned and walked by the runner from dry ground beside the pond of
+/// [`roof_over_a_pond`] to `to` (mm): where it ends and on what ground, or the plan's refusal.
+fn waded(height_mm: i64, to: [i64; 2]) -> Result<(Vec3, crate::gaits::Ground), Refusal> {
     use crate::routes::{CLIMB, WADE};
     use replica::bodies::{Class, Family, Resource};
     use replica::kinds::sizes::Build;
-    for y0 in [2_200, 2_500] {
-        for height_mm in [1_750, 2_300] {
-            for (what, from, to) in [
-                ("to a spot under it", [18_500, -94_000], [18_500, -88_000]),
-                ("past it", [18_500, -94_000], [18_500, -82_000]),
-                ("round a corner", [24_000, -94_000], [17_500, -83_000]),
-            ] {
-                let mut t = roof_over_a_pond(y0);
-                let at = |p: [i64; 2]| Vec3::new(p[0] * 1000, 0, p[1] * 1000);
-                let who = new_id(&t, 754);
-                t.allow(who, HANDS | CLIMB | WADE);
-                let frame = Frame {
-                    node: t.ground,
-                    slot: None,
-                };
-                let build = Build {
-                    height_mm,
-                    ..Build::STANDARD
-                };
-                let tag = format!("roof {y0} body {height_mm} {what}");
-                let dry = &t.surfaces[&t.ground];
-                let under = [18_500_000, -88_000_000];
-                let wade = &t.water.surfaces(Ground::Wading).unwrap()[&t.ground];
-                println!(
-                    "{tag}: dry holds it {}, wading holds it {}, the dry limits permit the point {}",
-                    dry.holds(under),
-                    wade.holds(under),
-                    t.basis.open.headroom.permits(
-                        t.basis.open.tops.as_deref(),
-                        height_mm * 1000,
-                        under,
-                        under
-                    )
-                );
-                let body = dry
-                    .place_built(who, frame, at(from), Quat::IDENTITY, build)
-                    .unwrap();
-                let legs = match t.plan(&body, t.ground, at(to)) {
-                    Ok(l) => l,
-                    Err(e) => {
-                        println!("{tag}: plan refused {} {}", e.name, e.detail);
-                        continue;
-                    }
-                };
-                let family = Family {
-                    name: Name::new("souls:humanoid").unwrap(),
-                    resources: ["souls:leg-left", "souls:leg-right"]
-                        .map(|n| Resource {
-                            name: Name::new(n).unwrap(),
-                            class: Class::Locomotion,
-                            slot: None,
-                        })
-                        .to_vec(),
-                };
-                let mut run = Runner::new(50_000);
-                run.controller.add_built(family, body, build).unwrap();
-                let route = skills::route::Route::new(
-                    legs.iter()
-                        .map(|l| skills::route::Leg {
-                            link: l.link,
-                            to: l.to,
-                        })
-                        .collect(),
-                    M,
-                    run.tick,
-                );
-                run.start(who, Box::new(route)).unwrap();
-                let (mut under_it, mut least) = (0, i64::MAX);
-                for _ in 0..2_000 {
-                    run.tick(&mut t).unwrap();
-                    let p = run.controller.body(who).unwrap().pose.position;
-                    if (7 * M..=19 * M).contains(&p.x)
-                        && (-89_200_000..=-86_800_000).contains(&p.z)
-                    {
-                        under_it += 1;
-                        assert_eq!(run.controller.ground(who), Ground::Wading);
-                        let bed = t.basis.open.terrain.as_ref().unwrap();
-                        assert_eq!(bed.height_at(p.x, p.z), Some(p.y), "stands on the bed");
-                        least = least.min(y0 * 1000 - p.y);
-                    }
-                    if run.ended.contains_key(&who) {
-                        break;
-                    }
-                }
-                println!(
-                    "{tag}: legs {}, ended {:?} at {:?}, {under_it} ticks under the roof, least room {least} µm, refused {:?}",
-                    legs.len(),
-                    run.ended.get(&who),
-                    run.controller.body(who).unwrap().pose.position,
-                    run.refused
-                );
-            }
+    let mut t = roof_over_a_pond(2_200, 0);
+    let who = new_id(&t, 754);
+    t.allow(who, HANDS | CLIMB | WADE);
+    let build = Build {
+        height_mm,
+        ..Build::STANDARD
+    };
+    let frame = Frame {
+        node: t.ground,
+        slot: None,
+    };
+    let from = Vec3::new(18_500_000, 0, -94 * M);
+    let body = t.surfaces[&t.ground]
+        .place_built(who, frame, from, Quat::IDENTITY, build)
+        .unwrap();
+    let legs = t.plan(&body, t.ground, Vec3::new(to[0] * 1000, 0, to[1] * 1000))?;
+    let family = Family {
+        name: Name::new("souls:humanoid").unwrap(),
+        resources: ["souls:leg-left", "souls:leg-right"]
+            .map(|n| Resource {
+                name: Name::new(n).unwrap(),
+                class: Class::Locomotion,
+                slot: None,
+            })
+            .to_vec(),
+    };
+    let mut run = crate::host::Runner::new(50_000);
+    run.controller.add_built(family, body, build).unwrap();
+    let route = skills::route::Route::new(
+        legs.iter()
+            .map(|l| skills::route::Leg {
+                link: l.link,
+                to: l.to,
+            })
+            .collect(),
+        M,
+        run.tick,
+    );
+    run.start(who, Box::new(route)).unwrap();
+    for _ in 0..2_000 {
+        run.tick(&mut t).unwrap();
+        if run.ended.contains_key(&who) {
+            break;
         }
+    }
+    let p = run.controller.body(who).unwrap().pose.position;
+    Ok((p, run.controller.ground(who)))
+}
+
+/// #8752: no walk is planned for a body over 1.8 m to a spot in the water under a roof 1.75 m over the bed there. One
+/// beside the roof is, and so is the spot under it for a standard body.
+#[test]
+fn a_tall_body_is_not_walked_to_wading_ground_under_a_low_roof() {
+    use crate::gaits::Ground;
+    let (under, beside) = ([18_500, -88_000], [18_500, -90_500]);
+    for (height_mm, to) in [(1_750, under), (1_750, beside), (2_300, beside)] {
+        let (p, on) = waded(height_mm, to).unwrap();
+        assert_eq!(on, Ground::Wading, "{height_mm} to {to:?}");
+        assert_eq!(p.y, 450_000, "{height_mm} to {to:?}: on the bed");
+        let off = (p.x - to[0] * 1000).abs().max((p.z - to[1] * 1000).abs());
+        assert!(off <= 300_000, "{height_mm} to {to:?}: ended at {p:?}");
+    }
+    match waded(2_300, under) {
+        Err(e) => assert_eq!((e.name, &*e.detail), ("no-route", "not enough headroom")),
+        Ok(at) => panic!("2300 mm under 1750 mm of room: {at:?}"),
     }
 }
 
+/// #8752: on wading ground that holds the ground's limits, the mover stops a body over 1.8 m at the edge of a roof
+/// 1.75 m over the bed, and lets a standard body through.
 #[test]
-fn o31_probe_the_mover_steps_under_a_low_roof() {
+fn the_mover_stops_a_tall_wading_body_at_a_low_roof() {
     use crate::gaits::{Ground, WADE as GAIT};
     use crate::routes::{CLIMB, WADE};
     use replica::kinds::sizes::{Build, Size};
     use replica::pose::{ControllerInput, Mode};
-    for y0 in [2_200, 2_500] {
-        for height_mm in [1_750, 2_300] {
-            let mut t = roof_over_a_pond(y0);
-            let who = new_id(&t, 755);
-            t.allow(who, HANDS | CLIMB | WADE);
-            let held = t.surfaces_on(Size::Standard, Ground::Wading).unwrap()[&t.ground].clone();
-            let mut given = held.clone();
-            given.set_headroom(&t.basis.open.headroom);
-            for (what, on) in [("as the town holds it", held), ("given the limits", given)] {
-                let build = Build {
-                    height_mm,
-                    ..Build::STANDARD
-                };
-                let frame = Frame {
-                    node: t.ground,
-                    slot: None,
-                };
-                // In the pond, 1.3 m outside the roof's edge, wading toward its middle line.
-                let start = Vec3::new(18_500_000, 0, -90_500_000);
-                let mut b = on
-                    .place_built(who, frame, start, Quat::IDENTITY, build)
-                    .unwrap();
-                let input = ControllerInput {
-                    velocity: Vec3::new(0, 0, GAIT.speed),
-                    mode: Mode::Surface,
-                };
-                let mut refused = None;
-                for k in 0..56 {
-                    if let Err(e) = on.step(&mut b, input, 50_000, (k + 1) * 50_000) {
-                        refused = Some((k, e.name, e.detail));
-                        break;
-                    }
-                }
-                println!(
-                    "mover, roof {y0} body {height_mm}, {what}: at {:?}, room {} µm, refused {refused:?}",
-                    b.pose.position,
-                    y0 * 1000 - b.pose.position.y
-                );
+    let mut t = roof_over_a_pond(2_200, 0);
+    let who = new_id(&t, 755);
+    t.allow(who, HANDS | CLIMB | WADE);
+    let mut on = t.surfaces_on(Size::Standard, Ground::Wading).unwrap()[&t.ground].clone();
+    on.set_headroom(&t.basis.open.headroom);
+    for (height_mm, through) in [(1_750, true), (2_300, false)] {
+        let build = Build {
+            height_mm,
+            ..Build::STANDARD
+        };
+        let frame = Frame {
+            node: t.ground,
+            slot: None,
+        };
+        let start = Vec3::new(18_500_000, 0, -90_500_000);
+        let mut b = on
+            .place_built(who, frame, start, Quat::IDENTITY, build)
+            .unwrap();
+        let input = ControllerInput {
+            velocity: Vec3::new(0, 0, GAIT.speed),
+            mode: Mode::Surface,
+        };
+        let refused =
+            (1..=56).find_map(|k| on.step(&mut b, input, 50_000, k * 50_000).err());
+        let z = b.pose.position.z;
+        if through {
+            assert!(refused.is_none(), "{refused:?}");
+            assert!(z > -88_100_000, "under the roof: {z}");
+        } else {
+            assert_eq!(refused.expect("stopped").name, "no-route");
+            // The roof's edge is at -89.2 m, and the ground is cut a body's radius and a margin before it.
+            assert!((-89_700_000..=-89_500_000).contains(&z), "at its edge: {z}");
+        }
+    }
+}
+
+/// #8752: the point a tall body is refused at is inside the roof's outline, never on the edge the dry ground beside
+/// it is cut to, whichever way the roof is turned.
+#[test]
+fn dry_ground_cut_round_a_low_roof_is_free_to_a_tall_body_up_to_its_edge() {
+    for yaw in [0, 20_000, -33_000] {
+        let t = roof_over_a_pond(2_200, yaw);
+        let open = &t.basis.open;
+        let free = |p: [i64; 2]| open.headroom.permits(open.tops.as_deref(), 2_300_000, p, p);
+        let (mut corners, mut inside) = (0, 0);
+        for v in open.squares[&(1, -6)].iter().flat_map(|p| &p.vertices) {
+            let p = [i64::from(v[0]) * 1000, i64::from(v[2]) * 1000];
+            assert!(free(p), "yaw {yaw}: a corner of the dry ground, {p:?}");
+            corners += 1;
+            // 20 mm on, each way: off the dry ground and inside the outline at a corner the roof cut.
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                inside += usize::from(!free([p[0] + dx * 20_000, p[1] + dz * 20_000]));
             }
         }
+        assert!(corners > 0 && inside > 0, "yaw {yaw}: {corners}, {inside}");
     }
 }

@@ -9,6 +9,9 @@ use std::sync::Arc;
 
 type Square = (i32, i32);
 const BAND: i64 = BODY_HIGH * 1000;
+/// How far inside an outline ground cut round it may still reach, µm: the rounding of the cut's edges, as
+/// [`window`] and [`over`] allow for it.
+const EDGE: i64 = 4000;
 
 #[derive(Debug)]
 struct Limit {
@@ -28,8 +31,9 @@ impl Limit {
 }
 
 /// One square's limits. With each, whether the square's ground is cut round the solid's whole outline
-/// ([`Limit::whole`]), as round a box on a ground with no terrain: it is then no limit to a higher head on that
-/// square, where no body is under it. Read from the ground under that square alone (#8713).
+/// ([`Limit::whole`]), as round a box on a ground with no terrain: no body on dry ground is under it there, so a
+/// line past it is not judged, only a point inside its outline. Such a point is on water's bed, which is cut by one
+/// height for the whole solid (#8752). Read from the ground under that square alone (#8713).
 type Here = Vec<(Arc<Limit>, bool)>;
 
 #[derive(Clone, Debug, Default)]
@@ -250,7 +254,17 @@ impl Headroom {
                 continue;
             };
             for (limit, whole) in limits.iter() {
-                if *whole || (!limit.terrain && (limit.gap >= height || limit.gap < BAND)) {
+                if *whole {
+                    let under = |p: [i64; 2]| {
+                        overlap([p[0], p[1], p[0], p[1]], window(sq)).is_some()
+                            && within(&limit.ring, p)
+                    };
+                    if under(a) || under(b) {
+                        return false;
+                    }
+                    continue;
+                }
+                if !limit.terrain && (limit.gap >= height || limit.gap < BAND) {
                     continue;
                 }
                 let Some(bb) = overlap(line, limit.bounds.map(|x| i64::from(x) * 1000)) else {
@@ -281,6 +295,21 @@ impl Headroom {
         }
         true
     }
+}
+
+/// Whether `p` (µm) lies inside a solid's outline (convex), more than [`EDGE`] from each of its edges: a body beside
+/// the solid, on the edge its ground was cut to, does not.
+fn within(ring: &[P], p: [i64; 2]) -> bool {
+    let sides = |sign: i128| {
+        (0..ring.len()).all(|i| {
+            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+            let [ax, az, bx, bz] = [a.x, a.y, b.x, b.y].map(|v| i128::from(v) * 1000);
+            let (dx, dz) = (bx - ax, bz - az);
+            let side = dx * (i128::from(p[1]) - az) - dz * (i128::from(p[0]) - ax);
+            side * sign > i128::from(EDGE) * ((dx * dx + dz * dz).isqrt() + 1)
+        })
+    };
+    ring.len() >= 3 && (sides(1) || sides(-1))
 }
 
 // Closed segment and simple polygon, in µm. A touch counts.
