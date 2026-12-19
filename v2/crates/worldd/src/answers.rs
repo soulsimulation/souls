@@ -14110,8 +14110,7 @@ mod tests {
                 clock: Arc::clone(&clock),
                 jump: Arc::clone(&jump),
             }));
-            let world =
-                start(w.replica, toggles::rules(), Held::new(Vec::new()), cfg).unwrap();
+            let world = start(w.replica, toggles::rules(), Held::new(Vec::new()), cfg).unwrap();
             run_until(&world, &clock, HAND0);
             let rx = send(
                 &world,
@@ -14135,13 +14134,14 @@ mod tests {
             }
             run_until(&world, &clock, HAND0 + BEHIND);
             let is_open = still_open(&rx);
-            println!("#8777: the clock jumped after {reads} reads: open after the catch-up: {is_open}");
+            println!(
+                "#8777: the clock jumped after {reads} reads: open after the catch-up: {is_open}"
+            );
             open.push(is_open);
             world.stop();
         }
         assert_eq!(
-            open,
-            [true; 3],
+            open, [true; 3],
             "open after the catch-up, by the reads before the jump"
         );
     }
