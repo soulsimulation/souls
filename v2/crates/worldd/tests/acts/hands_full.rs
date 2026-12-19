@@ -262,7 +262,10 @@ fn i8800_a_world_where_a_carrier_holds_both_sets_the_load_down_and_goes_on() {
     let mut tick = 70;
     while parent(&new.run.replay(), plank()).0 != Some(ground()) {
         tick += 1;
-        assert!(tick <= 70 + DOWN_IN, "the load is set down in {DOWN_IN} ticks");
+        assert!(
+            tick <= 70 + DOWN_IN,
+            "the load is set down in {DOWN_IN} ticks"
+        );
         new.to(tick);
     }
     println!("#8800 set down {} ticks after the start", tick - 70);
@@ -365,7 +368,10 @@ fn i8800_a_take_and_a_lift_that_cross_never_both_land() {
 #[test]
 fn i8800_a_take_that_crosses_a_lift_of_one_hand_lands() {
     let (c, at) = crossed(Some(TAKE_AT), true);
-    println!("#8800 one hand each: take {:?} at {at:?}, lift {:?}", c.take, c.lift);
+    println!(
+        "#8800 one hand each: take {:?} at {at:?}, lift {:?}",
+        c.take, c.lift
+    );
     c.lift.expect("asked").expect("lifted");
     c.take.expect("taken");
     assert!(c.held && c.carried, "a holds the vessel and the load");
