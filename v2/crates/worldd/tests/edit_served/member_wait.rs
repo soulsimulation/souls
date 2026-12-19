@@ -445,7 +445,8 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     let build = || {
                         let live = served_copy(&w).0;
                         let tree = live.tree();
-                        tree.handle(parent).map(|_| (joined(tree).len(), looked(tree)))
+                        tree.handle(parent)
+                            .map(|_| (joined(tree).len(), looked(tree)))
                     };
                     let from = world_tick(&w);
                     while build().is_some_and(|(members, _)| members > 0) {
