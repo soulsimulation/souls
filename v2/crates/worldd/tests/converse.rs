@@ -13,6 +13,8 @@
 //! - A4: a member reads every turn back from the text store in under 2 s; a non-member is refused.
 //! - A5: a leave is accepted; after a restart the conversation and its members are still there, a member speaks in
 //!   it, and both leave.
+//! - #8719: in a conversation and in an activity of another kind, a member's line said aloud to a named Soul outside it
+//!   reaches that Soul within the say's reach and no other outsider, read from the view tier the world serves.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
@@ -33,7 +35,7 @@ use replica::ids::{Hash, Id, Purpose, Scope, Version};
 use replica::intents::{Intent, Target};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::Value as Json;
-use replica::speech::{SAID, Said};
+use replica::speech::{Heard, SAID, Said, heard};
 use replica::tree::Rules as TreeRules;
 use replica::world_model::{Audience, Kind};
 use sim::links::Doors;
@@ -43,12 +45,13 @@ use sim::walk::town::Town;
 use worldd::answers::{self, Config};
 use worldd::bodies::Bodies;
 use worldd::checkers::Rules;
+use worldd::views::served::{self, Feed};
+use worldd::views::subscription::Hub;
 use worldd::words::SAY_REACH_MM;
 
 const LINEAGE: Scope = Scope([0xe2; 16]);
 const PLACE: &str = "souls:place";
 const WALKER: &str = "test:walker";
-const OPENER: &str = "souls:opener";
 
 fn name(s: &str) -> Name {
     Name::new(s).unwrap()
@@ -59,6 +62,17 @@ fn conversation() -> ActivityKind {
     let text = include_str!("../../replica/fixtures/activities/conversation.diag");
     let bytes = fixture_bytes(text).expect("the fixture encodes");
     ActivityKind::from_value(&decode(&bytes).unwrap().value).expect("a conversation kind")
+}
+
+/// An activity that is not a conversation (#8719): its own name, and roles that are none of a conversation's.
+const SUPPER: &str = "test:supper";
+
+fn supper() -> ActivityKind {
+    let mut k = conversation();
+    k.name = name(&pinned(SUPPER, 3));
+    k.roles[0].name = name("test:host");
+    k.roles[1].name = name("test:guest");
+    k
 }
 
 fn pinned(plain: &str, n: u8) -> String {
@@ -74,6 +88,7 @@ fn kinds() -> Vec<(&'static str, String)> {
             "souls:conversation",
             conversation().name.as_str().to_owned(),
         ),
+        (SUPPER, supper().name.as_str().to_owned()),
     ]
 }
 
@@ -133,9 +148,14 @@ fn soul(n: u64) -> Id {
     Id::new(Scope([0x7e; 16]), n).unwrap()
 }
 
-/// Where the bodies stand on the test world's open ground, west of the square, µm: two a metre apart, the third 2 m on.
+/// How many Souls stand in the world.
+const SOULS: u64 = 5;
+
+/// Where the bodies stand on the test world's open ground, west of the square, µm: four in a line a metre apart, the
+/// fifth 8 m from the first, beyond a say's reach.
 fn at(n: u64) -> Vec3 {
-    Vec3::new(-40_000_000 - (n as i64 - 1) * 1_000_000, 0, 30_000_000)
+    let m = if n == SOULS { 8 } else { n as i64 - 1 };
+    Vec3::new(-40_000_000 - m * 1_000_000, 0, 30_000_000)
 }
 
 fn header(zone: Id) -> Header {
@@ -173,21 +193,22 @@ fn tree_rules() -> TreeRules {
     };
     TreeRules {
         kinds: BTreeMap::from([
-            (full(PLACE), k("place", &["body", "souls:conversation"])),
+            (full(PLACE), k("place", &["body", "souls:conversation", SUPPER])),
             (full(WALKER), k("family", &[])),
             (full("souls:conversation"), k("activity", &[])),
+            (full(SUPPER), k("activity", &[])),
         ]),
-        souls: [soul(1), soul(2), soul(3)].into(),
+        souls: (1..=SOULS).map(soul).collect(),
         audiences: BTreeMap::new(),
     }
 }
 
-/// The world as built: three walkers on the ground.
+/// The world as built: its walkers on the ground.
 fn world() -> Replica {
     let g = ground();
     let h = header(g);
     let mut r = Replica::start(h.stored()).expect("a replica");
-    let effects: Vec<Value> = (1..=3)
+    let effects: Vec<Value> = (1..=SOULS)
         .map(|n| {
             Effect {
                 envelope: Envelope {
@@ -241,7 +262,7 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
         node: ground,
         slot: None,
     };
-    let placed = (1..=3)
+    let placed = (1..=SOULS)
         .map(|n| town.surfaces[&ground].place(soul(n), frame, at(n), Quat::IDENTITY))
         .collect::<Result<Vec<_>, _>>()?;
     let mut b = Bodies::new(town, 50_000)?;
@@ -333,10 +354,16 @@ struct Run {
 }
 
 fn serve_on(tag: &str, store: Mem, text: Arc<Store>) -> Run {
+    serve_viewed(tag, store, text, None)
+}
+
+/// [`serve_on`], each committed tick handed to the view tier `served` when given.
+fn serve_viewed(tag: &str, store: Mem, text: Arc<Store>, served: Option<Feed>) -> Run {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| bodies()));
-    cfg.engine = Some((tree_rules(), vec![conversation()]));
+    cfg.engine = Some((tree_rules(), vec![conversation(), supper()]));
     cfg.text = Some(Arc::clone(&text));
+    cfg.served = served;
     let rules = Rules {
         kinds: Json::Obj(Vec::new()).into(),
         moves: Json::Obj(Vec::new()),
@@ -388,7 +415,7 @@ impl Run {
             .collect()
     }
 
-    /// The node the entries numbered `seq` created of the conversation's kind.
+    /// The node the entries numbered `seq` created of an activity's kind.
     fn created(&self, seq: &[u64]) -> Id {
         for e in self.entries() {
             if !seq.contains(&e.envelope.sequence) {
@@ -397,7 +424,9 @@ impl Run {
             if let Body::Changes(cs) = &e.body {
                 for c in cs {
                     if let Change::Create { node, kind, .. } = &c.change
-                        && kind.as_str() == full("souls:conversation")
+                        && [full("souls:conversation"), full(SUPPER)]
+                            .iter()
+                            .any(|k| k == kind.as_str())
                     {
                         return *node;
                     }
@@ -460,12 +489,17 @@ impl Run {
 
 /// The opener's offer to Soul 2, under the ground.
 fn offer(c: &mut Client) -> Result<Vec<u64>, String> {
+    offer_of(c, &conversation())
+}
+
+/// An offer of an activity of `kind` to Soul 2, its maker in the kind's first role.
+fn offer_of(c: &mut Client, kind: &ActivityKind) -> Result<Vec<u64>, String> {
     c.act(
         "activity:offer",
         Some(ground()),
         &[
-            (1, Value::Text(conversation().name)),
-            (2, Value::Text(name(OPENER))),
+            (1, Value::Text(kind.name.clone())),
+            (2, Value::Text(kind.roles[0].name.clone())),
             (3, Value::Array(vec![soul(2).to_value()])),
         ],
     )
@@ -737,4 +771,132 @@ fn a5_a_leave_is_accepted_and_a_restart_keeps_the_conversation() {
     l2.expect("A5: the member's leave is accepted");
     assert_eq!(run.members(conv), None, "A5: ended with its last member");
     run.stop();
+}
+
+/// One frame of the view tier's socket.
+fn view_frame(s: &mut UnixStream) -> BTreeMap<u64, Value> {
+    let mut len = [0u8; 4];
+    s.read_exact(&mut len).expect("a view frame");
+    let mut f = vec![0u8; u32::from_be_bytes(len) as usize];
+    s.read_exact(&mut f).expect("a view frame");
+    match decode(&f).expect("a view frame").value {
+        Value::Map(m) => m,
+        other => panic!("a view frame: {other:?}"),
+    }
+}
+
+/// #8719: two Souls in an activity of `kind`, three outside it: the third 2 m and the fourth 3 m from the first, the
+/// fifth 8 m. Every line goes in as an intent on the world's socket, and what each Soul hears is read from the view
+/// tier's socket, each following its own body as the gateway subscribes it.
+fn said_to_by_name(tag: &str, kind: &ActivityKind) {
+    const LAST: &str = "goodbye, all of you";
+    let text = Arc::new(worldd::words::in_memory(LINEAGE).unwrap());
+    let mut hub = Hub::with_words(Arc::clone(&text));
+    hub.seed(world().tree());
+    let feed = served::start_with(hub).unwrap();
+    let run = serve_viewed(tag, Mem::with(Vec::new()), text, Some(feed.clone()));
+    let (ours, mut view) = UnixStream::pair().unwrap();
+    view.set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    std::thread::spawn(move || served::serve(&feed, 1, ours));
+    for n in 1..=SOULS {
+        let follow = Value::Map([(2, soul(n).to_value())].into());
+        let request = [
+            (1, Value::Array(vec![follow])),
+            (2, Value::Uint(3)),
+            (3, Value::Uint(64_000)),
+        ];
+        let f = encode(&Value::Map(
+            [
+                (1, Value::Uint(n)),
+                (2, Value::Map(request.into())),
+                (3, Value::Array(vec![soul(n).to_value()])),
+            ]
+            .into(),
+        ))
+        .unwrap();
+        view.write_all(&u32::try_from(f.len()).unwrap().to_be_bytes())
+            .unwrap();
+        view.write_all(&f).unwrap();
+    }
+    // Each subscription's first frame says it is held, so no line is said before all are.
+    let mut held = BTreeSet::new();
+    while held.len() < SOULS as usize {
+        let m = view_frame(&mut view);
+        assert!(!m.contains_key(&3), "subscribed: {m:?}");
+        held.insert(m.get(&1).cloned().map(|n| format!("{n:?}")));
+    }
+
+    let (mut a, mut b) = (run.client(1, 0), run.client(2, 0));
+    let act = run.created(&offer_of(&mut a, kind).expect("offered"));
+    b.act("activity:accept", Some(act), &[]).expect("accepted");
+    let to = |words: &str, n: u64| {
+        let w = Value::Map([(23, Value::Bytes(words.as_bytes().to_vec()))].into());
+        [(1, w), (2, soul(n).to_value())]
+    };
+    a.act("test:say", None, &to("thank you, we will be quick", 3))
+        .expect("said");
+    a.act("test:say", None, &to("and you, over there", SOULS))
+        .expect("said");
+    a.act("test:say", None, &to("are you still here", 99))
+        .expect("said");
+    // A private turn stays its members', even one that names an outsider in reach.
+    a.act("test:say", Some(act), &to("between us", 3))
+        .expect("said");
+    a.say(None, "where were we").expect("said");
+    // Raised, it reaches all five: once each has it, every line before it has been delivered.
+    let w = Value::Map([(23, Value::Bytes(LAST.as_bytes().to_vec()))].into());
+    a.act("test:shout", None, &[(1, w)]).expect("shouted");
+
+    let mut got: BTreeMap<u64, Vec<Heard>> = BTreeMap::new();
+    let mut done = 0;
+    while done < SOULS {
+        let m = view_frame(&mut view);
+        let (Some(Value::Uint(n)), Some(Value::Bytes(item))) = (m.get(&1), m.get(&2)) else {
+            panic!("an item: {m:?}");
+        };
+        if let Some(h) = heard(item).unwrap() {
+            done += u64::from(h.words.as_deref() == Some(LAST.as_bytes()));
+            got.entry(*n).or_default().push(h);
+        }
+    }
+    let lines = |n: u64| -> Vec<String> {
+        got[&n]
+            .iter()
+            .map(|h| String::from_utf8(h.words.clone().expect("its words")).unwrap())
+            .collect()
+    };
+    assert_eq!(
+        lines(3),
+        ["thank you, we will be quick", LAST],
+        "the Soul it was said to hears it, and nothing said to another or in private"
+    );
+    assert_eq!(lines(4), [LAST], "the outsider beside it overhears nothing");
+    assert_eq!(lines(SOULS), [LAST], "named, but out of the say's reach");
+    let all = [
+        "thank you, we will be quick",
+        "and you, over there",
+        "are you still here",
+        "between us",
+        "where were we",
+        LAST,
+    ];
+    assert_eq!(lines(2), all, "the other member hears every line");
+    assert_eq!(lines(1), all, "the speaker's own copies");
+    assert_eq!(
+        got[&1].iter().map(|h| h.heard_to).collect::<Vec<_>>(),
+        [Some(true), Some(false), Some(false), None, None, None],
+        "its own copy says whether the Soul it named heard: in reach, out of reach, gone, and no one named"
+    );
+    run.stop();
+}
+
+#[test]
+fn i8719_a_line_to_a_named_soul_reaches_it_from_a_conversation() {
+    said_to_by_name("8719c", &conversation());
+}
+
+#[test]
+fn i8719_a_line_to_a_named_soul_reaches_it_from_another_activity() {
+    said_to_by_name("8719s", &supper());
 }
