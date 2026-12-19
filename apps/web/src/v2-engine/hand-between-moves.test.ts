@@ -51,7 +51,7 @@ function handLow(body: THREE.Object3D): number {
     for (let k = 0; k < si.count; k++) { let w = 0; for (let j = 0; j < 4; j++) if (hand.has(m.skeleton.bones[si.getComponent(k, j)])) w += sw.getComponent(k, j); if (w > .5) low = Math.min(low, m.localToWorld(m.getVertexPosition(k, p)).y); } });
   return low;
 }
-function play(tpl: Awaited<ReturnType<typeof template>>, again: number, contact = 'work', PUT = T0 + 9_500_000, phase = 0, shelf = TOP, drift = (_t: number) => 0): Frame[] {
+function play(tpl: Awaited<ReturnType<typeof template>>, again: number, contact = 'work', PUT = T0 + 9_500_000, phase = 0, shelf = TOP, drift = (_t: number) => 0, up = Infinity): Frame[] {
   const b = new V2Bridge({ rulesVersion: 'hand-between-moves/1' });
   const node = (id: string, parent: string | null, kind: string, pos: number[], extra = {}) => ({ id, parent, kind, pos: pos as [number, number, number], slot: null as number | null, rot: [Q, 0, 0, 0] as [number, number, number, number], at: null, ...extra });
   const cup = node('c.1', 't.1', CUP, [0, 0, 0], { slot: 2 }), rot = [Q, 0, 0, 0] as const;
@@ -62,11 +62,13 @@ function play(tpl: Awaited<ReturnType<typeof template>>, again: number, contact 
   const work = (start: number, limb: string, run: string) => ({ body: 'b.7', name: 'souls:dine', target: 't.1', limbs: [limb, 'souls:eyes'], contact, run, start, ends: [start + 400_000, start + 3_600_000_000] });
   const moves = [work(T0, 'souls:hand-left', 'r1'), work(TAKE + again, 'souls:hand-right', 'r2'), work(PUT + again, 'souls:hand-left', 'r3')];
   const ends = [{ body: 'b.7', run: 'r1', at: TAKE }, { body: 'b.7', run: 'r2', at: PUT }];
+  // `up`: it gets up then, as the world records a rise and where it lands, and nothing else goes on
+  if (up < Infinity) { moves.splice(1, 2, { body: 'b.7', name: 'souls:rise', target: 't.1', limbs: ['souls:leg-left', 'souls:leg-right'], contact: 'souls:stand', run: 'up', start: up, ends: [up + 500_000, up + 800_000], land: { at: up + 1_100_000, on: 'w.0', position: [-600, 0, 0] } } as never); ends.splice(1, 1, { body: 'b.7', run: 'up', at: up + 1_100_000 }); }
   const hand = { parent: 'b.7', slot: 1, pos: [0, 0, 0] as [number, number, number], rot }, rest = { parent: 't.1', slot: 3, pos: [0, 0, 0] as [number, number, number], rot };
   for (let n = 0; n < 26; n++) {
     const from = T0 + n * PART, to = from + PART, here = (t: number) => t >= from && t < to;
     b.receive({ t: 'part', p: { number: n, from, to, removed: [], samples: [], moves: moves.filter((m) => here(m.start)), runEnds: ends.filter((e) => here(e.at)),
-      nodes: here(TAKE) ? [{ ...cup, parent: 'b.7', slot: 1 }] : here(PUT) ? [{ ...cup, slot: 3 }] : [],
+      nodes: here(up + 550_000) ? [node('b.7', 'w.0', BODY, [-600, 0, 0], { soul: 'fixture-soul' })] : here(TAKE) ? [{ ...cup, parent: 'b.7', slot: 1 }] : here(PUT) ? [{ ...cup, slot: 3 }] : [],
       carryChanges: here(TAKE) ? [{ at: TAKE, node: 'c.1', pose: hand }] : here(PUT) ? [{ at: PUT, node: 'c.1', pose: rest }] : [] } } as never);
   }
   const takes = b.view.takes.chunks.map((c) => c.take as unknown as Take).sort((x, y) => x.startTick - y.startTick);
@@ -164,6 +166,23 @@ test('#8653: a holder whose seat moves away from where it took the thing (a boat
     const far = Math.max(...steps(inSeat, 'left').map((x) => x.d));
     assert.ok(drift(f.at(-1)!.at) > 3 && f[0].palm.left.y - f.at(-1)!.palm.left.y > .1, 'the seat went out of the place\'s reach, and the hand came down');
     assert.ok(far < .02, `the holding hand's largest step in one frame, in the seat's own frame: ${far.toFixed(3)} m`);
+  } finally { setHumanGround(null); }
+});
+
+// The page drew a body getting up as half seated all the way, so what kept the thing over the place and the lap was halved in
+// the first frame and gone after the last: it sank 31 to 44 mm into the bench, and the smallest body's hand fell 0.11 m.
+test('#8653: a body that gets up with the thing just taken keeps it above the place it left, and its hand comes to standing without a jump', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      for (const after of [200_000, 900_000]) await t.test(`${name}, up ${after / 1e6} s after the take`, () => {
+        const f = play(tpl, 350_000, 'work', T0 + 30_000_000, 0, TOP, undefined, TAKE + after), held = f.filter((x) => x.at > TAKE + 50_000);
+        assert.ok(held.every((x) => x.cup) && held.at(-1)!.palm.left.y > .7, 'it stands with the thing in its hand');
+        assert.deepEqual(held.filter((x) => Math.hypot(x.cup!.x - .4, x.cup!.z + .3) < .45 && x.cup!.y < TOP / 1000 - .002).map((x) => `${s(x.at)} s ${Math.round(x.cup!.y * 1000) - TOP} mm`), [], 'the cup\'s foot in the bench');
+        assert.deepEqual(steps(held, 'left').filter((x) => x.d > ONE_FRAME).map((x) => `${s(x.at)} s ${x.d.toFixed(2)} m`), [], 'the holding hand, frame by frame');
+      });
+    }
   } finally { setHumanGround(null); }
 });
 

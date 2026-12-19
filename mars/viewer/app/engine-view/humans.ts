@@ -1662,19 +1662,20 @@ export class HumanViews {
     // kept HELD_OVER above where the world had it rest when this hand took it there, and above the place the world says
     // the body's other hand works at; no higher than the shoulder. Both places are the record's: none, no lift.
     const workAt = v.activity === 'reach' ? v.otherAt : act0?.mouth !== undefined ? v.handAt : undefined;
-    let lapTop: number | undefined;
+    // Getting up or sitting down, both go with how high the drawn hips are, to none standing: `sitW` is one half all the way.
+    let lapTop: number | undefined, seated = 0;
     const holdPoint = (i: number, current: {picture: HeldPicture}, entry: Parameters<typeof heldGripBounds>[1]) => {
       const arm = v.arms[i], out = armSide(v,i) === 'left' ? -1 : 1, shoulder = arm.upper.getWorldPosition(V());
       const target = shoulder.clone().addScaledVector(_fwd,CARRY_HAND[0]+heldBackExtent(current.picture,entry))
         .addScaledVector(_right,out*CARRY_HAND[1]).addScaledVector(UP,CARRY_HAND[2]);
       const bottom = sitW > 0 ? heldGripBounds(current.picture,entry)?.min.y : undefined;
       if (bottom === undefined) return target;
-      if (lapTop === undefined) { lapTop = -Infinity; for (const refs of v.surf.leg?.values() ?? []) eachSkinnedWorld(refs,V(),p=>{lapTop=Math.max(lapTop!,p.y);}); }
-      if (Number.isFinite(lapTop)) target.y = Math.max(target.y,lapTop-bottom);
+      if (lapTop === undefined) { lapTop = -Infinity; seated = 1-smooth((Math.min(1,...v.legs.map(l=>(l.upper.getWorldPosition(V()).y-h.position.y)/(v.dims?.hipH??Infinity)))-.8)/.2); for (const refs of v.surf.leg?.values() ?? []) eachSkinnedWorld(refs,V(),p=>{lapTop=Math.max(lapTop!,p.y);}); }
+      if (Number.isFinite(lapTop)) target.y += Math.max(0,lapTop-bottom-target.y)*seated;
       const from = v.takenAt?.[armSide(v,i)], near = from ? (1-smooth((Math.hypot(from.at[0]-target.x,from.at[2]-target.z)-HELD_NEAR)/(HELD_FAR-HELD_NEAR)))*(1-smooth((from.age-50)/8)) : 0;
       let top = workAt ? workAt[1]-bottom : -Infinity;
       if (from && near > 0) top = Math.max(top,target.y+(from.at[1]+HELD_OVER-target.y)*near);
-      target.y += Math.max(0,Math.min(top,shoulder.y)-target.y)*sitW;
+      target.y += Math.max(0,Math.min(top,shoulder.y)-target.y)*seated;
       return target;
     };
     const heldIn = (side: 'left' | 'right') => { for (const [id,current] of this.heldPictures.get(h.name) ?? []) if (current.hand === side) { const entry = v.heldEntries?.entries.find(e => e.id === id); if (entry) return {current,entry}; } };
