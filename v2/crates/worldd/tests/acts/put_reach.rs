@@ -112,7 +112,16 @@ fn asked(put: &Put, off: Option<i64>, tag: &str) -> (Run, Client, Result<(), Str
     ]);
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| walkers()));
-    cfg.engine = Some((tree_rules(), Vec::new()));
+    // The bike rack's three places; the middle one, at the thing's own centre, is nearest the walker.
+    let mut rules = tree_rules();
+    rules
+        .kinds
+        .get_mut(&fullname(RACK))
+        .expect("the rack's rules")
+        .slots = (1..=3)
+        .map(|n| (n, BTreeSet::from(["thing".to_owned()])))
+        .collect();
+    cfg.engine = Some((rules, Vec::new()));
     let (run, mut a, _) = serve_world(
         tag,
         world_of(zone_place(), all),
