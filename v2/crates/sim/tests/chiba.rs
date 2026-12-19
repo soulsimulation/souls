@@ -24,7 +24,7 @@ use sim::host::Runner;
 use sim::links::{Building, Kind, Link};
 use sim::mover::Body;
 use sim::routes::{ALL, Map};
-use sim::walk::node_of;
+use sim::walk::{World, node_of};
 use sim::walk::town::Town;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -378,7 +378,10 @@ fn a_body_of_each_size_climbs_chibas_tiers_clear_of_everything_in_the_hall() {
             .into_iter()
             .map(|(l, p)| {
                 let b = standing(&t, who, floors[&l], p, build);
-                (l, b.unwrap_or_else(|| panic!("{} stands on level {l}", size.name())))
+                (
+                    l,
+                    b.unwrap_or_else(|| panic!("{} stands on level {l}", size.name())),
+                )
             })
             .collect();
         let mut c = Runner::new(TICK);
@@ -390,7 +393,9 @@ fn a_body_of_each_size_climbs_chibas_tiers_clear_of_everything_in_the_hall() {
             let began = c.ended.get(&who).map_or(0, |e| e.0);
             let legs = t
                 .plan(&on, floors[l], goal.pose.position)
-                .unwrap_or_else(|e| panic!("{} to level {l}: {}: {}", size.name(), e.name, e.detail));
+                .unwrap_or_else(|e| {
+                    panic!("{} to level {l}: {}: {}", size.name(), e.name, e.detail)
+                });
             let crossed: Vec<Id> = legs.iter().filter_map(|g| g.link).collect();
             c.start(who, common::route(&legs, SPEED, TICK)).unwrap();
             for _ in 0..12_000 {
@@ -410,7 +415,11 @@ fn a_body_of_each_size_climbs_chibas_tiers_clear_of_everything_in_the_hall() {
                 );
             }
             let ms = arrived(&c, who).map(|a| (a - began) / 1000);
-            println!("  {} to level {l}: {} flights, {ms:?} ms", size.name(), crossed.len());
+            println!(
+                "  {} to level {l}: {} flights, {ms:?} ms",
+                size.name(),
+                crossed.len()
+            );
             assert!(ms.is_some(), "{} arrives on level {l}", size.name());
             assert_eq!(node_of(c.controller.body(who).unwrap()), floors[l]);
             let way: Vec<Id> = if *l == 0 {
