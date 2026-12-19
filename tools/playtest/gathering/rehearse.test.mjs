@@ -1,7 +1,7 @@
 // The gathering rehearsal's record keeping, on fixtures: no world, no client, no model.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CAST, INTENTION, STAGE, classify, factsOf, failed, handsOf, jumps, outcomeOf, presence, stepsMarkdown, summarise, toldSince, worldXZ } from './rehearse.mjs';
+import { CAST, INTENTION, STAGE, classify, factsOf, failed, handsOf, jumps, outcomeOf, picBehind, presence, stepsMarkdown, summarise, toldSince, worldMs, worldXZ } from './rehearse.mjs';
 
 test('an answer is one word: done, refused with the world\'s reason, not sent, or sent', () => {
   assert.equal(outcomeOf({ ok: true, phase: 'done' }), 'done');
@@ -91,6 +91,22 @@ test('the step table marks a failure with its kind and holds no ids', () => {
   assert.match(md, /\| 1 \| C entry \| Hana \| `join the card table` \| done \|/);
   assert.match(md, /\*\*done\*\* \(defect\) \| FAIL moved: 7\.3 m at once/);
   assert.doesNotMatch(md, /[0-9a-f]{32}/);
+});
+
+test('the picture is behind by the world it does not show yet, and a still world is not behind', () => {
+  const pointer = { anchorWorld: 10_000_000, anchorWallMs: 1_000, quietUntil: null };
+  assert.equal(worldMs(pointer, 3_000), 12_000);
+  assert.equal(picBehind({ pointer, played: 9_000_000 }, 3_000), 3_000);
+  assert.equal(picBehind({ pointer, played: 12_500_000 }, 3_000), 0);
+  assert.equal(picBehind({ pointer: { ...pointer, quietUntil: 12_000_000 }, played: 9_000_000 }, 3_000), 0);
+  assert.equal(picBehind({ pointer: null, played: null }, 3_000), Infinity, 'nothing seen yet');
+});
+
+test('a late picture is counted apart and is no failure', () => {
+  const rows = [row({ late_ms: 300 }), row({ n: 2, late_ms: 14_260 }), row({ n: 3, outcome: 'refused:x', late_ms: 5_000 })], s = summarise(rows);
+  assert.deepEqual(s.late, [{ n: 2, s: 14.3 }, { n: 3, s: 5 }]);
+  assert.equal(s.failed, 1);
+  assert.match(stepsMarkdown(rows), /\| picture late by 14\.3 s; \|/);
 });
 
 test('the scenario is one intention, five scripted Souls and no new construction', () => {
