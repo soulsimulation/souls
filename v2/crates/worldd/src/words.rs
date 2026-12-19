@@ -24,8 +24,9 @@
 //!
 //! Not here: who else hears ordinary talk (the view tier works it out, `views::subscription`: a member of an activity
 //! is heard by that activity's members within [`CIRCLE_REACH_MM`] and nobody else, one in none within a say's reach,
-//! #5880, and the Soul a line is said to besides when it is within the say's reach, #8719; a turn into an activity reaches the members it records within the same reach, while its public record
-//! still names every member), the voice resource, drawing the words (W4), removal (W7).
+//! #5880, and the Soul a line is said to besides when it is within the say's reach, #8719; a turn into an activity
+//! reaches the members it records within the same reach, while its public record still names every member), the voice
+//! resource, drawing the words (W4), removal (W7).
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -84,9 +84,8 @@ type Readers = Option<Arc<BTreeSet<Id>>>;
 /// once, in log order, by it), encoded once, whether `sampled` keeps it in any second, and who may read it.
 type ByBody = BTreeMap<Id, Vec<(u32, Arc<[u8]>, bool, Readers)>>;
 /// An utterance of a tick: its entry encoded once, its hearers, who may read it, its words' reference (none for
-/// an offer, addressed like speech: C2) and its speaker (none for an offer or an activity's news).
-/// An entry to address: its bytes, its hearers, who may read it, its words' reference, its speaker, and the body its
-/// line was said to (#8719).
+/// an offer, addressed like speech: C2), its speaker (none for an offer or an activity's news) and the body its line
+/// was said to (#8719; none when it names no one).
 type Utterance = (
     Arc<[u8]>,
     BTreeSet<Id>,
