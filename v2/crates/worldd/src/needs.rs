@@ -815,9 +815,7 @@ impl Asked<'_> {
             (Some(a), Some(s)) => {
                 moved = Value::Obj(
                     s.iter()
-                        .map(|(k, v)| {
-                            (k.clone(), if k == "actor" { a.clone() } else { v.clone() })
-                        })
+                        .map(|(k, v)| (k.clone(), if k == "actor" { a.clone() } else { v.clone() }))
                         .collect(),
                 );
                 &moved
@@ -837,12 +835,7 @@ impl Asked<'_> {
                 .collect(),
         );
         let asker = Value::object([("sees", Value::s("all"))]);
-        let v = decide_parts(
-            Some(self.kinds[0]),
-            Some(&act),
-            Some(state),
-            Some(&asker),
-        );
+        let v = decide_parts(Some(self.kinds[0]), Some(&act), Some(state), Some(&asker));
         v.get("verdict").and_then(Value::str) == Some("no")
             && v.get("reason").and_then(Value::str) != Some("bad_input")
     }
@@ -959,8 +952,14 @@ impl Asked<'_> {
         let this = self.act.get("this");
         let asked = self.act.get("form").and_then(Value::str);
         let forms = self.entry.get("forms").and_then(Value::obj)?;
-        let role = asked
-            .and_then(|a| self.entry.get("forms")?.get(a)?.get("who")?.get("link")?.str());
+        let role = asked.and_then(|a| {
+            self.entry
+                .get("forms")?
+                .get(a)?
+                .get("who")?
+                .get("link")?
+                .str()
+        });
         let mut names: Vec<&(String, Value)> = forms.iter().collect();
         names.sort_by(|a, b| a.0.cmp(&b.0));
         names.into_iter().find_map(|(name, f)| {
