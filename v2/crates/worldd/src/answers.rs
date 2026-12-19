@@ -1918,6 +1918,8 @@ struct Clock {
     parts: Vec<Arc<Part>>,
     /// How many of this tick's `parts` [`Clock::places_follow`] has read (#8385).
     places_followed: usize,
+    /// Whether the places of the things carried as the world opened were taken back (#8726, [`Clock::places_follow`]).
+    carried_read: bool,
     bodies: Option<Bodies>,
     /// Move intents taken since the last tick, committed at the next (I4b).
     moving: Vec<(Id, Asked)>,
@@ -4782,6 +4784,10 @@ impl Clock {
         let Some(b) = self.bodies.as_mut() else {
             return;
         };
+        if !std::mem::replace(&mut self.carried_read, true) {
+            // The world's first tick, its start's own writes in the tree: what a hand or a crew held as it closed.
+            crate::edit_places::withhold_carried(&mut b.slots, self.replica.tree(), b.town.ground);
+        }
         let mut moved = BTreeSet::new();
         for part in self.parts.iter().skip(from) {
             for e in &part.effects {
@@ -4799,7 +4805,7 @@ impl Clock {
                 }
             }
         }
-        // #8726: a thing that moved while a place of it was in use is read again once its last user leaves.
+        // #8726: a thing that moved while its places could not follow is read again once they can.
         if moved.is_empty() && b.slots.to_read_again(&b.runner.controller).is_empty() {
             return;
         }
@@ -11293,6 +11299,7 @@ pub fn start<S: Storage + 'static>(
         effects: Vec::new(),
         parts: Vec::new(),
         places_followed: 0,
+        carried_read: false,
         bodies: None,
         moving: Vec::new(),
         walks: BTreeMap::new(),

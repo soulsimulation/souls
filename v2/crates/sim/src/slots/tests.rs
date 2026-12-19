@@ -339,7 +339,7 @@ fn i8385_a_moved_things_places_follow_it_unless_occupied() {
     );
     assert_eq!(w.slots.place(w.chair), Some(&moved));
 
-    // Back where the bodies stand, and taken: an occupied place is never moved under its body.
+    // Back where the bodies stand, and being taken: a place is never moved from before a body on its way into it.
     assert!(w.slots.follow(w.chair, vec![original.clone()]));
     w.sit(&[0], &mv("souls:sit"))[0].1.as_ref().unwrap();
     let body = w.bodies[0];
@@ -347,12 +347,14 @@ fn i8385_a_moved_things_places_follow_it_unless_occupied() {
         !w.slots.follow(w.chair, vec![moved.clone()]),
         "while taking"
     );
+    assert_eq!(w.slots.place(w.chair), Some(&original));
     w.run(i64::MAX);
+    // #8726: settled in it, the body went with the thing: the place is where both are, its hold as it was.
     assert!(
-        !w.slots.follow(w.chair, vec![moved.clone()]),
+        w.slots.follow(w.chair, vec![moved.clone()]),
         "while seated"
     );
-    assert_eq!(w.slots.place(w.chair), Some(&original));
+    assert_eq!(w.slots.place(w.chair), Some(&moved));
     assert_eq!(w.slots.holder_in(w.chair, original.place.slot), Some(body));
     assert_eq!(w.slots.held_by(body), Some(w.chair));
     // The unmoved thing's place may still be moved while the chair is held: holds are per thing.
@@ -360,42 +362,84 @@ fn i8385_a_moved_things_places_follow_it_unless_occupied() {
     assert_eq!(w.slots.holder(w.chair), Some(body));
 }
 
-/// #8725, #8726: a thing in use names its user ([`Slots::in_use`]) while the body takes the place and while it is in
-/// it; a held thing offers no place (`thing-not-at-rest`) until it is set down; a thing that moved under its sitter is
-/// read again once the sitter has risen ([`Slots::to_read_again`]), and then follows.
+/// #8726 case 1: a body in a thing that is moved rises where the thing now is. The chair goes 3.6 m with its sitter; the
+/// rise hands the body to the floor at the moved seat's stand point, under 1 m from the seat. Before, its place stayed
+/// where the chair had stood and the rise put the body back there, 3.6 m away at once.
 #[test]
-fn i8726_a_held_thing_offers_no_place_and_one_moved_under_its_sitter_is_read_again_once_free() {
-    let (sit, rise) = (mv("souls:sit"), mv("souls:rise"));
+fn i8726_a_sitter_moved_with_its_thing_rises_where_the_thing_now_is() {
     let mut w = world(chair());
     let original = w.slots.place(w.chair).unwrap().clone();
     let moved = PlaceAt {
-        point: Vec3::new(2_000_000, original.point.y, 1_000_000),
-        ..original.clone()
+        point: Vec3::new(3_000_000, original.point.y, original.point.z + 2_000_000),
+        ..original
     };
+    let b = w.bodies[0];
+    w.sit(&[0], &mv("souls:sit"))[0].1.as_ref().expect("a sit");
+    w.run(i64::MAX);
+    w.slots.follow(w.chair, vec![moved.clone()]);
+    let geo = w.geo();
+    let n = w
+        .slots
+        .rise(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &geo,
+            b,
+            &mv("souls:rise"),
+            2_000_000,
+        )
+        .expect("rising");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    w.run(contact + 1);
+    let p = stepped_off(&mut w, b, contact).position;
+    let off = (p.x - moved.point.x).abs().max((p.z - moved.point.z).abs());
+    assert!(off < 1_000_000, "{off} µm from the seat it rose from");
+    assert_eq!(w.slots.holder(w.chair), None);
+}
 
-    // Held: no place offered; set down: offered again.
+/// #8725, #8726: a thing in use names its user while the body takes the place and while it is in it, and so does what it
+/// rests on; a carried thing offers no place and lets nobody rise until it is set down; one moved while a body was on
+/// its way into it is read again once the body is in it, and not before.
+#[test]
+fn i8726_a_thing_in_use_a_carried_thing_and_one_moved_while_being_taken() {
+    let (sit, rise) = (mv("souls:sit"), mv("souls:rise"));
+    let mut w = world(chair());
+    let moved = PlaceAt {
+        point: Vec3::new(2_000_000, 0, 1_000_000),
+        ..w.slots.place(w.chair).unwrap().clone()
+    };
+    let b = w.bodies[0];
+
     w.slots.withhold(w.chair, true);
-    assert!(w.slots.withheld(w.chair));
     let refused = w.sit(&[0], &sit);
-    let why = refused[0].1.as_ref().expect_err("refused");
+    let why = refused[0].1.as_ref().expect_err("carried");
     assert_eq!(why.name, crate::slots::THING_NOT_AT_REST, "{}", why.detail);
-    assert!(why.detail.contains("next: ask again once it is set down"), "{}", why.detail);
+    assert!(why.detail.contains("next: ask again"), "{}", why.detail);
     assert!(w.slots.in_use(&w.c).is_empty(), "nobody took it");
     w.slots.withhold(w.chair, false);
 
-    // In use while taking and while seated, by its body.
-    let b = w.bodies[0];
     w.sit(&[0], &sit)[0].1.as_ref().expect("a sit");
     assert_eq!(w.slots.in_use(&w.c), vec![(w.chair, b)], "while taking");
+    assert!(!w.slots.follow(w.chair, vec![moved.clone()]));
+    assert!(w.slots.to_read_again(&w.c).is_empty(), "still taking");
     w.run(i64::MAX);
     assert_eq!(w.slots.in_use(&w.c), vec![(w.chair, b)], "while seated");
+    assert_eq!(w.slots.to_read_again(&w.c), vec![w.chair], "in it now");
+    assert!(w.slots.follow(w.chair, vec![moved.clone()]));
+    assert_eq!(w.slots.place(w.chair), Some(&moved));
+    assert!(w.slots.to_read_again(&w.c).is_empty(), "read");
 
-    // Moved under the sitter: not followed, kept to read again, but not while the body is in it.
-    assert!(!w.slots.follow(w.chair, vec![moved.clone()]));
-    assert_eq!(w.slots.place(w.chair), Some(&original));
-    assert!(w.slots.to_read_again(&w.c).is_empty(), "still in use");
+    let why = crate::slots::thing_in_use(Some(w.bodies[1]), w.chair, b).detail;
+    assert!(why.contains("next: ask"), "another: {why}");
+    let why = crate::slots::thing_in_use(Some(b), w.chair, b).detail;
+    assert!(why.contains("next: leave it first"), "its own user: {why}");
+
+    w.slots.withhold(w.chair, true);
     let geo = w.geo();
-    w.slots
+    let why = w
+        .slots
         .rise(
             &mut w.c,
             &mut w.due,
@@ -406,13 +450,9 @@ fn i8726_a_held_thing_offers_no_place_and_one_moved_under_its_sitter_is_read_aga
             &rise,
             2_000_000,
         )
-        .expect("rising");
-    w.run(i64::MAX);
-    assert_eq!(w.slots.held_by(b), None, "risen");
-    assert_eq!(w.slots.to_read_again(&w.c), vec![w.chair], "free: read again");
-    assert!(w.slots.follow(w.chair, vec![moved.clone()]));
-    assert_eq!(w.slots.place(w.chair), Some(&moved));
-    assert!(w.slots.to_read_again(&w.c).is_empty(), "read");
+        .expect_err("no rise out of a carried thing");
+    assert_eq!(why.name, crate::slots::THING_NOT_AT_REST);
+    assert_eq!(w.slots.holder(w.chair), Some(b), "still in it");
 }
 
 /// #8385: a seat that runs with its cabin keeps its run and its places: only an edit registers a ride again.

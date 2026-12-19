@@ -44,6 +44,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use worldd::answers;
 
+mod body_steps;
 mod world_child;
 use world_child::SpawnWorld;
 
@@ -1770,6 +1771,126 @@ async fn a_placed_bench_on_a_standing_soul_is_refused_and_beside_it_commits() {
     assert_eq!(sat.kind, 1, "the Soul sits on the placed bench: {sat:?}");
     let rose = act(&mut souls, 4, "eden:rise", None);
     assert_eq!(rose.kind, 1, "the Soul rises from it: {rose:?}");
+}
+
+/// #8726 case 3: a creator moves a bench 9 m, undoes the move and redoes it; after each, a Soul sits on the bench where
+/// it then stands and rises. No step of the body is over [`body_steps::STEP`].
+#[tokio::test(flavor = "multi_thread")]
+async fn i8726_a_bench_moved_undone_and_redone_is_sat_on_where_it_stands() {
+    let d = scratch("undo-seat");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/seating/bench.json"),
+        entries.join("bench.json"),
+    )
+    .unwrap();
+    let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+    let json::Value::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    for (k, v) in top.iter_mut() {
+        if let ("kinds", json::Value::Arr(a)) = (k.as_str(), v) {
+            a.push(json::parse(r#"{"ref":"core-bench@1","hash":"8989898989898989898989898989898989898989898989898989898989898989","name":"core:bench","form":"point"}"#).unwrap());
+        }
+    }
+    let w = seed_entries(&d, &f.to_json(), 1, (-40, 30), Some(&entries));
+    let (id, creator) = creator(0xc9);
+    static_creator(&w, id);
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 60);
+    let mut souls = connect_socket(&socket);
+    souls
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    walk(&mut souls, &w, w.souls[0], 1, -37 * M, 34 * M);
+    assert_eq!(socket_end(&mut souls).kind, 1, "the Soul is born and walks");
+    let (_, rules) = served_copy(&w);
+    let kind = rules
+        .kinds
+        .keys()
+        .find(|k| replica::world_model::plain(k) == "eden:bench")
+        .expect("the world pins eden:bench")
+        .clone();
+    let at = |x: i64| Spot {
+        slot: None,
+        position: Vec3::new(x, 0, 30 * M),
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: w.ground,
+            height: 0,
+        },
+    };
+    let (url, tokens) = gateway(&socket, &[creator]).await;
+    let mut ws = sign_in(&url, &tokens[0]).await;
+    let (mut sequence, mut version) = (0, 0);
+    let mut go = async |ws: &mut Ws, what: &str, asked: Asked| {
+        sequence += 1;
+        let got = send(ws, asked_intent(&w, creator, sequence, version, &asked))
+            .await
+            .0;
+        assert_eq!(got.kind, 1, "{what}: {got:?}");
+        version = got.version;
+        got
+    };
+    let place = Op::Place {
+        name: 1,
+        kind: Name::new(&kind).unwrap(),
+        parent: Ref::Node(w.ground),
+        at: at(-30 * M),
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let got = go(&mut ws, "placed", Asked::Batch(vec![place], None)).await;
+    let bench = got.names[&1];
+    let mut asked = 1;
+    let mut sit_and_rise = |souls: &mut UnixStream, when: &str| {
+        for (verb, target) in [("eden:sit", Some(bench)), ("eden:rise", None)] {
+            asked += 1;
+            let i = Intent {
+                actor: Actor::Soul(w.souls[0]),
+                verb: Name::new(verb).unwrap(),
+                target: target.map(Target::Node),
+                parameters: BTreeMap::new(),
+                sequence: asked,
+                basis: basis(w.root.scope(), 0),
+                expiry: answers::now() + 120_000_000,
+                resources: Vec::new(),
+                fallbacks: Vec::new(),
+                replaces: None,
+                body: None,
+                reflex: false,
+            };
+            let bytes = encode(&i.to_value()).unwrap();
+            souls
+                .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+                .unwrap();
+            souls.write_all(&bytes).unwrap();
+            let got = socket_end(souls);
+            assert_eq!(got.kind, 1, "{when}, {verb}: {got:?}");
+        }
+    };
+    sit_and_rise(&mut souls, "placed");
+    let shift = Op::Move {
+        node: Ref::Node(bench),
+        at: at(-21 * M),
+    };
+    go(&mut ws, "moved", Asked::Batch(vec![shift], None)).await;
+    sit_and_rise(&mut souls, "moved");
+    go(&mut ws, "undone", Asked::Undo).await;
+    sit_and_rise(&mut souls, "undone");
+    go(&mut ws, "redone", Asked::Redo).await;
+    sit_and_rise(&mut souls, "redone");
+    drop(s);
+
+    let (copy, _) = served_copy(&w);
+    let body = births(&w)[0].0;
+    let rows = body_steps::rows(&w.dir, copy.tree(), &[bench], body);
+    let (found, longest) = body_steps::jumps(&rows);
+    println!("{} rows; longest step {longest} µm; jumps {}", rows.len(), found.len());
+    assert!(found.is_empty(), "{}", found.join("\n"));
+    assert!(rows.iter().filter(|r| r.seat == Some(bench)).count() >= 4);
 }
 
 /// #6371 (A1, A3): a creator's place of a thing whose kind has timed fields writes them at the commit's tick. World

@@ -162,10 +162,6 @@ pub fn defs(kinds: &Kinds) -> Defs {
 /// (the import's field 27, `import_eden::F_ENTRY`: a Mars sink borrows `eden:sink`).
 pub const F_ENTRY: u64 = 27;
 
-/// #8725: a take or put of a thing a body uses a place of, or of what such a thing rests on, and a remove of the node
-/// a body is on or in, are refused by this name ([`Cx::not_in_use`]).
-pub const THING_IN_USE: &str = "thing-in-use";
-
 /// `kind`'s entry in `by_kind`: by its full name, or, for a kind written without its hash, the one revision loaded of
 /// that `namespace:name`.
 fn of_kind<'m, T>(by_kind: &'m BTreeMap<String, T>, kind: &str) -> Option<&'m T> {
@@ -1072,7 +1068,7 @@ impl Cx<'_> {
                         .find(|b| *b != thing && self.view.within(*b, thing))
                 {
                     return refuse(
-                        THING_IN_USE,
+                        crate::slots::THING_IN_USE,
                         format!("{} is on or in {}", show(b), show(thing)),
                     );
                 }
@@ -1298,23 +1294,7 @@ impl Cx<'_> {
             );
         }
         match self.used.iter().find(|(t, _)| self.view.within(*t, thing)) {
-            Some((t, b)) if *b == self.body => refuse(
-                THING_IN_USE,
-                format!(
-                    "{} uses a place of {}; next: leave it first, then ask again",
-                    show(*b),
-                    show(*t)
-                ),
-            ),
-            Some((t, b)) => refuse(
-                THING_IN_USE,
-                format!(
-                    "{} uses a place of {}; next: ask {} to leave it, or wait until it is free, then ask again",
-                    show(*b),
-                    show(*t),
-                    show(*b)
-                ),
-            ),
+            Some((t, user)) => Err(crate::slots::thing_in_use(Some(self.body), *t, *user)),
             None => Ok(()),
         }
     }

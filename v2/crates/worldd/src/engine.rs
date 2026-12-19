@@ -6761,6 +6761,8 @@ impl Engine {
             .handle(board)
             .and_then(|h| tree.node(h))
             .ok_or_else(|| refusal("lift-needs-a-thing", show(board)))?;
+        // #8725: never from under a body that uses a place of it, or of a thing that rests on it.
+        slots.not_in_use(c, tree, board)?;
         // 0.135 C4: only a load, a kind whose entry states its grips and crew, is carried (#7136: and reads).
         self.readable(plain(node.kind().as_str()))?;
         let mut load = *self.loads.for_kind(node.kind().as_str()).ok_or_else(|| {
