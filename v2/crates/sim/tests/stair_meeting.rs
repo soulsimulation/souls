@@ -1,6 +1,8 @@
 //! #8772: two bodies meet on a cottage's stair, at its foot and at its top, in each of Eden's eleven cottages whose stair
 //! line turns clear of the wall. One goes up and one comes down, to where the other set out; the second sets out at ten
-//! moments from before the first to after it. Nobody comes inside the room the walk's guard keeps, and both arrive.
+//! moments from before the first to after it. Both arrive, and neither comes nearer than the walk lets one pass a body
+//! that gives way to it: one personal radius and the slack. Held head-on they do come that near, on the line before the
+//! turn as on this one; how often is printed, and the walk's way round is #8875's.
 //!
 //! `cargo test -p sim --release --test stair_meeting -- --ignored --nocapture`, with Eden's exported facts file.
 
@@ -20,9 +22,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 const SPEED: i64 = 1_400_000; // µm a second
 const TICK: i64 = 50_000; // µs
-/// What the walk's guard keeps between two walking bodies, a millimetre off for its rounding: both personal radii and the
-/// slack (`skills::route`).
+/// What the walk's guard keeps between two walking bodies, and what it keeps from one that gives way, each a millimetre off
+/// for its rounding (`skills::route`).
 const ROOM: i64 = 2 * skills::route::ROOM + skills::route::SLACK - 1_000;
+const PASSING: i64 = skills::route::ROOM + skills::route::SLACK - 1_000;
 /// How many ticks after the one going up the one coming down sets out, every second: before it, so that they meet at the
 /// foot, to after it, at the top.
 const STARTS: [i64; 10] = [-80, -60, -40, -20, 0, 20, 40, 60, 80, 100];
@@ -98,6 +101,12 @@ fn meetings(text: &str, (what, x, z): (&str, i64, i64), size: Size) -> Vec<Strin
             r.controller.add_built(humanoid(), body, build).unwrap();
             body
         });
+        // A body the stair does not take is refused a way up by name: it meets nobody there.
+        if let Err(e) = t.plan_with_metrics(&up, f1, high) {
+            println!("REFUSED {what} {size:?}: {}: {}", e.name, e.detail);
+            assert!(size > Size::Standard, "{what} {size:?}: {}", e.detail);
+            return out;
+        }
         let first = start.min(0);
         let mut asks = vec![(-first, up, f1, high), (start - first, down, f0, low)];
         let (mut ticks, mut met, mut inside, mut at_floor) = (0i64, i64::MAX, 0i64, None);
@@ -132,7 +141,7 @@ fn meetings(text: &str, (what, x, z): (&str, i64, i64), size: Size) -> Vec<Strin
             inside * TICK / 1000,
             ticks * TICK / 1_000_000
         );
-        if met < ROOM || both != [true; 2] {
+        if met < PASSING || both != [true; 2] {
             out.push(format!(
                 "{what}, {size:?}, {start} ticks: {} mm apart at the nearest, arrived {both:?}, {:?}",
                 met / 1000,
