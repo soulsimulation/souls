@@ -5353,6 +5353,12 @@
       "bytes": 766488,
       "licence": "served-public"
     },
+    "/world-assets/core-assets/renditions/bc7598c3d0efd2edd6af9172ea42bc74bf0cc80c522d9861381337d369fa80a2.glb": {
+      "key": "assets/br/bc/bc7598c3d0efd2edd6af9172ea42bc74bf0cc80c522d9861381337d369fa80a2.glb",
+      "sha256": "bc7598c3d0efd2edd6af9172ea42bc74bf0cc80c522d9861381337d369fa80a2",
+      "bytes": 765832,
+      "licence": "served-public"
+    },
     "/world-assets/core-assets/renditions/830aa1c31cb96d2e715512bb69bb5a69a73d5042802396bb94b3d6ed48348975.glb": {
       "key": "assets/br/83/830aa1c31cb96d2e715512bb69bb5a69a73d5042802396bb94b3d6ed48348975.glb",
       "sha256": "830aa1c31cb96d2e715512bb69bb5a69a73d5042802396bb94b3d6ed48348975",
@@ -10193,6 +10199,12 @@
       "key": "assets/br/81/815da2e2fa40e2cfe3989bfc19b872c5239b0d8c874c68f3da07393cf6264520.glb",
       "sha256": "815da2e2fa40e2cfe3989bfc19b872c5239b0d8c874c68f3da07393cf6264520",
       "bytes": 766488,
+      "licence": "served-public"
+    },
+    "/worlds/world-assets/core-assets/renditions/bc7598c3d0efd2edd6af9172ea42bc74bf0cc80c522d9861381337d369fa80a2.glb": {
+      "key": "assets/br/bc/bc7598c3d0efd2edd6af9172ea42bc74bf0cc80c522d9861381337d369fa80a2.glb",
+      "sha256": "bc7598c3d0efd2edd6af9172ea42bc74bf0cc80c522d9861381337d369fa80a2",
+      "bytes": 765832,
       "licence": "served-public"
     },
     "/worlds/world-assets/core-assets/renditions/830aa1c31cb96d2e715512bb69bb5a69a73d5042802396bb94b3d6ed48348975.glb": {
@@ -15230,12 +15242,26 @@
       "licence": "served-public",
       "of": "99d5c2f524280ef10ca5ef88e9095434ff30a177d42bc67ff5e8d451836e89af"
     },
+    "/assets/06f3c2538553c1262646a1707908d6f2c0ed0d9899bd47862e641a8771699558.glb": {
+      "key": "assets/br/bc/bc7598c3d0efd2edd6af9172ea42bc74bf0cc80c522d9861381337d369fa80a2.glb",
+      "sha256": "bc7598c3d0efd2edd6af9172ea42bc74bf0cc80c522d9861381337d369fa80a2",
+      "bytes": 765832,
+      "licence": "served-public",
+      "of": "06f3c2538553c1262646a1707908d6f2c0ed0d9899bd47862e641a8771699558"
+    },
     "/worlds/assets/99d5c2f524280ef10ca5ef88e9095434ff30a177d42bc67ff5e8d451836e89af.glb": {
       "key": "assets/br/81/815da2e2fa40e2cfe3989bfc19b872c5239b0d8c874c68f3da07393cf6264520.glb",
       "sha256": "815da2e2fa40e2cfe3989bfc19b872c5239b0d8c874c68f3da07393cf6264520",
       "bytes": 766488,
       "licence": "served-public",
       "of": "99d5c2f524280ef10ca5ef88e9095434ff30a177d42bc67ff5e8d451836e89af"
+    },
+    "/worlds/assets/06f3c2538553c1262646a1707908d6f2c0ed0d9899bd47862e641a8771699558.glb": {
+      "key": "assets/br/bc/bc7598c3d0efd2edd6af9172ea42bc74bf0cc80c522d9861381337d369fa80a2.glb",
+      "sha256": "bc7598c3d0efd2edd6af9172ea42bc74bf0cc80c522d9861381337d369fa80a2",
+      "bytes": 765832,
+      "licence": "served-public",
+      "of": "06f3c2538553c1262646a1707908d6f2c0ed0d9899bd47862e641a8771699558"
     },
     "/assets/99f12b0bc7b883c3885b7d2acaf3a513be573a716a8f73e87312cb339fa88c8c.glb": {
       "key": "assets/br/99/99f12b0bc7b883c3885b7d2acaf3a513be573a716a8f73e87312cb339fa88c8c.glb",

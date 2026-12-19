@@ -68,6 +68,39 @@
    "source": "the Mars 2026 campus as the corrected sim.mars.college source draws it (mars-src-fix a5376c1: release 43 + Gene's Oct 10 corrections in true compass); bounded cosmetic correction by tools/mars-fidelity/build-assets.mjs",
    "footprint": "81961faa571d8311fdb4689c50eeb6d325856ba8ef1b578b258d112c0a57dca0"
   },
+  "06f3c2538553c1262646a1707908d6f2c0ed0d9899bd47862e641a8771699558": {
+   "ext": "glb",
+   "kind": "mesh",
+   "path": "worlds/core-assets/mars-fidelity/chiba-2.glb",
+   "tris": 64508,
+   "bytes": 1690176,
+   "textures": 23,
+   "texPx": 512,
+   "box": [
+    43.157,
+    7.461,
+    36.975
+   ],
+   "min": [
+    -19.29,
+    0,
+    -21.171
+   ],
+   "animations": [],
+   "nodes": [
+    "body",
+    "roof"
+   ],
+   "extensions": [
+    "EXT_meshopt_compression",
+    "EXT_texture_webp",
+    "KHR_mesh_quantization"
+   ],
+   "name": "mars-chiba",
+   "license": "Mars College (Gene Kogan); campus CAD and the 2026 photographic recipe; private to this project",
+   "source": "the Mars 2026 campus as the corrected sim.mars.college source draws it (mars-src-fix a5376c1: release 43 + Gene's Oct 10 corrections in true compass); bounded cosmetic correction by tools/mars-fidelity/build-assets.mjs; the cloth of the projector table taken out by tools/mars-fidelity/drop-node.mjs (#8819)",
+   "footprint": "81961faa571d8311fdb4689c50eeb6d325856ba8ef1b578b258d112c0a57dca0"
+  },
   "1dafb201c9733fe7f4c6bdad4ddca886121cafcc4890c98923c88693dbd65f92": {
    "ext": "glb",
    "kind": "mesh",

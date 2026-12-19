@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "mars-two",
-  "totals": {"things": 172, "roots": 123, "seats": 72, "unreachable": 13, "oneWay": 0, "noRoom": 32, "goalless": 4, "float": 50, "unusable": 8},
+  "totals": {"things": 172, "roots": 123, "seats": 72, "unreachable": 12, "oneWay": 0, "noRoom": 32, "goalless": 4, "float": 50, "unusable": 8},
   "places": {
     "boat-2": {"float": 1},
     "chiba": {"noRoom": 4},
@@ -38,7 +38,7 @@
     "og-kitchen-3": {"float": 1},
     "og-worktop": {"float": 1},
     "presenter-timber-box": {"float": 1},
-    "projector-table": {"float": 1, "unreachable": 1},
+    "projector-table": {"float": 1},
     "shelter": {"float": 1},
     "sink-counter-lip": {"float": 1},
     "site-object": {"float": 1},
@@ -60,7 +60,6 @@
   },
   "unreachable": [
     ["navy-sofa e_0bea861b (sealed off)", "navy-sofa"],
-    ["projector-table e_d79f8ab5 (sealed off)", "projector-table"],
     ["study-chair-6 e_d6506d17 (sealed off)", "mimos"],
     ["study-chair-6 e_d6506d17 pull_out:back", "mimos"],
     ["study-chair-6 e_d6506d17 push_in:back", "mimos"],

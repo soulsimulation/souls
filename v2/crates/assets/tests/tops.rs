@@ -4,7 +4,7 @@
 //!   a fit box scales both.
 //! - T2: a measurement is kept by (model SHA-256, fit box, version): the same model and box are measured once.
 //! - T3: a file that is not a GLB is refused by name.
-//! - T4 (`--ignored`, needs the core GLBs: `node tools/assets/pull.mjs`): on the nine models of the mesh-floor
+//! - T4 (`--ignored`, needs the core GLBs: `node tools/assets/pull.mjs`): on the ten models of the mesh-floor
 //!   supplement, packed with meshopt as they ship, every floor and higher top is the row `tops.mjs` gives, to the
 //!   millimetre. `tops-core.json` is `tops.mjs`'s answer, one model per line, each row
 //!   `[top_mm, x0_mm, z0_mm, x1_mm, z1_mm]`; regenerate it with `tools/mesh-floors/tops.mjs` when that rule changes.
@@ -174,12 +174,12 @@ fn rows(v: &Json) -> Vec<Row> {
 }
 
 #[test]
-#[ignore = "reads the nine core GLBs: node tools/assets/pull.mjs, then cargo test -p assets --test tops -- --ignored"]
+#[ignore = "reads the ten core GLBs: node tools/assets/pull.mjs, then cargo test -p assets --test tops -- --ignored"]
 fn t4_core_models_match_tops_mjs() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..");
     let want = json::parse(include_str!("tops-core.json")).expect("fixture");
     let models = want.arr().expect("models");
-    assert_eq!(models.len(), 9);
+    assert_eq!(models.len(), 10);
     for m in models {
         let source = m.get("source").and_then(Json::str).expect("source");
         let bytes =

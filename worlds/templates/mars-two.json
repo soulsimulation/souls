@@ -2720,8 +2720,8 @@
      "def": {
       "schema": "def/1",
       "name": "mars-fidelity-chiba",
-      "version": 1,
-      "description": "Chiba, the big rack-and-plywood building of the Mars College campus: the auditorium with solar panels and the mural, the gallery hall and its stairs, as the 2026 reference draws them. 0 rooms, 99 wall/solid colliders, 0 stairs. 64520 triangles. Licence: Mars College (Gene Kogan); campus CAD and the 2026 photographic recipe; private to this project. Source: the Mars 2026 campus as the corrected sim.mars.college source draws it (mars-src-fix a5376c1: release 43 + Gene's Oct 10 corrections in true compass). Cosmetic correction (2026-10-15): 7 native recipe image nodes has the source TextureLoader orientation restored by a V correction; original pixels, geometry and physical layout retained.",
+      "version": 2,
+      "description": "Chiba, the big rack-and-plywood building of the Mars College campus: the auditorium with solar panels and the mural, the gallery hall and its stairs, as the 2026 reference draws them. 0 rooms, 99 wall/solid colliders, 0 stairs. 64508 triangles. Licence: Mars College (Gene Kogan); campus CAD and the 2026 photographic recipe; private to this project. Source: the Mars 2026 campus as the corrected sim.mars.college source draws it (mars-src-fix a5376c1: release 43 + Gene's Oct 10 corrections in true compass). Cosmetic correction (2026-10-15): 7 native recipe image nodes has the source TextureLoader orientation restored by a V correction; original pixels, geometry and physical layout retained.",
       "tags": [
        "mars",
        "mars-campus",
@@ -2736,7 +2736,7 @@
       "form": "point",
       "make": {
        "kind": "mesh",
-       "asset": "99d5c2f524280ef10ca5ef88e9095434ff30a177d42bc67ff5e8d451836e89af",
+       "asset": "06f3c2538553c1262646a1707908d6f2c0ed0d9899bd47862e641a8771699558",
        "collide": "box",
        "footprint": "81961faa571d8311fdb4689c50eeb6d325856ba8ef1b578b258d112c0a57dca0"
       },
@@ -3672,7 +3672,7 @@
     {
      "op": "place",
      "tmp": "$building1",
-     "def": "mars-fidelity-chiba@1",
+     "def": "mars-fidelity-chiba@2",
      "in": {
       "parent": "world"
      },
@@ -4434,11 +4434,11 @@
      "op": "move",
      "id": "projector-table",
      "p": [
-      -13.445,
+      -16.777,
       0.373,
-      -18.459
+      -18.078
      ],
-     "r": -1.431
+     "r": -0.349
     },
     {
      "op": "move",
