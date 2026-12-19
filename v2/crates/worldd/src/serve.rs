@@ -9888,7 +9888,7 @@ mod s10c_lockstep {
     #[test]
     #[cfg(debug_assertions)]
     fn i8788_a_lockstep_tick_waits_for_the_place_classes_judged_again() {
-        let long = Duration::from_secs(120);
+        let long = std::time::Duration::from_secs(120);
         let creator = Id::new(Scope([0x5c; 16]), 8788).unwrap();
         let (held, judged) = channel();
         let (go, release) = channel::<()>();
@@ -9902,7 +9902,7 @@ mod s10c_lockstep {
         let run = answers::Event::RunTo { tick: w.tick, done };
         w.world.events.send(run).unwrap();
         judged.recv_timeout(long).expect("the edit's places judged");
-        let early = ran.recv_timeout(Duration::from_secs(1)).is_ok();
+        let early = ran.recv_timeout(std::time::Duration::from_secs(1)).is_ok();
         // Let go, now and for good.
         drop(go);
         assert!(!early, "the ticks ran with the judging still out");
@@ -9917,7 +9917,7 @@ mod s10c_lockstep {
     #[test]
     #[cfg(debug_assertions)]
     fn i8788_a_checker_that_ends_with_a_job_holds_no_lockstep_tick() {
-        let long = Duration::from_secs(120);
+        let long = std::time::Duration::from_secs(120);
         let creator = Id::new(Scope([0x5c; 16]), 8789).unwrap();
         let mut w = judging(creator, || panic!("a test's panic in the edit checker"));
         let first = place_upright(&mut w, creator, 50_000_000);
