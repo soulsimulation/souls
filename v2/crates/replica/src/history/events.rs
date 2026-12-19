@@ -9,8 +9,8 @@
 //!    hour of [`SPLIT`] events or more is an object of its own, and a day's object holds the rest of its rows and
 //!    names those hours, so a quiet world writes one object a day. A thing that changes holder also has a row under
 //!    itself, whether or not the log names an event for it ([`part_rows`], #8801): `souls:taken`, `souls:given`,
-//!    `souls:lifted`, `souls:set-down`, `souls:put` or `souls:made`, a crew's carry one for each carrier. `{1: format, 2: day, 3: hour (an hour's object),
-//!    4: [kind, ...], 5: [[at µs, kind number, node, actor], ...], 6: [split hour, ...] (a day's, when any)}`, the
+//!    `souls:lifted`, `souls:set-down`, `souls:put` or `souls:made`, a crew's carry one for each carrier.
+//!    `{1: format, 2: day, 3: hour (an hour's object), 4: [kind, ...], 5: [[at µs, kind number, node, actor], ...], 6: [split hour, ...] (a day's, when any)}`, the
 //!    kinds listed once, in order of first use.
 //! 2. **Coarse levels** count those events by kind: per ten minutes for a day, and per day for a year (365 world
 //!    days). `{1: format, 2: span (1 a day, 2 a year), 3: day or year, 4: [kind, ...], 5: [[slot, kind number,
@@ -111,8 +111,8 @@ fn hidden(redactions: &Redactions, a: Actor) -> bool {
     }
 }
 
-/// The public rows an effect's named events give (rule 1): one per named event, when its audience is everyone and neither its node
-/// nor its actor is redacted.
+/// The public rows an effect's named events give (rule 1): one per named event, when its audience is everyone and
+/// neither its node nor its actor is redacted.
 pub fn rows(e: &Effect, redactions: &Redactions) -> Vec<Row> {
     let env = e.envelope;
     if env.audience != Audience::Everyone

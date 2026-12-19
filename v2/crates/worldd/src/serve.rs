@@ -4078,14 +4078,13 @@ fn off_machine(
         let claimed = Arc::clone(&claimed);
         let open = move || {
             held(&claimed);
-            let mut a =
-                Archiver::open_based_with_redactions(
-                    again.clone(),
-                    "",
-                    &base,
-                    words.redactions(),
-                    closed_kinds.clone(),
-                )?;
+            let mut a = Archiver::open_based_with_redactions(
+                again.clone(),
+                "",
+                &base,
+                words.redactions(),
+                closed_kinds.clone(),
+            )?;
             archive_bridge(&store, &mut a, &header, first)?;
             if a.source_base() != base.record {
                 return Err(Refusal {
