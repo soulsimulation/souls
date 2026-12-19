@@ -712,6 +712,8 @@ pub struct EditChecks {
     checked: AtomicU64,
     last_us: [AtomicU64; 6],
     longest_us: AtomicU64,
+    /// The times the checker's thread has cut the ground (#8714): its guards', the maps' and its own town's.
+    cuts: AtomicU64,
     /// The last edit's ground, and the last reason a whole ground was built.
     last: Mutex<(Option<EditGround>, Option<&'static str>)>,
     wholes: AtomicU64,
@@ -725,6 +727,7 @@ pub static EDIT_CHECKS: EditChecks = EditChecks {
     checked: AtomicU64::new(0),
     last_us: [const { AtomicU64::new(0) }; 6],
     longest_us: AtomicU64::new(0),
+    cuts: AtomicU64::new(0),
     last: Mutex::new((None, None)),
     wholes: AtomicU64::new(0),
 };
@@ -739,6 +742,11 @@ impl EditChecks {
     /// Clock thread: an edit was refused because the checker's thread was full.
     pub fn refused(&self) {
         self.refused.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The checker's thread: how many times it has cut the ground since it started (`sim::edit::safety::cuts`).
+    pub fn cuts(&self, n: u64) {
+        self.cuts.store(n, Ordering::Relaxed);
     }
 
     /// The checker's thread: an edit's check ended, committed or refused.
@@ -760,18 +768,19 @@ impl EditChecks {
         self.checked.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// `,"edit_check":{"waiting":n,"most":n,"refused_busy":n,"checked":n,"longest_us":n,"last_us":{<stage>:n,...},
+    /// `,"edit_check":{"waiting":n,"most":n,"refused_busy":n,"checked":n,"longest_us":n,"cuts":n,"last_us":{<stage>:n,...},
     /// "last_ground":{"whole":false,"squares":n,"buildings":n},"whole":{"count":n,"why":"..."}}`; `last_ground` only
     /// when the last edit had its maps prepared, `why` once a whole ground was built.
     pub fn json(&self, o: &mut String) {
         let _ = write!(
             o,
-            ",\"edit_check\":{{\"waiting\":{},\"most\":{},\"refused_busy\":{},\"checked\":{},\"longest_us\":{},\"last_us\":{{",
+            ",\"edit_check\":{{\"waiting\":{},\"most\":{},\"refused_busy\":{},\"checked\":{},\"longest_us\":{},\"cuts\":{},\"last_us\":{{",
             self.waiting.load(Ordering::Relaxed),
             self.most.load(Ordering::Relaxed),
             self.refused.load(Ordering::Relaxed),
             self.checked.load(Ordering::Relaxed),
-            self.longest_us.load(Ordering::Relaxed)
+            self.longest_us.load(Ordering::Relaxed),
+            self.cuts.load(Ordering::Relaxed)
         );
         for (i, name) in EDIT_STAGES.iter().enumerate() {
             let sep = if i == 0 { "" } else { "," };
