@@ -755,6 +755,18 @@ fn i8745_a_place_that_does_not_take_the_thing_is_passed_over() {
             Ok(()) => {
                 got.unwrap_or_else(|e| panic!("{n}: {e:?}"));
                 assert_eq!(at, (Some(tray), Some(2)), "{n}");
+                // The walk went to the thing it was given a place on, never to the nearer rail: it ends within a form's
+                // reach of the tray, 2.5 m beyond the rail.
+                let t = r.tree();
+                let me = t.node(t.handle(w1()).unwrap()).unwrap();
+                let stood = me.place().expect("where the Soul stands").position;
+                let to = |z: i64| sim::spots::flat(stood, spot(-2_500_000, z));
+                println!("#8745 {n}: stood {} from the tray", to(6_000_000));
+                assert!(to(6_000_000) <= 2_000_000, "{n}: by the tray: {stood:?}");
+                assert!(
+                    to(6_000_000) < to(3_500_000),
+                    "{n}: past the rail: {stood:?}"
+                );
             }
             Err((name, words)) => {
                 assert_eq!(got, Err((name.to_owned(), words)), "{n}");
