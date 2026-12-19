@@ -2157,18 +2157,21 @@ export class HumanViews {
     const cache=v.heldArmCache??=new Map<string,DrawnOrigin>(),h=v.rig.holder,joints=poseBones(v.rig.model);
     let origin=c.drawn;
     const sources=[{at:c.at,age:c.age,hands:c.hands,sample:c.sample},...(c.history??[]).map(s=>({...s,at:c.at-s.offset}))];
-    const displayBoundary=time-c.age;
-    // #8653: rounded, as blendClipOrigin's: the boundary is the frame's time less the fade's age, so its last digits differ
-    // each frame, and the pose the fade starts from was made again on every frame of it
-    const key=(i:number)=>JSON.stringify([sources[i].at,sources[i].sample,h.position.toArray(),v.cur.yaw,displayBoundary-(c.at-sources[i].at)],(_k,value)=>typeof value==='number'?Math.round(value*1e6)/1e6:value);
+    // #8653: to the microsecond: the frame's time less the fade's age differs in its last digits from frame to frame, and
+    // the pose the fade starts from was worked out again on every frame of it. The boundary itself is rounded, not only
+    // the key, so a pose kept from an earlier frame is exactly the one this frame would work out
+    const displayBoundary=Math.round((time-c.age)*1e6)/1e6;
+    const key=(i:number)=>JSON.stringify([sources[i].at,sources[i].sample,h.position.toArray(),v.cur.yaw,displayBoundary-(c.at-sources[i].at)]);
     if(!origin){
       let start=sources.length-1;
       for(let i=0;i<sources.length;i++){const found=cache.get(key(i));if(found){origin=found;start=i-1;break;}}
-      const evaluator=new HumanViews(false);evaluator.templates=[v.rig.template];
-      // A historical probe returns metadata on a non-rendered empty object, never a second visible held mesh.
-      evaluator.setHeldPictureFactory(entry=>this.heldPictureFactory?.(entry,'probe')??null);
-      try {
-        for(let i=start;i>=0;i--){
+      for(let i=start;i>=0;i--){
+        // #8653: its own evaluator for each predecessor: one that had just drawn the predecessor before it draws this one
+        // with what it remembers of that, so a pose worked out from a kept one differed from the same pose worked out whole
+        const evaluator=new HumanViews(false);evaluator.templates=[v.rig.template];
+        // A historical probe returns metadata on a non-rendered empty object, never a second visible held mesh.
+        evaluator.setHeldPictureFactory(entry=>this.heldPictureFactory?.(entry,'probe')??null);
+        try {
           const source=sources[i],prior=sources[i+1];
           // Missing exact historical contact geometry is unknown, never a legacy-prop origin.
           for(const projection of heldProjections(source.sample.heldEntries,source.sample.nativeHands)){
@@ -2181,8 +2184,8 @@ export class HumanViews {
           const old=evaluator.bodyObject(h.name);if(!old)return;
           origin=drawnOrigin(old,old,new THREE.Vector3(...v.cur.p),new THREE.Quaternion().setFromAxisAngle(UP,-v.cur.yaw));
           if(!sourcePose){if(cache.size>=32)cache.delete(cache.keys().next().value!);cache.set(key(i),origin);}
-        }
-      }finally{evaluator.clear();}
+        }finally{evaluator.clear();}
+      }
     }
     if(!origin)return;
     const selected=new Set<THREE.Object3D>();
