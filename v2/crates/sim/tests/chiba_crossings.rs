@@ -553,8 +553,7 @@ fn over_the_line(t: &sim::walk::town::Town) -> Vec<String> {
         let Some(h) = t.tree.handle(b.thing).filter(|_| b.thing != t.ground) else {
             continue;
         };
-        let Ok(read) =
-            sim::links::Building::read_with_room(&t.tree, b.thing, None, HUMAN_RADIUS)
+        let Ok(read) = sim::links::Building::read_with_room(&t.tree, b.thing, None, HUMAN_RADIUS)
         else {
             continue;
         };

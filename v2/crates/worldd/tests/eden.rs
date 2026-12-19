@@ -1226,7 +1226,7 @@ fn i8772_a_soul_climbs_a_tower_the_lighthouse_and_a_cottage_through_nothing() {
             // Each flight: from the last point at one floor's height to the first at the next's.
             let levels: Vec<i64> = floors.values().map(|f| height(*f)).collect();
             let at = |p: &Vec3| levels.iter().position(|y| (p.y - y).abs() < 2_000);
-            let (mut last, mut climbed) = (None, 0);
+            let (mut last, mut climbed): (Option<(usize, usize)>, _) = (None, 0);
             for (k, p) in line.iter().enumerate() {
                 let Some(l) = at(p) else { continue };
                 if let Some((from, j)) = last
