@@ -807,6 +807,7 @@ impl Engine {
             // #8305: its raise was turned back while this seating was out (the wait for it was given up): the
             // lowering said then goes on, and is not said again.
             (Step::Seated, false) if !ra.up => {
+                ra.settling = false;
                 self.raising.insert(r.activity, ra);
             }
             (Step::Seated, false) => {
