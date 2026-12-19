@@ -1127,7 +1127,7 @@ fn poses(dir: &Path) -> Vec<(Id, Vec3)> {
 fn i8772_a_soul_climbs_a_tower_the_lighthouse_and_a_cottage_through_nothing() {
     use import_eden::{F_DEF, F_LEVEL, FLOOR};
     use sim::ground::scene::{solids_under, xform_to};
-    use sim::links::swept::in_the_way;
+    use sim::links::swept::{in_the_way, met as meets};
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
     let (ground, lineage) = (im.nodes["ground"], im.nodes["world"].scope());
@@ -1233,7 +1233,18 @@ fn i8772_a_soul_climbs_a_tower_the_lighthouse_and_a_cottage_through_nothing() {
                     && from != l
                 {
                     climbed += 1;
-                    let way = in_the_way(&line[j..=k], &solids, sim::ground::HUMAN_RADIUS * 1000);
+                    // With the clearance its floors are cut with: what the engine's rule says is in the way, and
+                    // whatever stands over the floor the flight arrives on. The flight's own treads never do; the
+                    // next flight's first step does, and the rule alone can take it for a tread of this one.
+                    let reach = (sim::ground::HUMAN_RADIUS + sim::ground::MARGIN) * 1000;
+                    let arrives = levels[from.max(l)];
+                    let mut way = in_the_way(&line[j..=k], &solids, reach);
+                    way.extend(
+                        (meets(&line[j..=k], &solids, reach).into_iter())
+                            .filter(|m| solids[m.solid].y1 > arrives + 1_000),
+                    );
+                    way.sort();
+                    way.dedup();
                     println!(
                         "{what} {dir_name}: floor {from} to {l}, {} poses, passes through {} solids",
                         k - j + 1,
