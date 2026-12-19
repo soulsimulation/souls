@@ -7,6 +7,7 @@ import { REPO_ROOT } from '../../lib/paths.mjs';
 import { isMain } from '../../lib/is-main.mjs';
 import { answersOf, finalBySequence } from '../observer/new-engine/receipts.mjs';
 import { readPlan } from './v1-build-plan.mjs';
+import { setupParts } from './build-setup.mjs';
 import { sharedRun } from '../lib/served-run.mjs';
 
 const LIST_ORIGIN = { x: 4, z: 8.5 };
@@ -507,9 +508,9 @@ async function simulatedHarness(dir, signal) {
 
 function input(argv) {
   const usage = () => fault('arguments', 'usage',
-    'site.mjs place --god <executable or JSON argv> --list <file> --plan <kind> --at <x,z> | site.mjs local --list <file> --plan <kind>');
+    'site.mjs place --god <executable or JSON argv> --list <file> --plan <kind> --at <x,z> | site.mjs local --list <file> --plan <kind> | site.mjs list --plan <kind>');
   const [verb, ...words] = argv;
-  const allowed = verb === 'place' ? ['--god', '--list', '--plan', '--at'] : verb === 'local' ? ['--list', '--plan'] : [];
+  const allowed = verb === 'place' ? ['--god', '--list', '--plan', '--at'] : verb === 'local' ? ['--list', '--plan'] : verb === 'list' ? ['--plan'] : [];
   if (!allowed.length || words.length !== allowed.length * 2) throw usage();
   const opts = new Map();
   for (let i = 0; i < words.length; i += 2) {
@@ -518,7 +519,7 @@ function input(argv) {
   }
   const plan = opts.get('--plan');
   if (!Object.hasOwn(SITES, plan)) throw usage();
-  if (verb === 'local') return { verb, plan, listFile: opts.get('--list') };
+  if (verb === 'local' || verb === 'list') return { verb, plan, listFile: opts.get('--list') };
   const xy = opts.get('--at');
   if (!/^-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?$/.test(xy)) throw usage();
   const [x, z] = xy.split(',').map(Number);
@@ -531,6 +532,8 @@ function input(argv) {
 
 async function main(argv, signal) {
   const { verb, plan, at, god, listFile } = input(argv);
+  // the plan's own site list, for --list: the deck's fixture, the shade's rows made from its plan (#8291)
+  if (verb === 'list') return setupParts(plan);
   let list;
   try { list = JSON.parse(await readFile(listFile, 'utf8')); } catch { throw fault('list', 'list-unreadable'); }
   commandsByKind(list, plan);
@@ -560,7 +563,7 @@ if (isMain(import.meta.url)) {
   process.once('SIGTERM', abort);
   main(process.argv.slice(2), controller.signal).then(result => {
     console.log(JSON.stringify(result));
-    if (!result.ok) process.exitCode = 1;
+    if (!Array.isArray(result) && !result.ok) process.exitCode = 1;
   }).catch(error => {
     console.log(JSON.stringify({ ok: false, failed: error.step ?
       { step: error.step, code: error.code, detail: error.detail, place: error.place } : { code: 'site-failed' } }));
