@@ -3302,7 +3302,7 @@ impl Engine {
             // refusal, and again only when the part is nearer its place than it has been. When its time is up the
             // world asks the ordinary set-down and the place is passed over. A set-down that is refused leaves the
             // crew holding: that refusal is then the build's wait, asked again each pass.
-            let seat = tree
+            let off = tree
                 .handle(plan)
                 .zip(tree.handle(ground))
                 .and_then(|(th, gh)| sim::ground::scene::slot_points(tree, th, gh).ok())
@@ -3318,7 +3318,7 @@ impl Engine {
                 crate::assembly::Stall::AtRest,
                 Some(crate::assembly::STALLED_AT_REST),
             ));
-            if asm.stalls(crew, now, cause, seat, skills::route::AT_SPOT) {
+            if asm.stalls(crew, now, cause, off, skills::route::AT_SPOT) {
                 act(self, Verb::SetDown, BTreeMap::new())?;
                 let joins = self
                     .activities
