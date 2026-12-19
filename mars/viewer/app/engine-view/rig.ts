@@ -66,6 +66,8 @@ export type Arm = {
   /** Natural curl axes of the fingers / thumb in the wrist's frame (curlHand); null = no curl. */
   curlAxis: THREE.Vector3 | null;
   thumbAxis: THREE.Vector3 | null;
+  /** #8856: the wrist, the fingers and the thumb as they were when the palm point was measured (restHand). */
+  rest: { o: THREE.Object3D; q: THREE.Quaternion }[];
 };
 /** Leg chain. The Foot bones are children of Root (baked IK targets), not of LowerLeg. */
 export type Leg = { upper: THREE.Object3D; lower: THREE.Object3D; foot: THREE.Object3D; side: number };
@@ -93,7 +95,7 @@ export function armsOf(rig: Rig): Arm[] {
     const knuckle = bone(rig, `Middle2${k}`), p = hand.getWorldPosition(V());
     if (knuckle) p.lerp(knuckle.getWorldPosition(V()), 0.5);
     const hq = hand.getWorldQuaternion(new THREE.Quaternion()).invert();
-    out.push({ upper, lower, hand, palmLocal: hand.worldToLocal(p), shoulder: bone(rig, `Shoulder${k}`), side, fingers, thumb, curlAxis: fingers.length === 16 ? bendAxis(fingers.slice(4, 8), hq) : null, thumbAxis: thumb.length === 3 ? bendAxis(thumb, hq) : null });
+    out.push({ upper, lower, hand, palmLocal: hand.worldToLocal(p), rest: [hand, ...fingers, ...thumb].map(o => ({ o, q: o.quaternion.clone() })), shoulder: bone(rig, `Shoulder${k}`), side, fingers, thumb, curlAxis: fingers.length === 16 ? bendAxis(fingers.slice(4, 8), hq) : null, thumbAxis: thumb.length === 3 ? bendAxis(thumb, hq) : null });
   }
   return out;
 }
@@ -131,6 +133,16 @@ export function curlHand(arm: Arm, w: number) {
   if (ta) arm.thumb.forEach((t, j) => turn(t, ta, THUMB[j] * w));
 }
 const _qh = new THREE.Quaternion(), _ca = new THREE.Vector3(), _ta = new THREE.Vector3();
+
+/**
+ * #8856: the hand, by `w`, in the shape its palm point was measured in. A clip that folds the arms turns the bones inside the
+ * hand: the drawn palm was up to 77 mm from that point, so a held thing hung beside a hand that pointed back at the body.
+ */
+export function restHand(arm: Arm, w: number) {
+  if (w <= 0) return;
+  for (const { o, q } of arm.rest) o.quaternion.slerp(q, w);
+  arm.hand.updateMatrixWorld(true);
+}
 
 /** Legs, left first. */
 export function legsOf(rig: Rig): Leg[] {

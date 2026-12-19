@@ -52,7 +52,7 @@ import {BODY_DRAW,mergeRigBody,setBodyMerged} from './body-merge.ts';
 import { disposeSkeletons } from '../../lib/three-resources.ts';
 import { seatHeight } from './fixtures.ts';
 import {blendWaterFoot} from './water-foot-blend.ts';
-import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armsOf, clamp01, contact, curlHand, legTo, legsOf, palm, place, setWorldQuat, smooth, spineOf, swing, turn, type Arm, type Leg, type Spine } from './rig.ts';
+import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armsOf, clamp01, contact, curlHand, legTo, legsOf, palm, place, restHand, setWorldQuat, smooth, spineOf, swing, turn, type Arm, type Leg, type Spine } from './rig.ts';
 import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, kneelDrop, reachBend, reachTurn, shoulderAt, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
 import { groundFootLift } from './ground-foot-fit.ts';
 import { flightOf, gaitAt, stairFootTarget, type Flight, type Gait } from './stair-gait.ts';
@@ -83,6 +83,12 @@ import {runningGaitAt} from './running-gait.ts';
 import { chooseGait, type GaitChoice } from './gait-choice.ts';
 import {PLAY_MOTION, playSeatAt, rideSeat} from './play-motion.ts';
 import {BIKE_SADDLE, crankAngle, makeBicycle, pedalLocal, poseBicycle} from './bicycle.ts';
+
+/** #8653: the display moment a fade began, to the microsecond. */
+const displayBoundaryOf=(time:number,age:number)=>Math.round((time-age)*1e6)/1e6;
+/** #8856: plain data with every number to 10 ns (10 nm, 10 nrad). */
+const even=<T,>(x:T):T=>typeof x==='number'?Math.round(x*1e8)/1e8 as T:Array.isArray(x)?x.map(even) as T
+  :x&&Object.getPrototypeOf(x)===Object.prototype?Object.fromEntries(Object.entries(x).map(([k,y])=>[k,even(y)])) as T:x;
 
 type Hands = { left?: Vec3; right?: Vec3 };
 /** #6912: a wave's samples (take-replay.ts `waveSamples`) with the newest one's missing age, or its missing length once it
@@ -1891,6 +1897,7 @@ export class HumanViews {
         const holding = canonicalHeld && !act.lying && armSide(v,i) !== reachHand && handFree(armSide(v,i)) ? heldIn(armSide(v,i)) : undefined;
         if (holding) {
           const t = holdPoint(i,holding.current,holding.entry);
+          restHand(arm, 1 - sitW);
           targets[i] = t; armTo(arm,t,1,.98,h,V().copy(_right).multiplyScalar(left?-.6:.6).addScaledVector(UP,-.5).addScaledVector(_fwd,-.2));
           return;
         }
@@ -1926,6 +1933,7 @@ export class HumanViews {
         if(armSide(v,i)===reachHand&&act.reach!==undefined){
           const at=v.handAt?V().set(v.handAt[0],v.handAt[1],v.handAt[2]):null;
           const held=canonicalHeld?heldIn(armSide(v,i)):undefined;
+          if(held||at)restHand(arm,(held?1:act.reach)*(1-sitW));
           if(held){const goal=at??V().copy(t);t.copy(holdPoint(i,held.current,held.entry)).lerp(goal,act.reach);}
           else if(heldProjections(v.heldEntries,v.nativeHands).some(p=>p.hand===armSide(v,i))){
             const goal=at??V().copy(t);
@@ -2006,6 +2014,7 @@ export class HumanViews {
         const weight = (v.heldArmKnown !== undefined ? 1 : carryW) * (v.heldArmKnown === false ? seatOwnerShare : 1);
         if (weight <= 0) continue; // Leave the attained base untouched at the exact arrival boundary.
         current.picture.object.userData.heldReach = {requested:target.toArray(),reachable:arm.upper.getWorldPosition(V()).distanceTo(target)<=armLen(arm)*.98};
+        restHand(arm, weight * (1 - sitW));
         targets[i]=target; source='carry'; armTo(arm,target,weight,.98,h,V().copy(_right).multiplyScalar(out*.6).addScaledVector(UP,-.5).addScaledVector(_fwd,-.2));
         curlHand(arm,smooth((.6*weight-.3)/.5)); h.updateMatrixWorld(true);
       }
@@ -2201,19 +2210,21 @@ export class HumanViews {
     if(c.age<0||c.age>=HELD_ARM_EASE)return;
     const cache=v.heldArmCache??=new Map<string,DrawnOrigin>(),h=v.rig.holder,joints=poseBones(v.rig.model);
     let origin=c.drawn;
-    const sources=[{at:c.at,age:c.age,hands:c.hands,sample:c.sample},...(c.history??[]).map(s=>({...s,at:c.at-s.offset}))];
+    // #8856: to 10 ns, and worked out from the rounded values: the last digits of one moment differ from window to window
+    const sources=even([{at:c.at,age:c.age,hands:c.hands,sample:c.sample},...(c.history??[]).map(s=>({...s,at:c.at-s.offset}))]),when=sources.map(s=>even(displayBoundaryOf(time,c.age)-(c.at-s.at)));
     // #8653: to the microsecond: the frame's time less the fade's age differs in its last digits from frame to frame, and
     // the pose the fade starts from was worked out again on every frame of it. The boundary itself is rounded, not only
     // the key, so a pose kept from an earlier frame is exactly the one this frame would work out
-    const displayBoundary=Math.round((time-c.age)*1e6)/1e6;
     if(!origin){
       // #8856: a reach is at a place in the world, so a pose in one is worked out where the body stood then, once: worked out
       // where a body that has walked off and turned is now, its arm followed the thing round the body, and the elbow flipped
       const stood=(s:SampledHuman)=>s.stood?{p:s.p,yaw:s.yaw}:{p:[...v.cur.p] as [number,number,number],yaw:v.cur.yaw};
       // #8653: all a pose is made from: its own moment and every one before it in the fade, so a pose is kept when the next
       // half-second window comes in the middle of a fade (twenty bodies worked theirs out again in that one frame)
-      const made=sources.map((s,i)=>JSON.stringify([s.at,s.hands,s.sample,displayBoundary-(c.at-s.at),i?s.age:0,stood(s.sample)])),here=sources.every(s=>s.sample.stood)?'':JSON.stringify([h.position.toArray(),v.cur.yaw,v.cur.p]);
-      const key=(i:number)=>here+made.slice(i).join();
+      // #8856: the age and the hands of a fade belong to the pose that fades, not to the one it starts from: with them in its own
+      // part of the key a pose kept a moment before was worked out again for each body as soon as another followed it
+      const made=sources.map((s,i)=>JSON.stringify([s.at,s.sample,when[i],stood(s.sample)])),fade=sources.map(s=>JSON.stringify([s.age,s.hands])),here=sources.every(s=>s.sample.stood)?'':JSON.stringify([h.position.toArray(),v.cur.yaw,v.cur.p]);
+      const key=(i:number)=>here+made[i]+made.slice(i+1).map((m,k)=>fade[i+1+k]+m).join();
       let start=sources.length-1;
       for(let i=0;i<sources.length;i++){const found=cache.get(key(i));if(found){origin=found;start=i-1;break;}}
       for(let i=start;i>=0;i--){
@@ -2231,7 +2242,7 @@ export class HumanViews {
           const sample={...source.sample,id:h.name,...stood(source.sample),heldArmKnown:true,
             heldArmOrigin:origin&&prior?{at:prior.at,age:prior.age,hands:[...new Set(sources.slice(i+1).flatMap(s=>s.hands))],sample:prior.sample,drawn:origin,context:c.context}:undefined};
           if(sample.bodyModel)evaluator.setBodyTemplates(new Map([[sample.bodyModel,v.rig.template]]));
-          evaluator.setFrame([sample],displayBoundary-(c.at-source.at));evaluator.render(1);
+          evaluator.setFrame([sample],when[i]);evaluator.render(1);
           const old=evaluator.bodyObject(h.name);if(!old)return;
           origin=drawnOrigin(old,old,new THREE.Vector3(...v.cur.p),new THREE.Quaternion().setFromAxisAngle(UP,-v.cur.yaw));
           if(!sourcePose){if(cache.size>=32)cache.delete(cache.keys().next().value!);cache.set(key(i),origin);}

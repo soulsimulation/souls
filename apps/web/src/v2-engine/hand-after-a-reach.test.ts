@@ -139,3 +139,36 @@ test('#8856: a standing body leans over for a thing beyond its arm, its feet whe
     }
   } finally { setHumanGround(null); }
 });
+
+/** The hand that holds, as it is drawn: how far the middle of its palm (between the wrist and the middle knuckle, not the
+ *  rig's fixed palm point) is from the thing's grip, m, and how far the hand is bent against the forearm, rad. */
+function grasp(f: Frame, side: 'left' | 'right') {
+  type ArmBones = { side: number; lower: THREE.Object3D; hand: THREE.Object3D; fingers: THREE.Object3D[] };
+  const inner = f.body as unknown as { views: Map<string, { arms: ArmBones[] }>; heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D } }>> };
+  const at = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3()), arm = [...inner.views.values()][0].arms.find((a) => (a.side > 0 ? 'left' : 'right') === side)!;
+  const thing = [...[...inner.heldPictures.values()][0].values()][0].picture.object, grip = thing.localToWorld(new THREE.Vector3(0, .04, 0));
+  const wrist = at(arm.hand), knuckle = at(arm.fingers[5]);
+  return { off: wrist.clone().lerp(knuckle, .5).distanceTo(grip), bent: wrist.clone().sub(at(arm.lower)).angleTo(knuckle.clone().sub(wrist)) };
+}
+test('#8856: from the moment of a take the grip of the thing is at the middle of the hand as it is drawn, and the wrist stays straight, whatever the idle turn does with the arms', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      for (const [what, r] of [['the left hand', { mode: 'take', hand: 1 }], ['the right hand', { mode: 'take', hand: 2 }], ['the left hand, far', { mode: 'take', hand: 1, ahead: 900, aside: 350 }]] as [string, Reach][]) await t.test(`${name}: ${what}`, () => {
+        // the idle turns at these moments: none, folded arms, looking round (a hand at the hair), hands on the hips
+        for (const phase of [8, 36, 76, 1]) {
+          const off: string[] = [], bent: string[] = [];
+          play(tpl, r, phase, (f) => {
+            if (f.ms < 1 || !f.holds) return;
+            const g = grasp(f, r.hand === 1 ? 'left' : 'right');
+            if (g.off > 0.015) off.push(`${(g.off * 1000).toFixed(0)} mm at ${f.ms.toFixed(0)} ms`);
+            if (f.ms > 800 && g.bent > 20 * DEG) bent.push(`${(g.bent / DEG).toFixed(0)} degrees at ${f.ms.toFixed(0)} ms`); // (over the table the hand lies level)
+          });
+          assert.deepEqual([off.length, off[0], off.at(-1)], [0, undefined, undefined], `${phase} s into the idle turns: the thing beside the palm`);
+          assert.deepEqual([bent.length, bent[0], bent.at(-1)], [0, undefined, undefined], `${phase} s into the idle turns: the wrist`);
+        }
+      });
+    }
+  } finally { setHumanGround(null); }
+});

@@ -421,11 +421,9 @@ export class TakePeople {
     if(change){
       const track=this.walks.get(id),segments=track?this.gaitSteps(id):null;
       for(let c:typeof change|undefined=change;c;c=c.before)if(GAIT_ACTS.has(c.from)&&track&&segments){
-        const at=tick-c.age/this.take.dt,prev=this.neighbours.prev,offset=prev?prev.startTick-this.take.startTick:0;
+        const at=tick-c.age/this.take.dt;
         if(at<segments.t[0]||at>segments.t.at(-1)!)continue;
-        let distance:number|undefined;
-        if(at>=0&&at<=this.take.ticks)distance=this.walked(track,at)+(this.walkOffsets[id]??0);
-        else if(prev&&prev.rulesVersion===this.take.rulesVersion&&prev.tracks[id]&&at>=offset&&at<=0&&this.walkOffsets[id]!==undefined){const s=prev.tracks[id],cum=walkCum(s);distance=this.walkOffsets[id]-cum.at(-1)!+this.walked({track:s,cum,ticks:s.map(p=>p[0])},at-offset);}
+        const distance=this.distanceAt(id,at);
         if(distance!==undefined)c.fromWalk={weight:walkWeightAt(segments,at-1e-6,this.take.dt),distance};
       }
       posture.postureChange=change;
@@ -531,7 +529,7 @@ export class TakePeople {
     // #8856: a reach is at a place in the world: a pose in or just after one is the body's where it stood then, not where it
     // has walked to since, so it is also worked out once for a fade and not on each frame of the walk
     const stood=st.seatIn===undefined&&typeof st.seatHeight!=='number'&&this.reachNear(id,tick);
-    const sample:SampledHuman={id,p:stood?[e.p[0],e.p[1],e.p[2]]:current.p,yaw:stood?e.yaw:current.yaw,...(stood?{stood}:{}),walk:walk>=.01?walk:0,walkDist:walk>=.01?this.walked(this.walks.get(id)!,tick)+(this.walkOffsets[id]??0):0,activity,nativeHands,heldEntries,
+    const sample:SampledHuman={id,p:stood?[e.p[0],e.p[1],e.p[2]]:current.p,yaw:stood?e.yaw:current.yaw,...(stood?{stood}:{}),walk:walk>=.01?walk:0,walkDist:walk>=.01?this.distanceAt(id,tick)??0:0,activity,nativeHands,heldEntries,
       ...(pointAim?{pointAim,pointAimTime:(this.take.startTick+tick)*this.take.dt*1e6}:{}),...(consumeMove?{consumeMove}:{}),
       // #8439: a reach's own hand and the point the world says it touches, as the live frame has them (line 897)
       ...gestureHandOf(st,(this.take.startTick+tick)*this.take.dt*1e6),
@@ -843,6 +841,13 @@ export class TakePeople {
   }
 
   /** Metres walked by `id` up to `tick` along its recorded track (horizontal). */
+  /** The ground body `id` has covered at `tick` of this window, or of the one before it (then under 0); undefined: not known. */
+  private distanceAt(id:string,tick:number):number|undefined{
+    const track=this.walks.get(id),prev=this.neighbours.prev,offset=prev?prev.startTick-this.take.startTick:0;
+    if(track&&tick>=0&&tick<=this.take.ticks)return this.walked(track,tick)+(this.walkOffsets[id]??0);
+    if(!prev||prev.rulesVersion!==this.take.rulesVersion||!prev.tracks[id]||tick<offset||tick>0||this.walkOffsets[id]===undefined)return undefined;
+    const s=prev.tracks[id],cum=walkCum(s);return this.walkOffsets[id]-cum.at(-1)!+this.walked({track:s,cum,ticks:s.map(p=>p[0])},tick-offset);
+  }
   private walked(w: Walk, tick: number) {
     const s = w.track;
     if (tick <= s[0][0]) return 0;
