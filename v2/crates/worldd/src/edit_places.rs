@@ -157,25 +157,33 @@ fn declared(
     (places, own, holds)
 }
 
-/// Whether `thing` rests under a floor in `tree`: neither it nor any node between it and the floor it is over is in
-/// a slot (a hand's, a carry's frame's, a shelf's), so its pose is its own and no holder's.
-fn at_rest(tree: &Tree, ground: Option<Id>, mut node: Id) -> bool {
+/// Whether `thing` rests under a floor in `tree` (`true`) or is carried (`false`): it, or a node between it and the floor
+/// it is over, is in a slot with no point (`sim::ground::scene::carried`: a hand's, a crew's frame's). A thing in a slot
+/// that has a point (on a shelf, parked in a stand, seated in an assembly) rests there with what holds it (#8726), as
+/// start-up and a creator's edit read it. `None` under no floor.
+fn rests(tree: &Tree, ground: Id, mut node: Id) -> Option<bool> {
     for _ in 0..64 {
-        let Some(n) = tree.handle(node).and_then(|h| tree.node(h)) else {
-            return false;
-        };
-        if Some(node) == ground || plain(n.kind().as_str()) == FLOOR {
-            return true;
+        let h = tree.handle(node)?;
+        let n = tree.node(h)?;
+        if node == ground || plain(n.kind().as_str()) == FLOOR {
+            return Some(true);
         }
-        let Some(parent) = n.parent() else {
-            return false;
-        };
-        if n.slot().is_some() || n.place().is_none() {
-            return false;
+        if sim::ground::scene::carried(tree, h) {
+            return Some(false);
         }
-        node = parent;
+        n.place()?;
+        node = n.parent()?;
     }
-    false
+    None
+}
+
+/// #8726: takes back the places of every thing carried in `tree` as the world opens, as the move that took it up did
+/// while the world ran, so a world opened again offers the same places.
+pub fn withhold_carried(slots: &mut Slots, tree: &Tree, ground: Id) {
+    let things: BTreeSet<Id> = slots.every_place().map(|p| p.thing).collect();
+    for thing in things {
+        slots.withhold(thing, rests(tree, ground, thing) == Some(false));
+    }
 }
 
 /// The places of things moved by ordinary acts follow them (#8385): each of `moved` that has places registered and
@@ -187,10 +195,11 @@ fn at_rest(tree: &Tree, ground: Option<Id>, mut node: Id) -> bool {
 ///
 /// What rests on a moved thing moved with it, so each node under one of `moved` is asked too.
 ///
-/// Left as they are: a thing still held or riding a carry (its move is not done, or failed: the old places stay
-/// usable), one a body is in or climbs down (an occupied place is never changed), one that moves on a course or whose
-/// seats run with their cabin (a creator's edit registers its runs; [`Slots::follow`] passes both over), and one whose
-/// entry now places none of its slots under a floor. Returns the things registered again.
+/// #8726: a thing carried (in a hand, on a crew's frame) offers no place until it is set down ([`Slots::withhold`]).
+/// One a body is on its way into or out of, or climbs down, is left as it is and read again by a later call, moved
+/// again or not ([`Slots::read_again`]). Left as they are too: one that moves on a course or whose seats run with
+/// their cabin (a creator's edit registers its runs; [`Slots::follow`] passes both over), and one whose entry now
+/// places none of its slots under a floor. Returns the things registered again.
 pub fn follow(
     slots: &mut Slots,
     town: &mut sim::walk::town::Town,
@@ -203,15 +212,21 @@ pub fn follow(
     let mut done = BTreeSet::new();
     let mut buildings = None;
     // What rests on a moved thing moved with it: every node under each, with its own places.
-    let mut all = BTreeSet::new();
+    let mut all: BTreeSet<Id> = slots.read_again(c).into_iter().collect();
     for &node in moved {
         subtree(tree, node, &mut all);
     }
     for thing in all {
-        if slots.place(thing).is_none()
-            || slots.climbing_on(c, thing).is_some()
-            || !at_rest(tree, ground, thing)
-        {
+        if slots.place(thing).is_none() {
+            continue;
+        }
+        let rests = rests(tree, town.ground, thing);
+        slots.withhold(thing, rests == Some(false));
+        if rests != Some(true) {
+            continue;
+        }
+        if slots.climbing_on(c, thing).is_some() {
+            slots.moved_in_use(thing);
             continue;
         }
         let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
@@ -1441,10 +1456,13 @@ mod tests {
                         .unwrap(),
                     );
                     a.push(on_ground("chair-still", "chair", [-10_000, 10_000], ""));
+                    // Its kind admits a thing in the slot (the other table's row says so), and it gives the slot no
+                    // point, as a hand and a crew's frame give none.
+                    a.push(on_ground("table", "table", [10_000, 10_000], ""));
                     a.push(on_ground(
+                        "table-other",
                         "table",
-                        "table",
-                        [10_000, 10_000],
+                        [14_000, 10_000],
                         r#","slots":[{"n":1,"id":"top","kind":"surface","at":[0,750,0],"yaw":0,"capacity":4}]"#,
                     ));
                     a.push(
@@ -1467,8 +1485,9 @@ mod tests {
             im.nodes["chair-held"],
         );
         let live = im.tree.frozen();
-        assert!(at_rest(&live, Some(ground), moved) && at_rest(&live, Some(ground), still));
-        assert!(!at_rest(&live, Some(ground), held), "in a slot: held");
+        assert_eq!(rests(&live, ground, moved), Some(true));
+        assert_eq!(rests(&live, ground, still), Some(true));
+        assert_eq!(rests(&live, ground, held), Some(false), "no point: carried");
         let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
         let next = im.tree.to_state().next;
         let doors = sim::links::Doors::new(header, im.rules, next);
@@ -1512,11 +1531,158 @@ mod tests {
         assert_ne!(now.point, moved_was.point);
         assert_eq!(now, fresh(moved), "as a start registers it where it stands");
         assert_eq!(slots.place(held), Some(&held_was), "held: as it was");
+        assert!(
+            slots.withheld(held) && !slots.withheld(moved),
+            "#8726: a held thing's places are not offered"
+        );
+        // Moved while in use, then taken up: read once, not again each tick; setting it down asks again.
+        slots.moved_in_use(held);
+        follow(&mut slots, &mut town, &c, &live, &entries, &BTreeSet::new());
+        assert!(slots.to_read_again(&c).is_empty() && slots.withheld(held));
+        // Opened again with the chair still held, the world offers the same places.
+        let mut opened = Slots::new();
+        for thing in [moved, still] {
+            opened.add(fresh(thing)).expect("a place");
+        }
+        opened.add(held_was.clone()).expect("a place");
+        withhold_carried(&mut opened, &live, ground);
+        assert!(opened.withheld(held) && !opened.withheld(moved) && !opened.withheld(still));
         assert_eq!(slots.place(still), Some(&fresh(still)), "not moved");
         assert_eq!(slots.places(), 3);
         // Asked again, nothing changes: the places already follow the tree.
         let again = follow(&mut slots, &mut town, &c, &live, &entries, &asked);
         assert_eq!(again, BTreeSet::from([moved]));
         assert_eq!(slots.place(moved), Some(&now));
+    }
+
+    /// #8726 case 4: a chair put into a slot that has a point, of a thing at rest, has its place there, as a start
+    /// registers it.
+    #[test]
+    fn i8726_places_follow_into_a_resting_slot() {
+        follows_as_a_start_reads(false);
+    }
+
+    /// #8726 case 5: a chair moved while a body was in it has its place where it now rests once the body has left, though
+    /// nothing moves it again.
+    #[test]
+    fn i8726_a_place_that_could_not_follow_is_read_again_once_free() {
+        follows_as_a_start_reads(true);
+    }
+
+    /// Two chairs, each registered 20 m from where it now rests: one in a resting thing's slot, one on the ground with a
+    /// body in it. Both are moved; the body leaves; a tick passes in which nothing moves. Asserts the place of the one in
+    /// use (`used`), or of the one in the slot, is the one a start registers.
+    fn follows_as_a_start_reads(used: bool) {
+        use replica::ids::Scope;
+        use replica::rules::json;
+        let leg = |n: &str| replica::bodies::Resource {
+            name: replica::encode::Name::new(n).expect("a fixed name"),
+            class: replica::bodies::Class::Locomotion,
+            slot: None,
+        };
+        let family = replica::bodies::Family {
+            name: replica::encode::Name::new("souls:humanoid").expect("a fixed name"),
+            resources: vec![leg("souls:leg-left"), leg("souls:leg-right")],
+        };
+        let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let Json::Obj(top) = &mut f else {
+            panic!("facts")
+        };
+        for (k, v) in top.iter_mut() {
+            let (name, Json::Arr(a)) = (k.as_str(), v) else {
+                continue;
+            };
+            let rows: &[&str] = match name {
+                "kinds" => &[
+                    r#"{"ref":"core-chair@1","hash":"8787878787878787878787878787878787878787878787878787878787878787","name":"core:chair","form":"point"}"#,
+                    r#"{"ref":"core-table@1","hash":"8888888888888888888888888888888888888888888888888888888888888888","name":"core:table","form":"point"}"#,
+                ],
+                "things" => &[
+                    r#"{"id":"stand","def":"core-table@1","ref":"core-table@1","parent":null,"pose":[10000,0,10000,0],"world":[10000,0,10000,0],"scale_ppm":1000000,"name":"stand","slots":[{"n":1,"id":"top","kind":"surface","at":[0,100,0],"yaw":0,"capacity":4}]}"#,
+                    r#"{"id":"put","def":"core-chair@1","ref":"core-chair@1","parent":"stand","slot":{"n":1,"id":"top"},"pose":[0,100,0,0],"world":[10000,100,10000,0],"scale_ppm":1000000,"name":"put"}"#,
+                    r#"{"id":"sat","def":"core-chair@1","ref":"core-chair@1","parent":null,"pose":[-10000,0,10000,0],"world":[-10000,0,10000,0],"scale_ppm":1000000,"name":"sat"}"#,
+                ],
+                _ => &[],
+            };
+            a.extend(rows.iter().map(|r| json::parse(r).unwrap()));
+        }
+        let im = import_eden::load(&f.to_json()).expect("the world loads");
+        let (ground, put, sat) = (im.nodes["ground"], im.nodes["put"], im.nodes["sat"]);
+        let live = im.tree.frozen();
+        let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+        let next = im.tree.to_state().next;
+        let doors = sim::links::Doors::new(header, im.rules, next);
+        let mut town = sim::walk::town::Town::new(im.tree, ground, doors).unwrap();
+        let entry =
+            json::parse(include_str!("../../../../content/kinds/seating/chair.json")).unwrap();
+        let kinds = [("eden:chair".to_owned(), entry)];
+        let (fresh, ..) = crate::places::register(&mut town, &kinds);
+        let entries = Json::Obj(kinds.to_vec());
+        // Each was registered 20 m east of where it now rests.
+        let mut slots = Slots::new();
+        for p in &fresh {
+            let mut was = p.clone();
+            was.point.x += 20_000_000;
+            slots.add(was).expect("a place");
+        }
+        let now = |thing: Id| fresh.iter().find(|p| p.thing == thing).expect("a start's");
+
+        // A body in the chair as it was moved.
+        let body = Id::new(Scope([0x87; 16]), 1).unwrap();
+        let mut c = sim::controller::Controller::new();
+        let at = now(sat).stand().expect("a stand point");
+        let on = town
+            .view()
+            .surfaces()
+            .get(&ground)
+            .expect("the ground")
+            .place(
+                body,
+                replica::pose::Frame {
+                    node: ground,
+                    slot: None,
+                },
+                at,
+                Quat::IDENTITY,
+            )
+            .expect("placed");
+        c.add(family, on).expect("added");
+        slots
+            .restore(
+                &mut c,
+                body,
+                (sat, None),
+                None,
+                None,
+                sim::controller::Stance::Sit,
+                0,
+            )
+            .expect("seated");
+
+        follow(
+            &mut slots,
+            &mut town,
+            &c,
+            &live,
+            &entries,
+            &BTreeSet::from([put, sat]),
+        );
+        if !used {
+            assert_eq!(
+                slots.place(put),
+                Some(now(put)),
+                "in a resting slot: as a start reads it"
+            );
+            return;
+        }
+        assert_eq!(slots.holder(sat), Some(body), "still in it");
+        slots.release_body(body);
+        // The next tick: nothing moved.
+        follow(&mut slots, &mut town, &c, &live, &entries, &BTreeSet::new());
+        assert_eq!(
+            slots.place(sat),
+            Some(now(sat)),
+            "the sitter left: as a start reads it"
+        );
     }
 }

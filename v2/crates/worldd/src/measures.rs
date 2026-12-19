@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -189,6 +189,67 @@ impl Hist {
     }
 }
 
+/// How late each part of the public stream was named (`stream_named` in `health.json`, #8091): the wall time its
+/// pointer was put in place less the wall time its half second ended, by that pointer's own anchor, since the process
+/// started. Parts only: a still world's quiet pointers are left out, so a world that published no part has `count` 0,
+/// neither on time nor late. What a restart still had to publish is counted as late as a viewer got it.
+#[derive(Default)]
+pub struct Named {
+    late: Hist,
+    over_250: AtomicU64,
+    over_500: AtomicU64,
+}
+
+impl Named {
+    /// A part whose half second ended at `ended` was named at `named`, µs on one clock. Named before its end (a stop
+    /// or a sleep closes the half second it is in), it is on time: 0. Atomics only: nothing here can wait.
+    pub fn part(&self, ended: i64, named: i64) {
+        let late = u64::try_from(named.saturating_sub(ended)).unwrap_or(0);
+        self.late.record(late);
+        if late > 250_000 {
+            self.over_250.fetch_add(1, Ordering::Relaxed);
+        }
+        if late > 500_000 {
+            self.over_500.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// The histogram's fields, then `over_250_ms` and `over_500_ms`.
+    pub fn json(&self, o: &mut String) {
+        // Read before the count, which a part is added to first: never more late parts than parts.
+        let (a, b) = (
+            self.over_250.load(Ordering::Relaxed),
+            self.over_500.load(Ordering::Relaxed),
+        );
+        self.late.json(o);
+        o.pop();
+        let _ = write!(o, ",\"over_250_ms\":{a},\"over_500_ms\":{b}}}");
+    }
+}
+
+/// This process's public stream's parts, counted on the thread that names them (`stream-files`).
+pub static STREAM_NAMED: LazyLock<Arc<Named>> = LazyLock::new(Arc::default);
+
+/// How late each tick of the served loop began (`tick_lag` in `health.json`, #8091), from its ticker's own stats: the
+/// world time owed as the tick started, and the ticks that took longer than a tick.
+#[derive(Default)]
+pub struct TickLag {
+    lag: Hist,
+    /// The ticker's ticks at the last reading.
+    ticks: AtomicU64,
+    overruns: AtomicU64,
+}
+
+impl TickLag {
+    /// The fields of the lag's histogram (its `max_us` is the ticker's `max_lag_us`), then `overruns`.
+    fn json(&self, o: &mut String) {
+        let overruns = self.overruns.load(Ordering::Relaxed);
+        self.lag.json(o);
+        o.pop();
+        let _ = write!(o, ",\"overruns\":{overruns}}}");
+    }
+}
+
 /// A queue's items by key, with the instant each entered: its oldest item's age is read by the health thread.
 #[derive(Default)]
 pub struct Queue(Mutex<BTreeMap<u64, u64>>);
@@ -236,6 +297,8 @@ pub struct Measures {
     souls: AtomicU64,
     /// The ticks handed to the log and not yet answered.
     pub log_waiting: LogWaiting,
+    /// How late each tick began ([`Measures::ticked`]).
+    pub tick_lag: TickLag,
 }
 
 impl Measures {
@@ -291,6 +354,18 @@ impl Measures {
         if total > BUDGET_US {
             self.over_budget.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    /// Clock thread: the ticker's stats after a turn of the served loop, which runs one tick or none; a turn that ran
+    /// none changes nothing.
+    pub fn ticked(&self, s: &sim::clock::Stats) {
+        if self.tick_lag.ticks.swap(s.ticks, Ordering::Relaxed) == s.ticks {
+            return;
+        }
+        self.tick_lag
+            .lag
+            .record(u64::try_from(s.lag_us).unwrap_or(0));
+        self.tick_lag.overruns.store(s.overruns, Ordering::Relaxed);
     }
 
     /// Clock thread: the Souls embodied in the world after a tick (`None`: a world with no joins, no field).
@@ -388,6 +463,10 @@ impl Measures {
                 now.saturating_sub(shown).max(0)
             );
         }
+        o.push_str(",\"stream_named\":");
+        STREAM_NAMED.json(&mut o);
+        o.push_str(",\"tick_lag\":");
+        self.tick_lag.json(&mut o);
         let ([bytes, syncs, waits, parts, part_syncs, part_waits], _) =
             crate::view_out::io::totals();
         let _ = write!(
@@ -432,7 +511,7 @@ pub static MEMORY: std::sync::OnceLock<MemoryReader> = std::sync::OnceLock::new(
 pub type MemoryReader = fn() -> Option<(u64, u64)>;
 
 /// How far the world's clock runs ahead of the machine's, ms (O10, #2806): set by a restart that found the machine's
-/// clock behind its last logged tick, and by the watchdog, which compares the two each second. Under a second either
+/// clock behind its last logged tick, and by the watchdog, which compares the two every half second. Under a second either
 /// way is `steady`; past it, `stepped` (`clock` in `health.json`).
 pub static CLOCK_AHEAD_MS: AtomicI64 = AtomicI64::new(0);
 
@@ -1156,8 +1235,8 @@ pub static ARCHIVE_QUEUE: Backlog = Backlog(Mutex::new((0, 0, 0)));
 pub static STREAM_QUEUE: Backlog = Backlog(Mutex::new((0, 0, 0)));
 
 /// How far the public stream is behind the world (`stream_behind_ms` in `health.json`): the wall time at which the
-/// newest world time its pointer names fell, set by `worldd serve`'s stream thread after each write
-/// ([`crate::view_out::PublicWriter::shown_wall_ms`]); `i64::MIN`, no field, before its first. The health writer
+/// newest world time its pointer names fell, set by `worldd serve`'s stream thread on its next turn after that pointer
+/// and the files it names are in place ([`crate::view_out::PublicWriter::shown_wall_ms`]); `i64::MIN`, no field, before its first. The health writer
 /// reports the wall time now less this, so a stream that has stopped writing shows ever further behind.
 pub static STREAM_SHOWN_WALL_MS: AtomicI64 = AtomicI64::new(i64::MIN);
 

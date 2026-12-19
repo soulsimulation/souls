@@ -660,6 +660,12 @@ pub struct Engine {
     /// The world's step length, µs, as its bodies are stepped, given at each tick and act: a turn's walks are checked
     /// in it ([`Engine::turn_act`], #7758). `None` until given.
     pub(crate) controller_tick: Option<Micros>,
+    /// #8305: the start of the newest tick due by the clock as this tick began, when the clock gives one (the world's
+    /// own reading on a free-running clock, the recording's in a replay); given at each tick. See [`Engine::opened`].
+    pub(crate) newest_due: Option<Micros>,
+    /// #8305: where a wait of this tick was counted from, when that is past the tick's own start: the world takes it
+    /// and tells the recorder (its `Late` input).
+    pub(crate) counted_late: Option<Micros>,
     header: Header,
     rules: Rules,
     kinds: Vec<ActivityKind>,
@@ -2164,6 +2170,8 @@ impl Engine {
     pub fn new(header: Header, rules: Rules, kinds: Vec<ActivityKind>, scope: Scope) -> Engine {
         Engine {
             controller_tick: None,
+            newest_due: None,
+            counted_late: None,
             activities: Activities::new(header.clone(), rules.clone(), 0, kinds.clone()),
             kinds,
             header,
@@ -4848,6 +4856,21 @@ impl Engine {
         self.push(effects, by);
     }
 
+    /// Where a wait for work done off the clock thread (a commit out with the edit checker, a seating tried again
+    /// for a stale map) is counted from, when it starts in the tick that starts at `now` (#8305, by #8614's rule for
+    /// an act's open time): the newest tick due by the clock, when this one runs late. A world behind its clock runs
+    /// its owed ticks back to back, each at its own past start: counted from there, a wait of ten world seconds is
+    /// over in a fraction of a real one, before the work can come back. On time it is `now`. The clock's reading is
+    /// an input from outside: counted from past the tick's start it is told to the recorder ([`Engine::counted_late`]),
+    /// and a replay given it back counts from the same world time and gives the wait up at the same tick.
+    pub(crate) fn opened(&mut self, now: Micros) -> Micros {
+        let from = self.newest_due.map_or(now, |due| due.max(now));
+        if from > now {
+            self.counted_late = Some(from);
+        }
+        from
+    }
+
     /// The engine's part of a tick at `now`: its due timers (a leave let go, an offer or a pair lapsed), then one
     /// sample of each carry between its carriers, checked against the fixed geometry of its ground as the walkers'
     /// ground `versions` have it (0.135 C7).
@@ -6771,6 +6794,12 @@ impl Engine {
                 format!("{} ({})", show(board), plain(node.kind().as_str())),
             )
         })?;
+        // #8725: never from under a body that uses a place of it, or of a thing that rests on it.
+        let by: Vec<Id> = [front, back]
+            .into_iter()
+            .chain(sides.iter().map(|s| s.0))
+            .collect();
+        slots.not_in_use(c, tree, board, &by)?;
         let pose = |e| refusal("carry-pose", format!("{e:?}"));
         load = for_ends(load, c, front, back)?;
         // Its middle, wherever its origin is (a laid-flat upright's is at its end).
@@ -7660,11 +7689,19 @@ impl Engine {
     /// left meanwhile; #5067: a raise's or a seating's end while bodies walk): prepared again from the world as it is
     /// then, once a tick, at most [`RETRIES`] times; `false` when it has been, and it is refused. A seating at the end
     /// of a raise's or a set-in's track (FOR-FABLE 15) is under way: it is prepared again for up to the world's seat wait
-    /// ([`SEAT_WAIT`]) of world time from its first stale try, and its raise does not count that as a commit that never
+    /// ([`SEAT_WAIT`]) of world time from its first stale try, counted from where the clock has got to then
+    /// ([`Engine::opened`], #8305), and its raise does not count that as a commit that never
     /// came back. Past it a raise stops held where it stands (`raise.map-busy`, never turned back); a set-in is refused.
     pub fn retry(&mut self, r: crate::assembly::Ready, now: Micros, live: &Tree) -> bool {
         if r.step.seating() {
-            let since = *self.seat_since.entry(r.activity).or_insert(now);
+            let since = match self.seat_since.get(&r.activity) {
+                Some(since) => *since,
+                None => {
+                    let since = self.opened(now);
+                    self.seat_since.insert(r.activity, since);
+                    since
+                }
+            };
             if now.saturating_sub(since) > self.seat_wait {
                 self.seat_since.remove(&r.activity);
                 // A raise stops held where it stands; a set-in's seating is refused as before.
@@ -8054,6 +8091,14 @@ impl Engine {
             return Err(refusal(
                 "carry.lift-cancelled",
                 "a carrier left before the lift was written",
+            ));
+        }
+        // #8305: a seating that comes back after the wait for it was given up, its part already being laid down
+        // again, is never written: the lowering the world said is the one that happens.
+        if ready.step == crate::assembly::Step::Seated && self.raise_turned_back(ready.activity) {
+            return Err(refusal(
+                "part.turned-back",
+                "the part was being laid down again before its seating was written",
             ));
         }
         // A holder gone from its crew meanwhile (left, or left the world) cancels its lift too.
@@ -10651,6 +10696,88 @@ mod joint_tests {
             carry.staged.is_none() && carry.track.is_empty(),
             "no step taken"
         );
+    }
+
+    /// #8725: a crew's lift of a thing a body uses a place of is refused by the same rule as one body's take, naming the
+    /// user and the way out: another's is asked to leave, a carrier's own is told to leave it. Once the user has left,
+    /// the lift is judged on. A thing that is no load is said so first.
+    #[test]
+    fn i8725_a_crew_never_lifts_a_thing_in_use() {
+        let (town, ground) = crate::testbodies::town().expect("the test world");
+        let at = |x: i64| Vec3::new(x, 0, 30_000_000);
+        let thing = town
+            .tree
+            .handle(ground)
+            .and_then(|h| town.tree.children(h)?.first().copied())
+            .and_then(|h| town.tree.node(h))
+            .expect("a thing on the ground")
+            .id();
+        const CHAIR: &str = include_str!("../../replica/fixtures/seats/chair.diag");
+        let chair = replica::effects::fixture_bytes(CHAIR).unwrap();
+        let chair = replica::encode::decode(&chair).unwrap().value;
+        let mut slots = Slots::new();
+        slots
+            .add(sim::slots::PlaceAt {
+                thing,
+                place: replica::moves::Place::from_value(&chair).expect("reads"),
+                point: Vec3::new(-36_000_000, 450_000, 30_000_000),
+                facing: replica::pose::Quat::IDENTITY,
+                floor: ground,
+                more: Vec::new(),
+                turns: Vec::new(),
+            })
+            .expect("a place");
+        let body = crate::testbodies::body();
+        let frame = replica::pose::Frame {
+            node: ground,
+            slot: None,
+        };
+        let placed = town.surfaces[&ground]
+            .place(body, frame, at(-36_000_000), replica::pose::Quat::IDENTITY)
+            .expect("placed");
+        let leg = |n: &str| replica::bodies::Resource {
+            name: replica::encode::Name::new(n).expect("a fixed name"),
+            class: replica::bodies::Class::Locomotion,
+            slot: None,
+        };
+        let family = replica::bodies::Family {
+            name: replica::encode::Name::new("souls:humanoid").expect("a fixed name"),
+            resources: vec![leg("souls:leg-left"), leg("souls:leg-right")],
+        };
+        let mut c = Controller::new();
+        c.add(family, placed).expect("added");
+        let sit = sim::controller::Stance::Sit;
+        slots
+            .restore(&mut c, body, (thing, None), None, None, sit, 0)
+            .expect("seated");
+
+        let mut mint = Minter::new(Scope([6; 16]));
+        let (front, back) = (mint.mint().unwrap(), mint.mint().unwrap());
+        let mut e = engine();
+        let lift = |e: &Engine, c: &Controller, slots: &Slots, front: Id| {
+            let ends = ((front, at(-37_000_000)), (back, at(-35_000_000)));
+            e.lift_check(c, &town.tree, slots, ground, ends, &[], 2, thing)
+                .map_or_else(|why| why, |_| refusal("lifted", String::new()))
+        };
+        let why = lift(&e, &c, &slots, front);
+        assert_eq!(why.name, "lift-not-a-load", "{}", why.detail);
+        let kind = town
+            .tree
+            .handle(thing)
+            .and_then(|h| town.tree.node(h))
+            .map(|n| plain(n.kind().as_str()).to_owned())
+            .expect("its kind");
+        e.loads.insert(kind, Load::board());
+        let why = lift(&e, &c, &slots, body);
+        assert_eq!(why.name, sim::slots::THING_IN_USE, "{}", why.detail);
+        assert!(why.detail.contains("next: leave it"), "{}", why.detail);
+        let why = lift(&e, &c, &slots, front);
+        assert_eq!(why.name, sim::slots::THING_IN_USE, "{}", why.detail);
+        assert!(why.detail.contains(&show(body)), "{}", why.detail);
+        assert!(why.detail.contains("next: ask"), "{}", why.detail);
+        slots.release_body(body);
+        let why = lift(&e, &c, &slots, front);
+        assert_ne!(why.name, sim::slots::THING_IN_USE, "free");
     }
 
     /// An engine with no kinds.

@@ -12,8 +12,9 @@
 //! - **The words** are Soul Actions' one list (`replica::kinds::place::Word`, `packages/form-rules/placements.json`).
 //!   `next_to`, `in_front_of`, `behind`, `against`, `in` and `middle` are E2's described spots (`replica::select`:
 //!   by, front, behind, by, middle), resolved on the tree as the client resolves them; `here` is where the body
-//!   stands; `on` is the anchor's top, the highest of its boxes the thing fits on, or a window's sill; `facing` turns
-//!   the thing where it rests. E2's refusals stand (`spot.no-front` for in front of or behind a thing with none).
+//!   stands; `on` is the anchor's top (the highest of its boxes the thing fits wholly on, or a window's sill), at a
+//!   place where the thing rests in none of the anchor's other boxes (`rests_in`, #8503); `facing` turns the thing
+//!   where it rests. E2's refusals stand (`spot.no-front` for in front of or behind a thing with none).
 //! - **The engine's choice, recorded.** From the spot the words give, the nearest place that fits is taken
 //!   ([`Chosen`]: its ring and place, as N9's tables number them): on the ground, rings [`PITCH`] apart out to
 //!   [`RINGS`], a place whose middle a body could stand on (N3's ground, never in a doorway or on a stair:
@@ -59,7 +60,7 @@ use replica::time::Micros;
 use replica::tree::{Handle, Rules, Tree};
 use replica::world_model::{Audience, show};
 
-use crate::activity::carry::yaw_toward;
+use crate::activity::carry::{Quad, yaw_toward};
 use crate::edit::safety::{self, Who};
 use crate::ground::cut_round;
 use crate::ground::scene::{F_OUTLINE, F_SOLIDS, Terrain, Xform, xform_to};
@@ -256,6 +257,71 @@ pub fn rest_on(tree: &Tree, node: Id, p: Vec3) -> Option<i64> {
         y = top;
     }
     (y > p.y).then_some(y)
+}
+
+/// A ring's bounds on the plan: `[x0, z0, x1, z1]`.
+fn ring_bounds(r: &Quad) -> [i64; 4] {
+    r.iter()
+        .fold([i64::MAX, i64::MAX, i64::MIN, i64::MIN], |b, v| {
+            [
+                b[0].min(v[0]),
+                b[1].min(v[1]),
+                b[2].max(v[0]),
+                b[3].max(v[1]),
+            ]
+        })
+}
+
+/// Whether rings `a` and `b` overlap on the plan by more than [`safety::TOUCH`] along every separating axis of the
+/// two: the measure the overlap rule calls through, not touching (`crate::edit::safety::overlaps`), in its own whole
+/// numbers, so a place the judge would let touch is never passed over here.
+fn through_plan(a: &Quad, b: &Quad) -> bool {
+    let touch = i128::from(safety::TOUCH);
+    for ring in [a, b] {
+        for i in 0..4 {
+            let (p, q) = (ring[i], ring[(i + 1) % 4]);
+            // The edge's normal, unscaled: depths along it are in µm times its length.
+            let n = [i128::from(q[1] - p[1]), i128::from(p[0] - q[0])];
+            let len2 = n[0] * n[0] + n[1] * n[1];
+            if len2 == 0 {
+                continue;
+            }
+            let span = |r: &Quad| {
+                r.iter()
+                    .map(|v| n[0] * i128::from(v[0]) + n[1] * i128::from(v[1]))
+                    .fold((i128::MAX, i128::MIN), |(lo, hi), d| (lo.min(d), hi.max(d)))
+            };
+            let ((alo, ahi), (blo, bhi)) = (span(a), span(b));
+            let depth = ahi.min(bhi) - alo.max(blo);
+            if depth <= 0
+                || depth
+                    .checked_mul(depth)
+                    .is_some_and(|d2| d2 <= touch * touch * len2)
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Whether a thing `h` tall, its bottom at the level `y` and its footprint `foot` (the root's frame, µm), would rest
+/// in one of the boxes `own` of what it is set on, each with its plan bounds (#8503): one that meets its height span
+/// and its footprint both by more than [`safety::TOUCH`], as the overlap rule judges a thing through another
+/// (`edit.overlaps-thing`). What a thing rests clear of is what lies under its own footprint, as a carried load's
+/// set-down reads what bears it (`crate::activity::carry::rest_top`, #8569), never only the one top it was tried on.
+/// The top it stands on, a layer no thicker than a touch and a box wholly above it are none of them. A box's bounds
+/// are tested before its ring, so a thing of many boxes is read cheaply.
+fn rests_in(own: &[(solid::Solid, [i64; 4])], foot: &Quad, y: i64, h: i64) -> bool {
+    let fb = ring_bounds(foot);
+    own.iter().any(|(s, sb)| {
+        (y + h).min(s.y1) - y.max(s.y0) > safety::TOUCH
+            && fb[0] < sb[2]
+            && sb[0] < fb[2]
+            && fb[1] < sb[3]
+            && sb[1] < fb[3]
+            && through_plan(foot, &s.ring)
+    })
 }
 
 fn then(a: &Xform, b: &Xform) -> R<Xform> {
@@ -760,7 +826,9 @@ pub(crate) fn keeps_clear(lo: [i64; 2], hi: [i64; 2], b: Vec3, size: Size) -> bo
     !cut_round(&ring, [b.x, b.z], size.radius_mm())
 }
 
-/// The nearest place on the anchor's top (its highest box the thing fits on, or a window's sill) that fits.
+/// The nearest place on the anchor's top (its highest box the thing fits on, or a window's sill) that fits. On a
+/// level anchor a place where the thing would rest in another of the anchor's boxes is not taken ([`rests_in`],
+/// #8503): the thing rests at the level of the top it is tried on, clear of every box under its own footprint.
 fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chosen> {
     let tree = w.tree;
     let anchor = a.anchor.ok_or_else(|| Refusal {
@@ -830,6 +898,22 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
     }
     let all = feet(w, &BTreeSet::from([thing]), &own)?;
     let spots = rings(SURFACE_PITCH, 40)?;
+    // The anchor's own boxes where it stands, each with its plan bounds, which a thing on one of its tops may lie
+    // beside (#8503). A turned anchor's are envelopes of sloping boxes, read as before; so is one whose rows cannot
+    // be read.
+    let own_boxes: Vec<(solid::Solid, [i64; 4])> = if selected {
+        Vec::new()
+    } else {
+        solid::now(n.fields(), ax.pos, ax.rot)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| s.y1 > s.y0)
+            .map(|s| {
+                let b = ring_bounds(&s.ring);
+                (s, b)
+            })
+            .collect()
+    };
     for (bx, half, top, support) in tops {
         let x = if selected { bx } else { then(&ax, &bx)? };
         let y = x.pos.y + top;
@@ -923,6 +1007,20 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
                     }
                 });
                 if !inside {
+                    continue;
+                }
+            }
+            // Never in one of the anchor's own boxes under its footprint (#8503). The anchor is level here, so the
+            // thing lies level too and its footprint is its outline's.
+            if !own_boxes.is_empty() {
+                let mut foot = [[0; 2]; 4];
+                for (c, (u, v)) in foot.iter_mut().zip([(-1, -1), (1, -1), (1, 1), (-1, 1)]) {
+                    let d = q
+                        .rotate(Vec3::new(u * o.clear[0] * 1000, 0, v * o.clear[1] * 1000))
+                        .map_err(err)?;
+                    *c = [p.x + d.x, p.z + d.z];
+                }
+                if rests_in(&own_boxes, &foot, y, h) {
                     continue;
                 }
             }

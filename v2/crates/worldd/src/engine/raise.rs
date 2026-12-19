@@ -77,8 +77,41 @@ const NEAR: i64 = 60_000;
 /// How many ticks a part may stay still on its way before it goes on without its lifter, for good.
 const STILL: u32 = 100;
 /// How many ticks a commit (the take's, or a part stood up) may be out before the world stops waiting for it: a take
-/// is given up, a part stood up is laid down again. A track always ends, so its crew can always leave.
+/// is given up, a part stood up is laid down again. A track always ends, so its crew can always leave. The commit is
+/// prepared off the clock thread, so the wait is counted from where the clock has got to when it starts (#8305,
+/// [`Engine::opened`]): on time, these ticks; in a world catching up, these ticks and the world time it was behind
+/// by, so the work has had the same time on the machine's clock either way. See [`Out`].
 const WAIT: u32 = 200;
+/// A wait for a commit that is out with the checker's thread (#8305), counted a tick at a time.
+#[derive(Default)]
+struct Out {
+    /// For how many ticks in a row the commit has been out.
+    ticks: u32,
+    /// How far behind its clock the world was at the wait's first tick, µs of world time; none on time.
+    owed: Micros,
+    /// Once [`WAIT`] ticks have passed: the tick start from which the wait is over, that tick's and what was owed.
+    over_at: Option<Micros>,
+}
+
+impl Out {
+    /// The commit is back, or nothing is out: the next wait starts anew.
+    fn clear(&mut self) {
+        self.ticks = 0;
+    }
+
+    /// One more tick, starting at `now`, with the commit out; whether the wait is over. At the wait's first tick
+    /// `clock` is asked where the clock has got to ([`Engine::opened`]): the wait is over after [`WAIT`] ticks, as on
+    /// time, and never before a tick that starts that long past where the clock stood then.
+    fn tick(&mut self, now: Micros, clock: impl FnOnce() -> Micros) -> bool {
+        if self.ticks == 0 {
+            self.owed = clock().saturating_sub(now).max(0);
+            self.over_at = None;
+        }
+        self.ticks = self.ticks.saturating_add(1);
+        self.ticks > WAIT && now >= *self.over_at.get_or_insert(now.saturating_add(self.owed))
+    }
+}
+
 /// How near a free slot's place a part's foot must be to be raised into it, µm, and how near its turn, as the
 /// thousandths of the cosine between them (15 degrees: 966).
 const INTO_NEAR: i64 = 150_000;
@@ -265,7 +298,7 @@ pub struct Raising {
     settling: bool,
     still: u32,
     driven: bool,
-    waited: u32,
+    waited: Out,
     /// For how many ticks in a row its tick could not be written: at [`WAIT`] it is given up (review of #5264), so a
     /// failing write never keeps its crew for ever.
     failed: u32,
@@ -512,7 +545,7 @@ impl Engine {
             settling: false,
             still: 0,
             driven: false,
-            waited: 0,
+            waited: Out::default(),
             failed: 0,
             since: now,
             grip,
@@ -771,6 +804,12 @@ impl Engine {
                 }
                 self.collect(Some((intent, soul)));
             }
+            // #8305: its raise was turned back while this seating was out (the wait for it was given up): the
+            // lowering said then goes on, and is not said again.
+            (Step::Seated, false) if !ra.up => {
+                ra.settling = false;
+                self.raising.insert(r.activity, ra);
+            }
             (Step::Seated, false) => {
                 ra.settling = false;
                 ra.up = false;
@@ -854,7 +893,7 @@ impl Engine {
             settling: false,
             still: 0,
             driven: true,
-            waited: 0,
+            waited: Out::default(),
             failed: 0,
             since: now,
             grip: ("foot".to_owned(), Vec3::ZERO),
@@ -944,7 +983,7 @@ impl Engine {
             return Err(refusal("part.held", show(activity)));
         };
         ra.parked = false;
-        ra.waited = 0;
+        ra.waited.clear();
         ra.by = (a.id, a.soul);
         if !up {
             ra.up = false;
@@ -1001,6 +1040,11 @@ impl Engine {
         }
     }
 
+    /// Whether crew `activity`'s part is on its way down: a raise turned back, or a lowering asked for.
+    pub(super) fn raise_turned_back(&self, activity: Id) -> bool {
+        self.raising.get(&activity).is_some_and(|ra| !ra.up)
+    }
+
     /// Whether crew `activity`'s raise stopped held (FOR-FABLE 15): it stands, and waits for its crew to ask again.
     pub(super) fn raise_parked(&self, activity: Id) -> bool {
         self.raising.get(&activity).is_some_and(|ra| ra.parked)
@@ -1019,7 +1063,7 @@ impl Engine {
         };
         ra.settling = false;
         ra.parked = true;
-        ra.waited = 0;
+        ra.waited.clear();
         let (part, since) = (ra.part, ra.since);
         let mut tree = live.frozen();
         let lifter = ra.lifter;
@@ -1070,7 +1114,7 @@ impl Engine {
     /// map): it has come back, so the wait for it starts again.
     pub(super) fn raise_waits(&mut self, activity: Id) {
         if let Some(ra) = self.raising.get_mut(&activity) {
-            ra.waited = 0;
+            ra.waited.clear();
         }
     }
 
@@ -1253,12 +1297,13 @@ impl Engine {
             };
             let moving = ra.carry.is_some() && !ra.settling && !ra.parked;
             // Stopped held (FOR-FABLE 15), it waits for its crew: nothing is out for it.
-            ra.waited = if moving || ra.parked {
-                0
+            let over = if moving || ra.parked {
+                ra.waited.clear();
+                false
             } else {
-                ra.waited + 1
+                ra.waited.tick(now, || self.opened(now))
             };
-            let done = match (moving, ra.waited > WAIT) {
+            let done = match (moving, over) {
                 (true, _) => match self.raise_step(tree, c, town, activity, &mut ra, now) {
                     Ok(done) => {
                         ra.failed = 0;
@@ -1308,7 +1353,7 @@ impl Engine {
                     ra.settling = false;
                     ra.up = false;
                     ra.walking = false;
-                    ra.waited = 0;
+                    ra.waited.clear();
                     unslide(&mut ra, now);
                     self.turned_back(tree, activity, &mut ra, "souls:raise-refused", now);
                     false
@@ -1638,6 +1683,65 @@ impl Engine {
             }
         }
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod out_tests {
+    use super::*;
+
+    const TICK: Micros = 50_000;
+
+    /// The tick (counted from the wait's first, 0) at which a wait that starts at world time `start` is over, the
+    /// clock standing at `clock` then.
+    fn over_at(start: Micros, clock: Micros) -> i64 {
+        let mut out = Out::default();
+        let mut asked = 0;
+        let n = (0..100_000)
+            .find(|n| {
+                out.tick(start + n * TICK, || {
+                    asked += 1;
+                    clock
+                })
+            })
+            .expect("a wait always ends");
+        assert_eq!(asked, 1, "the clock is read once, at the wait's first tick");
+        n
+    }
+
+    /// #8305: on time a commit is waited for [`WAIT`] ticks, as it always was: over at the tick after them.
+    #[test]
+    fn i8305_on_time_a_commit_is_waited_for_its_ticks() {
+        assert_eq!(over_at(1_000_000, 1_000_000), i64::from(WAIT));
+        // A clock that reads behind the tick (never so on a served world) counts as on time.
+        assert_eq!(over_at(1_000_000, 0), i64::from(WAIT));
+    }
+
+    /// #8305: in a world behind its clock the wait is over at the first tick that starts as long past where the clock
+    /// stood as the wait's ticks last: here 30 s behind, 600 ticks more. A replay given the same reading (the
+    /// recorder's `Late` input) ends it at the same tick; one without it ends it where a world on time would, 600
+    /// ticks earlier: the input decides the tick.
+    #[test]
+    fn i8305_behind_its_clock_a_commit_is_waited_for_from_where_the_clock_stood() {
+        let (start, behind) = (1_000_000, 30_000_000);
+        let live = over_at(start, start + behind);
+        assert_eq!(live, i64::from(WAIT) + behind / TICK);
+        assert_eq!(over_at(start, start + behind), live, "replayed with it");
+        assert_eq!(over_at(start, start), i64::from(WAIT), "replayed without");
+        // The work had ten seconds of the clock: the tick it is given up at starts that long past it.
+        assert_eq!(start + live * TICK, start + behind + i64::from(WAIT) * TICK);
+    }
+
+    /// A wait that ended (its commit back) and starts again reads the clock again.
+    #[test]
+    fn i8305_a_new_wait_reads_the_clock_again() {
+        let mut out = Out::default();
+        assert!(!out.tick(0, || 30_000_000));
+        out.clear();
+        let n = (1..100_000)
+            .find(|n| out.tick(n * TICK, || n * TICK))
+            .unwrap();
+        assert_eq!(n, 1 + i64::from(WAIT), "on time now: its ticks and no more");
     }
 }
 
