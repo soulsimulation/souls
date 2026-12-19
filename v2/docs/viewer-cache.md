@@ -53,10 +53,19 @@ price are the owner's (C4 on #2636).
 3. **The pointer's max-age is half a period, rounded up to a whole second.** `max-age` takes whole seconds
    (RFC 9111), and half of V1's 0.5 s period rounds down to 0, which would send every pointer read to the origin. One
    second is the shortest that keeps the origin's pointer reads per cache node at about one a second whatever the
-   readers. The cost is up to one second of extra lateness, which the two-second playback delay absorbs (the pilot
-   below). A period of 2 s or more gets `max-age` of half of it.
-4. **A part is never asked for before it exists, except by the check.** Readers ask for the pointer, then only parts
-   it names, so a 404 is rare; it is never kept, so part N+1 asked a moment early is still served once written.
+   readers. The cost is up to one second of extra lateness in what only the pointer says: quiet time, the anchor, a new
+   generation, and the parts for a reader that waits to be told of them (the pilot's readers below). The page does not
+   wait for it while parts come (item 4). A period of 2 s or more gets `max-age` of half of it.
+4. **The page asks for the next part when it is due, and now and then a moment too early** (#8089,
+   `apps/web/src/v2-engine/source/part-ask.ts`). In a moving world it asks for part N+1 by its number, at the end of
+   that part's half second plus a lag it learns, and reads the pointer about once a second beside that. The 404 to an
+   early ask is `no-store`: no cache may keep it, and every early ask reaches the origin. So the lag settles where
+   about one ask in thirty is early, a part gets at most five asks (60, 120, 240 and 480 ms apart, each varied by a
+   fifth), and after them the page waits for the pointer. A still world, one whose pointer
+   says quiet for the whole of the next half second, gets none. A cache that does keep a 404 hides
+   that part from its readers for as long: the page then stops asking ahead until it is loaded again, and counts it
+   (`askFallbacks`). The words of a part got this way may not be there yet: their 404 is final only once the pointer
+   names the part. `?ask=pointer` on a world's page keeps to the parts the pointer names, as the pilot's readers do.
 5. **No query strings.** A query string would multiply a cache's keys; the origin answers it with a 404.
 6. **Joined parts and words, for a page that joins (#5239).** A page that has just put a generation's baseline in place
    reads that generation's parts and words in a few joined objects, which the origin makes of the generation's own
