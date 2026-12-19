@@ -546,12 +546,13 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         pass(&w, Duration::from_millis(100));
                     }
                     let held = where_is(&w, stock).0 != Some(w.ground);
+                    // With three members the build then waits for a fourth, so what it said is read as it goes.
+                    let mut decided = passed_over();
                     crew[0].send("activity:leave", parent, BTreeMap::new());
                     let from = world_tick(&w);
-                    while where_is(&w, stock).0 != Some(w.ground)
-                        || member(0)
-                        || passed_over().is_none()
+                    while where_is(&w, stock).0 != Some(w.ground) || member(0) || decided.is_none()
                     {
+                        decided = decided.or_else(&passed_over);
                         assert!(
                             world_since(&w, from) < Duration::from_secs(30),
                             "{tag}: the part rests, the leaver is out, the place is passed over: {:?}, member {}, {:?}",
@@ -562,7 +563,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         pass(&w, Duration::from_millis(250));
                     }
                     eprintln!(
-                        "{tag}: asked while the part was {}; at rest, out and passed over {:?} later",
+                        "{tag}: asked while the part was {}; at rest and out {:?} later; said {decided:?}",
                         if held { "still held" } else { "already down" },
                         world_since(&w, from)
                     );
@@ -574,6 +575,12 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     pass(&w, Duration::from_millis(250));
                     let now = looked(served_copy(&w).0.tree());
                     let down = where_is(&w, stock).0 == Some(w.ground);
+                    eprintln!(
+                        "{tag}: {:?} on: part in {:?}, {:?}",
+                        world_since(&w, blocked_at),
+                        where_is(&w, stock).0,
+                        now.as_ref().map(|w| (&w.name, w.words.len()))
+                    );
                     if down
                         && let Some(now) = now.clone()
                         && now.words.starts_with("place ")
