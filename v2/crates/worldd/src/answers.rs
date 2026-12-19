@@ -1918,6 +1918,8 @@ struct Clock {
     parts: Vec<Arc<Part>>,
     /// How many of this tick's `parts` [`Clock::places_follow`] has read (#8385).
     places_followed: usize,
+    /// Whether the places of the things carried as the world opened were taken back (#8726, [`Clock::places_follow`]).
+    carried_read: bool,
     bodies: Option<Bodies>,
     /// Move intents taken since the last tick, committed at the next (I4b).
     moving: Vec<(Id, Asked)>,
@@ -3461,6 +3463,12 @@ impl Clock {
                 }
             }
         }
+        // #8719: a line said to what is no body is refused before its words are kept too, by one name whatever it is.
+        if let Err(reason) = words::to_a_body(self.replica.tree(), form, &intent) {
+            let reason = if unnamed { TEXT_NOT_A_NAME } else { reason };
+            let a = self.refusal(actor, sequence, reason);
+            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+        }
         let mut kept = Vec::new();
         // #8271: a check-only edit writes nothing, so it keeps no words: one that carries some is refused by name.
         if check && has_words(&value) {
@@ -4604,6 +4612,18 @@ impl Clock {
                 }
                 checked = Err(reason.into());
             }
+            // #8725: a body may have taken a place of what a crew lifts or takes since its check: refused by that name,
+            // also where the guard above saw it, so the refusal says the way out.
+            let crew: Vec<Id> = members
+                .iter()
+                .flat_map(|m| m.holders.iter().copied())
+                .collect();
+            if let Err(used) = self.still_free(&r.effects, &crew) {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                }
+                checked = Err(used.into());
+            }
             // The walkers' map takes the part as they see it (`town_part`), the replica the whole part.
             let town = checked
                 .as_ref()
@@ -4782,6 +4802,10 @@ impl Clock {
         let Some(b) = self.bodies.as_mut() else {
             return;
         };
+        if !std::mem::replace(&mut self.carried_read, true) {
+            // The world's first tick, its start's own writes in the tree: what a hand or a crew held as it closed.
+            crate::edit_places::withhold_carried(&mut b.slots, self.replica.tree(), b.town.ground);
+        }
         let mut moved = BTreeSet::new();
         for part in self.parts.iter().skip(from) {
             for e in &part.effects {
@@ -4799,7 +4823,8 @@ impl Clock {
                 }
             }
         }
-        if moved.is_empty() {
+        // #8726: a thing that moved while its places could not follow is read again once they can.
+        if moved.is_empty() && b.slots.to_read_again(&b.runner.controller).is_empty() {
             return;
         }
         let tree = self.replica.tree();
@@ -7093,6 +7118,8 @@ impl Clock {
             .tick(self.replica.tree(), self.bodies.as_mut(), tick, now);
         if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
             e.controller_tick = Some(b.runner.tick);
+            // #8305: how far the clock has got, for the waits this tick starts on work done off the clock thread.
+            e.newest_due = self.newest_due;
             e.tick(
                 self.replica.tree(),
                 &mut b.runner.controller,
@@ -7732,7 +7759,7 @@ impl Clock {
             e.envelope.at = e.envelope.at.max(floor);
             floor = e.envelope.at;
         }
-        if !effects.is_empty() && self.commit_forms(effects.clone()).is_err() {
+        if !effects.is_empty() && self.commit_free(effects.clone()).is_err() {
             let mut groups: Vec<(Option<Id>, Vec<Effect>)> = Vec::new();
             for e in effects {
                 let of = match e.envelope.cause {
@@ -7745,7 +7772,7 @@ impl Clock {
                 }
             }
             for (of, group) in groups {
-                let Err(r) = self.commit_forms(group.clone()) else {
+                let Err(r) = self.commit_free(group.clone()) else {
                     continue;
                 };
                 self.group_refused(of, group, &r, false, now);
@@ -7873,6 +7900,15 @@ impl Clock {
                     kept.push(std::mem::take(&mut m.surfaces));
                 }
                 continue;
+            }
+            // #8725: taken by a body while the maps were prepared: refused, not prepared again.
+            if checked.is_ok()
+                && let Err(r) = self.still_free(&h.first, &[])
+            {
+                if let Ok(Some(m)) = &mut checked {
+                    kept.push(std::mem::take(&mut m.surfaces));
+                }
+                checked = Err(r);
             }
             let stale = match (&checked, &self.bodies) {
                 (Ok(Some(maps)), Some(b)) => b.check_map(maps).err().map(|r| Refusal {
@@ -8019,6 +8055,21 @@ impl Clock {
         }
         self.stop_put(id, now);
         self.end(id, |c| c.refused(actor, sequence, r));
+    }
+
+    /// #8725: whether what `effects` move is still free, asked where they are written ([`sim::slots::Slots::still_free`]):
+    /// a direct sit can commit between a take's check and its write.
+    fn still_free(&self, effects: &[Effect], by: &[Id]) -> R<()> {
+        self.bodies.as_ref().map_or(Ok(()), |b| {
+            b.slots
+                .still_free(&b.runner.controller, self.replica.tree(), effects, by)
+        })
+    }
+
+    /// [`Clock::commit_forms`] for what is still free ([`Clock::still_free`]).
+    fn commit_free(&mut self, effects: Vec<Effect>) -> R<()> {
+        self.still_free(&effects, &[])?;
+        self.commit_forms(effects)
     }
 
     /// `effects` numbered from the replica's next sequence and applied as one part, each handed to the forms as
@@ -9464,6 +9515,16 @@ impl Clock {
         remember_orders(&mut self.order_records, &self.effects);
         // #8354: the parts this tick's effects turned, which the page draws turning for a while after.
         self.forms.turned(self.replica.tree(), &self.effects, now);
+        // #8305: a wait the engine counted from past this tick's start read the clock as an act's open time does
+        // (`opened`): the same `Late` input, once a tick, in a live run and its replay alike.
+        if let Some(due) = self.engine.as_mut().and_then(|e| e.counted_late.take())
+            && !self.late_said
+        {
+            self.late_said = true;
+            self.inputs.push(Input::Late {
+                due: u64::try_from(due).unwrap_or(0),
+            });
+        }
         // 5. The tick's input record, then its part: effects, answers, the bodies that moved, the tick, the state.
         for i in &self.inputs {
             if let Input::Intent { id, soul, .. } = i {
@@ -11292,6 +11353,7 @@ pub fn start<S: Storage + 'static>(
         effects: Vec::new(),
         parts: Vec::new(),
         places_followed: 0,
+        carried_read: false,
         bodies: None,
         moving: Vec::new(),
         walks: BTreeMap::new(),
@@ -11712,6 +11774,9 @@ pub fn start<S: Storage + 'static>(
                 }) {
                     eprintln!("worldd: {}", e.name());
                     break;
+                }
+                if let Some(m) = &c.measures {
+                    m.ticked(&ticker.stats);
                 }
                 thread_quiet.set(c.still(), c.next_due(), c.records);
                 let Ok(due) = ticker.due() else { break };

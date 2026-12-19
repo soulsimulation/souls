@@ -2755,6 +2755,7 @@ impl Forms {
         mint: &mut Minter,
         within_reach: &dyn Fn(Id) -> Option<bool>,
         body_place: &dyn Fn(Id, u64) -> bool,
+        used: &dyn Fn(&Controller) -> Vec<(Id, Id)>,
         pick: &dyn Fn(&form_runner::Effect) -> bool,
         run: RunId,
         at: Micros,
@@ -2768,6 +2769,8 @@ impl Forms {
             .map(|b| hands(b.family()).iter().map(|h| h.slot).collect())
             .unwrap_or_default();
         let reserved = self.in_use_but(Some(run));
+        // #8725: the things whose places bodies use, none taken or put from under its body.
+        let used = used(controller);
         let (len, mut keys) = (self.out.len(), Vec::new());
         // The places the world planned for the things made where the body stands (#6520), in the effects' order.
         let mut places = self
@@ -2812,6 +2815,7 @@ impl Forms {
                 controller,
                 node: fr.node,
                 reserved: &reserved,
+                used: &used,
                 now: at,
                 stocks: &self.stocks,
                 timed: &self.timed,
@@ -3024,12 +3028,14 @@ impl Forms {
                     let body_place = move |thing: Id, slot: u64| {
                         slots.is_some_and(|s| s.place_in(thing, slot).is_some())
                     };
+                    let used = move |c: &Controller| slots.map(|s| s.in_use(c)).unwrap_or_default();
                     self.emit(
                         w.tree,
                         w.controller,
                         w.mint,
                         &within,
                         &body_place,
+                        &used,
                         &|_| true,
                         run,
                         now,
@@ -3360,6 +3366,9 @@ impl Forms {
                             let body_place = move |thing: Id, slot: u64| {
                                 slots.is_some_and(|s| s.place_in(thing, slot).is_some())
                             };
+                            let used = move |c: &Controller| {
+                                slots.map(|s| s.in_use(c)).unwrap_or_default()
+                            };
                             let not_here =
                                 |e: &form_runner::Effect| !matches!(e, form_runner::Effect::Here);
                             if early
@@ -3369,6 +3378,7 @@ impl Forms {
                                     w.mint,
                                     &within,
                                     &body_place,
+                                    &used,
                                     &not_here,
                                     run,
                                     now,

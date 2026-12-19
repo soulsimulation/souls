@@ -14,6 +14,7 @@ use replica::encode::{Value, encode};
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::world_model::Kind;
+use sim::edit::PlannedMap;
 use sim::edit::safety::{self, Guard, Known, Who};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -133,23 +134,27 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
     let unchecked = |e: String| refused("edit.unsafe-check", e);
     // Each body class on the town's kept basis, as an edit's (#6285): no class's whole ground cut.
     let sizes: BTreeSet<Size> = a.sizes.values().copied().collect();
-    let (guard, classes) = match town.on(a.copy, ground, false) {
-        Some(t) => safety::guard_kept_classes(a.copy.tree(), header, &part, &Known::of(t), sizes)
-            .map(|(g, classes, _)| (g, classes)),
+    // The ground the guard cut is kept for the walkers' maps, as an edit's is (#3743, #8714).
+    let (guard, classes, kept) = match town.on(a.copy, ground, false) {
+        Some(t) => {
+            let known = Known::of(t);
+            safety::guard_kept_classes(a.copy.tree(), header, &part, &known, sizes)
+                .map(|(g, c, r)| (g, c, Some(PlannedMap::of(part.clone(), &known, r))))
+        }
         None => safety::guard(a.copy.tree(), header, ground, &part).and_then(|g| {
             let mut classes = BTreeMap::new();
             for size in sizes.into_iter().filter(|&s| s != Size::Standard) {
                 let c = safety::guard_for(a.copy.tree(), header, ground, &part, size)?;
                 classes.insert(size, c);
             }
-            Ok((g, classes))
+            Ok((g, classes, None))
         }),
     }
     .map_err(unchecked)?;
     judge(&guard, &classes, a.sizes, &souls)?;
     let maps = a
         .source
-        .map(|s| PreparedMaps::prepare_part(a.copy, Arc::new(part), s, a.movers))
+        .map(|s| PreparedMaps::prepare_undo(a.copy, Arc::new(part), kept, s, a.movers))
         .transpose()?;
     Ok(Checked {
         redo: a.redo,
@@ -160,3 +165,6 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
         maps,
     })
 }
+
+#[cfg(test)]
+mod tests;
