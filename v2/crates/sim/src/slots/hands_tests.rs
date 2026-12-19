@@ -19,7 +19,7 @@ use replica::tree::{Rules, Tree};
 use replica::world_model::Audience;
 use replica::world_model::{parse_kinds, parse_world};
 
-use super::hands::free_for_grip;
+use super::hands::{free_for_grip, on_load};
 use super::{Cx, Holding, Log, Slots, hands, in_slot};
 use crate::controller::Controller;
 use crate::ground::Piece;
@@ -892,5 +892,79 @@ fn i8800_a_grip_asks_for_the_hands_the_carrier_has_free() {
             }
             assert!(r.detail.contains("next:"), "{}", r.detail);
         }
+    }
+}
+
+/// #8800: whose hands are on a part already, in its crew's slot or held up with the crew's node under it, is asked for no
+/// free hand to unseat or lower it, so a crew that also holds something can always end its hold. Let go, it is asked.
+#[test]
+fn i8800_hands_on_the_part_already_are_not_asked_for() {
+    use crate::activity::carry::grips::{F_GRIPS, HELD, Hold, Holds, RELEASED};
+    use replica::world_model::{End, Link, Node};
+    const MORE: &str = r#"
+{1: "test:post", 2: "thing", 11: ["thing"]}
+{1: "test:crew", 2: "thing", 6: {1: ["thing"]}}
+"#;
+    let (walker, full, post, crew) = (id(2), id(11), id(12), id(13));
+    let all = hands(&families().0);
+    let rows = [
+        (Some(post), HELD, true),
+        (None, HELD, true),
+        (Some(post), RELEASED, false),
+    ];
+    for (under, phase, on) in rows {
+        let kinds = parse_kinds(&format!("{KINDS}{MORE}")).expect("the kinds");
+        let mut draft = parse_world(&kinds, WORLD).expect("the world");
+        let holds = Holds {
+            load: post,
+            phase: phase.to_owned(),
+            since: 0,
+            until: None,
+            holds: vec![Hold {
+                body: walker,
+                grip: "high".to_owned(),
+                at: Vec3::ZERO,
+                hands: [Vec3::new(0, 1, 0), Vec3::new(0, 2, 0)],
+            }],
+        };
+        let fields = Value::Map(holds.fields(crew).expect("the holds"));
+        // In the crew's slot when its node is not under it.
+        let (at, slot) = under.map_or((crew, Some(1)), |_| (id(1), None));
+        for (node, kind, parent, slot, fields) in [
+            (full, "test:crate", walker, Some(1), BTreeMap::new()),
+            (post, "test:post", at, slot, BTreeMap::new()),
+            (
+                crew,
+                "test:crew",
+                under.unwrap_or(id(1)),
+                None,
+                BTreeMap::from([(F_GRIPS, fields)]),
+            ),
+        ] {
+            draft.nodes.push(Node {
+                id: node,
+                kind: kind.to_owned(),
+                parent: Some(parent),
+                slot,
+                audience: Audience::Everyone,
+                fields,
+            });
+        }
+        draft.links.push(Link {
+            id: id(14),
+            ty: replica::activity::MEMBER.to_owned(),
+            ends: [walker, crew],
+            owner: End::Second,
+            audience: Audience::Everyone,
+        });
+        let (tree, rules) = Tree::load(&draft).expect("loads");
+        let held = on_load(&tree, walker).map(|o| (o.activity, o.load, o.hands));
+        assert_eq!(held, on.then_some((crew, post, 2)), "{under:?} {phase}");
+        let asked = free_for_grip(&tree, &rules, walker, &all, 2, post);
+        println!("#8800 {under:?} {phase}: {asked:?}");
+        assert_eq!(asked.is_ok(), on, "{under:?} {phase}");
+        // Another part it would have to have its hands free for.
+        let other = free_for_grip(&tree, &rules, walker, &all, 2, id(7));
+        assert_eq!(other.map_err(|r| r.name), Err("hands-full"));
     }
 }

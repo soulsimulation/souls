@@ -8239,7 +8239,7 @@ impl Engine {
         }
     }
 
-    /// Whether each carrier of a prepared lift or take still has the hands its grip takes (#8800), just before its
+    /// Whether each carrier of a prepared lift, take or raise still has the hands its grip takes (#8800), just before its
     /// commit: ticks pass while the walkers' maps are prepared, and a carrier may have taken something up in them.
     pub fn hands_current(
         &self,
@@ -8248,6 +8248,11 @@ impl Engine {
         ready: &crate::assembly::Ready,
     ) -> R<()> {
         use replica::effects::{Body, TransferRec};
+        if let (crate::assembly::Step::Taken, Some((part, two))) =
+            (ready.step, self.raise_hands(ready.activity))
+        {
+            return hands_free(c, tree, &self.rules, part, two.into_iter());
+        }
         let sides = match ready.step {
             crate::assembly::Step::GenericLift => {
                 self.carry_commits.get(&ready.activity).map(|l| &l.0.sides)

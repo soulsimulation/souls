@@ -129,8 +129,8 @@ pub struct OnLoad {
 }
 
 /// The crew's load `body` has its hands on, if any (#8800): it is in the slot of an activity the body is a member of,
-/// and the holds kept there name the body. A load that is no body's child is in no hand's slot, so [`free_hands`] does
-/// not count it.
+/// or it stands held with that activity's node under it (a part raised, or set in and held), and the holds kept there
+/// name the body. A load that is no body's child is in no hand's slot, so [`free_hands`] does not count it.
 pub fn on_load(tree: &Tree, body: Id) -> Option<OnLoad> {
     tree.links_at(body)
         .iter()
@@ -138,9 +138,10 @@ pub fn on_load(tree: &Tree, body: Id) -> Option<OnLoad> {
         .find_map(|e| {
             let n = tree.handle(e.other).and_then(|h| tree.node(h))?;
             let holds = Holds::read(n.fields().get(&F_GRIPS)?)?;
-            let carried = holds.phase != RELEASED
-                && in_slot(tree, e.other, crate::activity::carry::SLOT) == Some(holds.load);
-            carried.then_some(OnLoad {
+            let on = holds.phase != RELEASED
+                && (n.parent() == Some(holds.load)
+                    || in_slot(tree, e.other, crate::activity::carry::SLOT) == Some(holds.load));
+            on.then_some(OnLoad {
                 activity: e.other,
                 load: holds.load,
                 hands: holds.of(body)?.needs(),
@@ -153,9 +154,11 @@ fn hands_on_load(body: Id, on: OnLoad) -> Refusal {
     Refusal {
         name: "hands-full",
         detail: format!(
-            "{} has no hand free: it carries {} with its crew; next: carry:set-down {}, then ask again",
+            "{} holds {} with its crew, which takes {} of its hands, and this needs more than it has left; next: \
+             activity:leave {}, then ask again",
             show(body),
             show(on.load),
+            on.hands,
             show(on.activity)
         ),
     }
@@ -165,7 +168,8 @@ fn hands_on_load(body: Id, on: OnLoad) -> Refusal {
 /// `hands-full` otherwise, naming the carrier, what it holds and the way out. Read from what its hands hold alone: a
 /// thing worn is in no hand, and one held in the other hand leaves a grip of one hand free. Another crew's load is not
 /// asked for: a body is in one started crew at a time (`body-in-activity`). A body of fewer hands than the grip takes is
-/// asked for those it has.
+/// asked for those it has. One whose hands are on `load` already is asked for nothing: an unseat or a lowering is how its
+/// crew ends the hold, and how a kept leave does, so it is never refused for what a hand holds beside it.
 pub fn free_for_grip(
     tree: &Tree,
     rules: &Rules,
@@ -176,7 +180,7 @@ pub fn free_for_grip(
 ) -> R<()> {
     let need = need.min(all.len());
     let free = free_hands(tree, rules, body, all).len();
-    if free >= need {
+    if free >= need || on_load(tree, body).is_some_and(|on| on.load == load) {
         return Ok(());
     }
     let held: Vec<String> = all
