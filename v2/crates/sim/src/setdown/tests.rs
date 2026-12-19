@@ -1268,14 +1268,6 @@ fn tiered(e: &mut Eden, spot: Vec3, rows: &[[u64; 7]], slot: u64) -> (Id, Id) {
     (holder, e.create_with(kind, g, at, g, fields))
 }
 
-/// A thing's boxes where it stands, in the root's frame.
-fn boxes_of(e: &Eden, id: Id) -> Vec<replica::kinds::solid::Solid> {
-    let t = &e.town.tree;
-    let x = root_of(t, id).unwrap();
-    let n = t.node(t.handle(id).unwrap()).unwrap();
-    replica::kinds::solid::now(n.fields(), x.pos, x.rot).unwrap()
-}
-
 /// A wide low top 1.2 m by 1.8 m and 760 mm high, as [`tiered`]'s first row.
 const LOW_TOP: [u64; 7] = [0, 0, 600, 900, 0, 0, 760];
 
