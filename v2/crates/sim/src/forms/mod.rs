@@ -3366,8 +3366,9 @@ impl Forms {
                             let body_place = move |thing: Id, slot: u64| {
                                 slots.is_some_and(|s| s.place_in(thing, slot).is_some())
                             };
-                            let used =
-                                move |c: &Controller| slots.map(|s| s.in_use(c)).unwrap_or_default();
+                            let used = move |c: &Controller| {
+                                slots.map(|s| s.in_use(c)).unwrap_or_default()
+                            };
                             let not_here =
                                 |e: &form_runner::Effect| !matches!(e, form_runner::Effect::Here);
                             if early

@@ -600,7 +600,8 @@ fn scenario(
 
 /// A point on the open ground, the world's frame, mm, as a walk's argument.
 fn ground_point(x: i64, z: i64) -> BTreeMap<u64, Value> {
-    let int = |v: i64| u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint);
+    let int =
+        |v: i64| u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint);
     BTreeMap::from([(
         1,
         Value::Array(vec![int(x * 1_000), int(0), int(z * 1_000)]),
@@ -699,7 +700,8 @@ fn a_held_seat_offers_no_place_until_it_is_set_down() {
         }
         let why = sat.as_ref().expect_err("a sit on a held chair");
         assert!(
-            why.starts_with("thing-not-at-rest") && why.contains("next: ask again once it is set down"),
+            why.starts_with("thing-not-at-rest")
+                && why.contains("next: ask again once it is set down"),
             "{why}"
         );
         a.done("eden:walk", ground, ground_point(4_000, 22_000));

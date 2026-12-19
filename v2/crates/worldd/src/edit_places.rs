@@ -1616,19 +1616,50 @@ mod tests {
             .surfaces()
             .get(&ground)
             .expect("the ground")
-            .place(body, replica::pose::Frame { node: ground, slot: None }, at, Quat::IDENTITY)
+            .place(
+                body,
+                replica::pose::Frame {
+                    node: ground,
+                    slot: None,
+                },
+                at,
+                Quat::IDENTITY,
+            )
             .expect("placed");
         c.add(family, on).expect("added");
         slots
-            .restore(&mut c, body, (sat, None), None, None, sim::controller::Stance::Sit, 0)
+            .restore(
+                &mut c,
+                body,
+                (sat, None),
+                None,
+                None,
+                sim::controller::Stance::Sit,
+                0,
+            )
             .expect("seated");
 
-        follow(&mut slots, &mut town, &c, &live, &entries, &BTreeSet::from([put, sat]));
-        assert_eq!(slots.place(put), Some(now(put)), "in a resting slot: as a start reads it");
+        follow(
+            &mut slots,
+            &mut town,
+            &c,
+            &live,
+            &entries,
+            &BTreeSet::from([put, sat]),
+        );
+        assert_eq!(
+            slots.place(put),
+            Some(now(put)),
+            "in a resting slot: as a start reads it"
+        );
         assert_eq!(slots.holder(sat), Some(body), "still in it");
         slots.release_body(body);
         // The next tick: nothing moved.
         follow(&mut slots, &mut town, &c, &live, &entries, &BTreeSet::new());
-        assert_eq!(slots.place(sat), Some(now(sat)), "the sitter left: as a start reads it");
+        assert_eq!(
+            slots.place(sat),
+            Some(now(sat)),
+            "the sitter left: as a start reads it"
+        );
     }
 }

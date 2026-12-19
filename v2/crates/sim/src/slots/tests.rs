@@ -350,10 +350,7 @@ fn i8385_a_moved_things_places_follow_it_unless_occupied() {
     assert_eq!(w.slots.place(w.chair), Some(&original));
     w.run(i64::MAX);
     // #8726: settled in it, the body went with the thing: the place is where both are, its hold as it was.
-    assert!(
-        w.slots.follow(w.chair, vec![moved.clone()]),
-        "while seated"
-    );
+    assert!(w.slots.follow(w.chair, vec![moved.clone()]), "while seated");
     assert_eq!(w.slots.place(w.chair), Some(&moved));
     assert_eq!(w.slots.holder_in(w.chair, original.place.slot), Some(body));
     assert_eq!(w.slots.held_by(body), Some(w.chair));

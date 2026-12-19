@@ -1888,7 +1888,11 @@ async fn i8726_a_bench_moved_undone_and_redone_is_sat_on_where_it_stands() {
     let body = births(&w)[0].0;
     let rows = body_steps::rows(&w.dir, copy.tree(), &[bench], body);
     let (found, longest) = body_steps::jumps(&rows);
-    println!("{} rows; longest step {longest} µm; jumps {}", rows.len(), found.len());
+    println!(
+        "{} rows; longest step {longest} µm; jumps {}",
+        rows.len(),
+        found.len()
+    );
     assert!(found.is_empty(), "{}", found.join("\n"));
     assert!(rows.iter().filter(|r| r.seat == Some(bench)).count() >= 4);
 }

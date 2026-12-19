@@ -814,11 +814,18 @@ pub fn thing_in_use(by: Option<Id>, thing: Id, user: Id) -> Refusal {
     let next = if by == Some(user) {
         "leave it first, then ask again".to_owned()
     } else {
-        format!("ask {} to leave it, or wait until it is free, then ask again", show(user))
+        format!(
+            "ask {} to leave it, or wait until it is free, then ask again",
+            show(user)
+        )
     };
     Refusal {
         name: THING_IN_USE,
-        detail: format!("{} uses a place of {}; next: {next}", show(user), show(thing)),
+        detail: format!(
+            "{} uses a place of {}; next: {next}",
+            show(user),
+            show(thing)
+        ),
     }
 }
 
@@ -1671,8 +1678,7 @@ impl Slots {
 
     /// Each hold of a place of `thing`.
     fn held_on(&self, thing: Id) -> impl Iterator<Item = (&Spot, &Hold)> {
-        self.held
-            .range((thing, 0, 0)..=(thing, u64::MAX, u32::MAX))
+        self.held.range((thing, 0, 0)..=(thing, u64::MAX, u32::MAX))
     }
 
     /// #8726: `thing` moved while a body climbs down its line of holds ([`Slots::climbing_on`]): its places are read
@@ -1739,7 +1745,9 @@ impl Slots {
     pub fn not_in_use(&self, c: &Controller, tree: &replica::tree::Tree, thing: Id) -> R<()> {
         let on = |t: Id| {
             let up = |n: &Id| tree.handle(*n).and_then(|h| tree.node(h)?.parent());
-            std::iter::successors(Some(t), up).take(64).any(|n| n == thing)
+            std::iter::successors(Some(t), up)
+                .take(64)
+                .any(|n| n == thing)
         };
         match self.in_use(c).into_iter().find(|(t, _)| on(*t)) {
             Some((t, user)) => Err(thing_in_use(None, t, user)),
