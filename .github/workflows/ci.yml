@@ -311,6 +311,17 @@ jobs:
         with:
           path: ~/.cache/sim-assets
           key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+      # #8759: worldd's full-disk tests (ci.sh tests_worldd_disk) each fill a 64 MiB file system named after the test.
+      # On a hosted runner only, a machine of this job's own; on any other none is mounted, and the tests fail.
+      - name: Small file systems for the full-disk tests
+        if: matrix.kind == 'v2' && matrix.leg == 'worldd' && runner.environment == 'github-hosted'
+        run: |
+          disks=$RUNNER_TEMP/small-disks
+          for t in o10_a_full_disk_never_freezes_a_world o10_b_a_low_disk_is_said_before_it_is_full w5634_a_full_disk_ends_the_world_whatever_stderr_is; do
+            mkdir -p "$disks/$t"
+            sudo mount -t tmpfs -o "size=64m,mode=700,uid=$(id -u),gid=$(id -g)" tmpfs "$disks/$t"
+          done
+          echo "WORLDD_SMALL_DISKS=$disks" >> "$GITHUB_ENV"
       - name: Run assigned checks
         env:
           CHECK_KIND: ${{ matrix.kind }}

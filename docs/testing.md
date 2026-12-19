@@ -323,7 +323,10 @@ restores it; `v2-rust` saves it on a miss); they skip the pnpm install. `v2-rust
 and every package's tests but sim's and worldd's; `v2-sim` and `v2-worldd` run those two packages' tests, all but
 worldd's `tests/edit_served.rs`, which runs on its own as `v2-worldd-edit` (about 23 minutes on 29 Nov: in one job
 worldd's tests came within minutes of the 45-minute limit), and worldd's long test files (`v2/tools/ci.sh`
-`WORLDD_LONG`, about 16 minutes on 7 Dec), which run as `v2-worldd-long` (#6793). A test over about 5 minutes is
+`WORLDD_LONG`, about 16 minutes on 7 Dec), which run as `v2-worldd-long` (#6793). The tests that fill a disk are
+`#[ignore = "needs a small file system …"]`, so a plain `cargo test` counts them as ignored, never as passed; `v2-worldd`
+runs them by that reason, each on a 64 MiB file system `ci.yml` mounts for it, and fails if one is missing or any of
+them did not run (#8759). A test over about 5 minutes is
 `#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
 on a leg of its own, `v2-worldd-nightly`, which only those runs have): the real-grips step-out, about 15 minutes (on
 2 Dec, after edit_served's 23 minutes in one job, the nightly tests ran into its 45-minute limit). The rack tests a3

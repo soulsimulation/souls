@@ -1311,6 +1311,23 @@ impl Fixed {
         Ok(Fixed::with_heights(quads, heights))
     }
 
+    /// The fixed geometry a load set down on `node` at the height `y` of its frame may rest on: [`Fixed::of`], but a
+    /// floor's boxes each by its heights above `y`. A floor's frame is its building's on every storey, so there a box
+    /// is as high as it stands over the floor its carriers stand on, and one wholly below that floor is none (#8741).
+    fn above(tree: &Tree, node: Id, y: i64) -> Result<Fixed, String> {
+        let h = tree.handle(node).ok_or("no such ground")?;
+        if plain(tree.node(h).ok_or("no such ground")?.kind().as_str()) != FLOOR {
+            return Fixed::of(tree, node);
+        }
+        let (quads, heights) = Scene::of(tree, node)?
+            .solids
+            .iter()
+            .filter(|s| s.y1 > y)
+            .map(|s| (s.ring, [s.y0 - y, s.y1 - y]))
+            .unzip();
+        Ok(Fixed::with_heights(quads, heights))
+    }
+
     /// Outlines of any height.
     pub fn new(quads: Vec<Quad>) -> Fixed {
         let heights = vec![[i64::MIN, i64::MAX]; quads.len()];
@@ -1879,9 +1896,10 @@ pub struct Carry {
     /// ([`depth_in`], #5733): it may leave one or slide along it, never go deeper than that and its slack
     /// ([`Carry::slack`], [`no_deeper`]).
     pub began_deep: Vec<i64>,
-    /// How far above its carriers' floor it comes to rest when set down where the carry last had it, µm (0.135 C7: a
-    /// carry stopped over a low box sets its load on top of it, [`rest_top`]).
-    pub raise: i64,
+    /// Where a step of its was last refused, and how far above its carriers' floor its load comes to rest there, µm
+    /// (0.135 C7: a carry stopped over a low box sets its load on top of it, [`rest_top`]): the point on that floor
+    /// under its node and the node's turn, on its ground. It says nothing of any other place (#8741).
+    pub stopped: Option<((Vec3, Quat), i64)>,
     /// The way its carriers walk it when the lift found one that turns it (0.135 R2, [`turn::turn_way`]): where they
     /// stand at each pose, `(front, back)` on the open ground's plan, µm, said to its audience at the lift
     /// (`souls:carry-way`). Empty for a straight way.
@@ -1965,7 +1983,7 @@ impl Carry {
             sides: Vec::new(),
             began_in: None,
             began_deep: Vec::new(),
-            raise: 0,
+            stopped: None,
             way: Vec::new(),
             hoist: None,
             back: true,
@@ -1994,7 +2012,7 @@ impl Carry {
             sides: self.sides.clone(),
             began_in: self.began_in.clone(),
             began_deep: self.began_deep.clone(),
-            raise: self.raise,
+            stopped: self.stopped,
             way: self.way.clone(),
             hoist: self.hoist,
             back: self.back,
@@ -2642,7 +2660,7 @@ impl Carry {
     /// `at`, the way from where they last had the frame (its staged step, else its last sample) against `fixed`,
     /// exactly as [`Carry::step`] says. Passed, the step is the carry's: what it began in and its lift's track are as
     /// after it, and its sample waits to be written ([`Carry::write_staged`], [`Carry::staged`]). Refused, nothing is
-    /// taken, and it rests on what it was carried over when set down from there ([`Carry::raise`]).
+    /// taken, and it rests on what it was carried over when set down from there ([`Carry::stopped`]).
     pub fn stage(&mut self, at: Micros, front: Vec3, back: Vec3, fixed: &Fixed) -> R<()> {
         self.stage_from(at, front, back, fixed).map(|_| ())
     }
@@ -2690,7 +2708,10 @@ impl Carry {
             .and_then(|()| no_deeper(fixed, &self.load, was, (p, o), &began, self.slack()));
         if let Err(r) = checked {
             // Set down where it stopped, it rests on what its material was carried over (0.135 C7, #8569).
-            self.raise = rest_top(fixed, &self.load, here, &[])?;
+            let up = rest_top(fixed, &self.load, here, &[])?;
+            let (c, q) = here;
+            let under = Vec3::new(c.x, c.y - self.load.carried, c.z);
+            self.stopped = Some(((under, q), up));
             return Err(r);
         }
         // Each box it still meets keeps the depth it began at (its slack is from there, never from the last step).
@@ -2961,15 +2982,16 @@ impl Carry {
 
     /// How far above the floor at `c` its load comes to rest, set down there turned `q` on `node` (0.135 C7, every
     /// set-down: the crew's, and a carry broken off as its partner leaves, its carriers drift apart, the world
-    /// restarts or a step is blocked): on the top of a low box under it ([`rest_top`], the fixed geometry of its open
-    /// ground read now), else on the floor. On another node, or when that geometry cannot be read, what the carry's
-    /// last step found ([`Carry::raise`]).
+    /// restarts or a step is blocked): on the top of a low box under it ([`rest_top`], the fixed geometry of `node`
+    /// read now, whichever its carriers walked to, #8741), else on the floor. When that geometry cannot be read, what
+    /// the step refused at this very place found ([`Carry::stopped`]); refused elsewhere or never, nothing is known but
+    /// the floor its carriers stand on.
     pub fn rests_on(&self, tree: &Tree, node: Id, c: Vec3, q: Quat) -> R<i64> {
-        if node != self.ground {
-            return Ok(self.raise);
-        }
-        let Ok(fixed) = Fixed::of(tree, node) else {
-            return Ok(self.raise);
+        let Ok(fixed) = Fixed::above(tree, node, c.y) else {
+            let here = self
+                .stopped
+                .filter(|(at, _)| node == self.ground && *at == (c, q));
+            return Ok(here.map_or(0, |(_, up)| up));
         };
         // A part laid down from its bay's slot is fixed geometry itself until it is moved: its own boxes do not count.
         let own: Vec<Quad> = match (tree.handle(self.board), tree.handle(node)) {

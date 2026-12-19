@@ -26,6 +26,8 @@ machines = { path = "../machines" }
 listen = { path = "../listen" }
 
 [dev-dependencies]
+# A test ends the process group it started by the system call (#8748, worldd's tests/end_group).
+rustix = { version = "1", default-features = false, features = ["process", "std"] }
 tokio = { version = "1", features = ["test-util"] }
 tokio-tungstenite = "0.29"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }

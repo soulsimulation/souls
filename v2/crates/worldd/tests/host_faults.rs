@@ -1,6 +1,7 @@
 //! Engine v2 O10 (#2806): a served world on a host fault, with a Soul walking through the world's end of the gateway's
-//! socket. A full disk (a 64 MB tmpfs filled under the world, Linux only) and a host clock stepped back and forward by
-//! two minutes, while the world runs and while it is down. A store out of reach is `serve.rs`'s (R17, #1960).
+//! socket. A full disk (a small file system filled under the world, [`small_disk`]: those tests are ignored in a plain
+//! run and run by `v2/tools/ci.sh worldd`) and a host clock stepped back and forward by two minutes, while the world
+//! runs and while it is down. A store out of reach is `serve.rs`'s (R17, #1960).
 //! Each prints its timeline; the act ledger is every walk's answer, and each acknowledged one answered again, kept,
 //! after the fault.
 
@@ -20,8 +21,10 @@ use replica::intents::{Intent, Target};
 use replica::rules::json;
 use worldd::answers;
 
+mod end_group;
 mod full_pipe;
 mod world_child;
+use end_group::end_group;
 use full_pipe::fill;
 use world_child::SpawnWorld;
 
@@ -35,6 +38,64 @@ fn scratch(tag: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).expect("a scratch folder");
     d
+}
+
+/// The small file system test `name` fills, emptied: `$WORLDD_SMALL_DISKS/<name>`, mounted there beforehand (ci.yml
+/// mounts them; a test may not). With none the test fails, so it never passes unrun. One that is not a file system of
+/// its own, or is not small, is refused: the test would fill a disk others use.
+fn small_disk(name: &str) -> PathBuf {
+    use std::os::unix::fs::MetadataExt;
+    let all = std::env::var_os("WORLDD_SMALL_DISKS")
+        .expect("not run: WORLDD_SMALL_DISKS names no folder of small file systems");
+    let disk = Path::new(&all).join(name);
+    let on = |p: &Path| {
+        std::fs::metadata(p)
+            .unwrap_or_else(|e| panic!("not run: no small file system at {}: {e}", p.display()))
+            .dev()
+    };
+    assert_ne!(
+        on(&disk),
+        on(Path::new(&all)),
+        "not run: {name} is no file system of its own"
+    );
+    let s = rustix::fs::statvfs(&disk).expect("its room");
+    let size = s.f_blocks * s.f_frsize;
+    assert!(
+        size <= 64 << 20,
+        "not run: {name} holds {size} bytes, more than 64 MiB"
+    );
+    println!("{name}: a file system of its own, {size} bytes");
+    empty(&disk);
+    disk
+}
+
+fn empty(disk: &Path) {
+    for e in std::fs::read_dir(disk).expect("it reads").flatten() {
+        let p = e.path();
+        if e.file_type().expect("its type").is_dir() {
+            std::fs::remove_dir_all(&p).expect("it goes");
+        } else {
+            std::fs::remove_file(&p).expect("it goes");
+        }
+    }
+}
+
+/// Grows `<disk>/fill` until the disk refuses it for want of room: the file, and the bytes it took.
+fn fill_disk(disk: &Path) -> (PathBuf, u64) {
+    let path = disk.join("fill");
+    let mut f = std::fs::File::create(&path).expect("the fill");
+    let mb = vec![7u8; 1 << 20];
+    let refused = loop {
+        if let Err(e) = f.write_all(&mb) {
+            break e;
+        }
+    };
+    let kind = refused.kind();
+    assert_eq!(kind, std::io::ErrorKind::StorageFull, "{refused}");
+    let _ = f.sync_all();
+    let took = f.metadata().expect("its size").len();
+    println!("the disk is full: {refused}, after {took} bytes");
+    (path, took)
 }
 
 /// The seeded world: its folder, its Soul's body, its root and its ground.
@@ -81,9 +142,7 @@ struct Run {
 impl Drop for Run {
     fn drop(&mut self) {
         // The whole group: a shell's loop and the world it runs.
-        let _ = Command::new("kill")
-            .args(["-9", &format!("-{}", self.child.id())])
-            .status();
+        let _ = end_group(self.child.id());
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -481,55 +540,30 @@ fn o10_a_stepped_host_clock_never_freezes_a_world() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// A1: the disk under a world fills (a 64 MB tmpfs, in a user and mount namespace of its own), while a Soul walks;
-/// then it clears. A shell restarts the world as its unit does. Linux only: elsewhere it says so and ends.
+/// A1: the disk under a world fills ([`small_disk`]), while a Soul walks; then it clears. A shell restarts the world as
+/// its unit does.
 // A real process on the real clock: the fill, the waits and the restarts are real time.
 #[allow(clippy::disallowed_methods)]
 #[test]
+#[ignore = "needs a small file system of its own (WORLDD_SMALL_DISKS): v2/tools/ci.sh worldd"]
 fn o10_a_full_disk_never_freezes_a_world() {
-    if !cfg!(target_os = "linux") {
-        println!("A1: a tmpfs of its own needs Linux");
-        return;
-    }
+    let disk = small_disk("o10_a_full_disk_never_freezes_a_world");
     let d = scratch("o10d");
     let (seed, body, root, ground) = seeded(&d);
     let w = Walker { body, root, ground };
     let socket = d.join("s");
-    let mnt = d.join("m");
-    std::fs::create_dir_all(&mnt).unwrap();
     // A unit's restart, at its first delay (100 ms; `worldd@.service`), for ever.
-    let script = r#"mount -t tmpfs -o size=64m tmpfs "$1" || exit 97
-cp -a "$2" "$1/w" || exit 98
+    let script = r#"cp -a "$2" "$1/w" || exit 98
 while :; do "$3" serve --dir "$1/w" --socket "$4" --checkpoint-every 2048; echo "o10: exited $?"; sleep 0.1; done"#;
-    let mut c = Command::new("unshare");
-    c.args([
-        "--user",
-        "--map-root-user",
-        "--mount",
-        "sh",
-        "-c",
-        script,
-        "sh",
-    ])
-    .arg(&mnt)
-    .arg(&seed)
-    .arg(env!("CARGO_BIN_EXE_worldd"))
-    .arg(&socket);
+    let mut c = Command::new("sh");
+    c.args(["-c", script, "sh"])
+        .arg(&disk)
+        .arg(&seed)
+        .arg(env!("CARGO_BIN_EXE_worldd"))
+        .arg(&socket);
     let world = run(c);
-    if world
-        .line_within("listening", Duration::from_secs(60))
-        .is_none()
-    {
-        println!(
-            "A1: no tmpfs of its own here (unprivileged namespaces off?); it printed:\n{}",
-            world.said()
-        );
-        return;
-    }
-    // The world's folder as the namespace sees it.
-    let inside = PathBuf::from(format!("/proc/{}/root", world.child.id()))
-        .join(mnt.strip_prefix("/").unwrap());
-    let health = || std::fs::read_to_string(inside.join("w/health.json")).unwrap_or_default();
+    world.line("listening");
+    let health = || std::fs::read_to_string(disk.join("w/health.json")).unwrap_or_default();
     let mut ledger: Vec<(u64, u64)> = Vec::new();
     let mut c = None;
     let mut seq = 0u64;
@@ -547,19 +581,9 @@ while :; do "$3" serve --dir "$1/w" --socket "$4" --checkpoint-every 2048; echo 
     };
     assert!(ask_one(&mut c, "before", Duration::from_secs(30)).is_some());
 
-    // The fill: a file grown until the disk refuses it.
-    let fill = inside.join("fill");
     let filled_at = world.at();
-    {
-        let mut f = std::fs::File::create(&fill).expect("the fill");
-        let mb = vec![7u8; 1 << 20];
-        let mut n = 0;
-        while f.write_all(&mb).is_ok() {
-            n += 1;
-        }
-        let _ = f.sync_all();
-        println!("A1: filled at {filled_at} ms with {n} MB");
-    }
+    let (fill, _) = fill_disk(&disk);
+    println!("A1: filled at {filled_at} ms");
     let mut answered_full = Vec::new();
     for k in 0..5 {
         let a = ask_one(&mut c, "full", Duration::from_secs(3));
@@ -618,61 +642,107 @@ struct Group(Child);
 
 impl Drop for Group {
     fn drop(&mut self) {
-        let _ = Command::new("kill")
-            .args(["-9", &format!("-{}", self.0.id())])
-            .status();
+        let _ = end_group(self.0.id());
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
 }
 
+/// #8748: a dropped `Run` or `Group` ends its own group, the members its shell started too, and no other group; and a
+/// number that names no one group is refused before any signal.
+#[test]
+fn w8748_a_drop_ends_its_own_group_and_no_other() {
+    use std::os::unix::process::CommandExt;
+    for n in [0, 1, u32::MAX] {
+        let refused = end_group(n).expect_err("refused");
+        assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput, "{n}");
+    }
+    // Another group, which answers a line for as long as it lives.
+    let mut other = Command::new("cat");
+    other
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .process_group(0);
+    let mut other = Group(other.spawn().expect("it starts"));
+    let mut to = other.0.stdin.take().expect("its stdin");
+    let mut from = BufReader::new(other.0.stdout.take().expect("its stdout"));
+    let mut answers = |what: &str| {
+        writeln!(to, "{what}").expect("the other group reads");
+        let mut l = String::new();
+        from.read_line(&mut l).expect("the other group answers");
+        assert_eq!(l.trim_end(), what, "the other group is alive");
+    };
+    answers("before");
+    // A shell and a member it starts, both holding the pipe: it ends once neither is left.
+    let shell = || {
+        let (held, holds) = std::io::pipe().expect("a pipe");
+        let mut c = Command::new("sh");
+        c.args(["-c", "sleep 300 <&0 & echo up; wait"]).stdin(holds);
+        (c, held)
+    };
+    let ends = |mut held: std::io::PipeReader, what: &str| {
+        let (tx, ended) = channel();
+        std::thread::spawn(move || tx.send(held.read(&mut [0; 1]).ok()));
+        let read = ended.recv_timeout(Duration::from_secs(30));
+        assert_eq!(read, Ok(Some(0)), "{what}: its whole group ended");
+    };
+
+    let (c, held) = shell();
+    let world = run(c);
+    world.line("up");
+    drop(world);
+    ends(held, "Run");
+    answers("after a Run's drop");
+
+    let (mut c, held) = shell();
+    c.stdout(Stdio::piped()).process_group(0);
+    let mut group = Group(c.spawn().expect("it starts"));
+    // It holds a copy of the pipe's write end.
+    drop(c);
+    let mut up = String::new();
+    BufReader::new(group.0.stdout.take().expect("its stdout"))
+        .read_line(&mut up)
+        .expect("it starts its member");
+    drop(group);
+    ends(held, "Group");
+    answers("after a Group's drop");
+}
+
 /// #5634: a world whose disk fills ends with `disk-failed` (exit 87), so its supervisor starts it again from its log,
 /// whether its stderr is read (the control), has no reader, or is a full pipe nothing reads. Before, the answers
 /// thread said the fault first: with no reader that panicked it, and a full pipe never returned, so the world ran on
-/// answering nothing. A 64 MB tmpfs filled under the world, in a user and mount namespace of its own (Linux only:
-/// elsewhere, or with no such namespace, it says so and ends). Its stdout is read throughout.
+/// answering nothing. The disk is [`small_disk`]. Its stdout is read throughout.
 // A real process on the real clock: the fill and the waits are real time.
 #[allow(clippy::disallowed_methods)]
 #[test]
+#[ignore = "needs a small file system of its own (WORLDD_SMALL_DISKS): v2/tools/ci.sh worldd"]
 fn w5634_a_full_disk_ends_the_world_whatever_stderr_is() {
     use std::os::unix::process::CommandExt;
-    if !cfg!(target_os = "linux") {
-        println!("5634: a tmpfs of its own needs Linux");
-        return;
-    }
+    let disk = small_disk("w5634_a_full_disk_ends_the_world_whatever_stderr_is");
     let d = scratch("5634d");
     let (seed, body, root, ground) = seeded(&d);
     let w = Walker { body, root, ground };
     let mut wrong = Vec::new();
     for case in ["open", "closed", "full"] {
         let socket = d.join(format!("s-{case}"));
-        let mnt = d.join(format!("m-{case}"));
-        std::fs::create_dir_all(&mnt).unwrap();
+        // The case before ended its world, or is already wrong.
+        empty(&disk);
         // One run, and the code it ended with.
-        let script = r#"mount -t tmpfs -o size=64m tmpfs "$1" || exit 97
-cp -a "$2" "$1/w" || exit 98
+        let script = r#"cp -a "$2" "$1/w" || exit 98
 "$3" serve --dir "$1/w" --socket "$4" --checkpoint-every 2048
 echo "o10: exited $?""#;
         let (said, pipe) = std::io::pipe().expect("a pipe");
-        let mut c = Command::new("unshare");
-        c.args([
-            "--user",
-            "--map-root-user",
-            "--mount",
-            "sh",
-            "-c",
-            script,
-            "sh",
-        ])
-        .arg(&mnt)
-        .arg(&seed)
-        .arg(env!("CARGO_BIN_EXE_worldd"))
-        .arg(&socket)
-        .env_remove("SOULS_BACKUP_URL")
-        .env_remove("SOULS_BACKUP_KEY_FILE")
-        .stdout(Stdio::piped())
-        .stderr(pipe.try_clone().expect("its stderr"))
-        .process_group(0);
+        let mut c = Command::new("sh");
+        c.args(["-c", script, "sh"])
+            .arg(&disk)
+            .arg(&seed)
+            .arg(env!("CARGO_BIN_EXE_worldd"))
+            .arg(&socket)
+            .env_remove("SOULS_BACKUP_URL")
+            .env_remove("SOULS_BACKUP_KEY_FILE")
+            .stdout(Stdio::piped())
+            .stderr(pipe.try_clone().expect("its stderr"))
+            .process_group(0);
         // A world a shell starts is the shell's: its group is ended as it is dropped.
         let mut group = Group(c.spawn().expect("it starts"));
         // It holds a copy of the pipe's write end: kept, the world's stderr would never end.
@@ -694,10 +764,10 @@ echo "o10: exited $?""#;
                 }
             }
         };
-        if next("listening", Duration::from_secs(60)).is_none() {
-            println!("5634 {case}: no tmpfs of its own here (unprivileged namespaces off?)");
-            return;
-        }
+        assert!(
+            next("listening", Duration::from_secs(60)).is_some(),
+            "{case}: the world listens"
+        );
         let said = match case {
             "open" => {
                 drop(pipe);
@@ -714,14 +784,7 @@ echo "o10: exited $?""#;
                 Some(said)
             }
         };
-        let inside = PathBuf::from(format!("/proc/{}/root", group.0.id()))
-            .join(mnt.strip_prefix("/").unwrap());
-        {
-            let mut f = std::fs::File::create(inside.join("fill")).expect("the fill");
-            let mb = vec![7u8; 1 << 20];
-            while f.write_all(&mb).is_ok() {}
-            let _ = f.sync_all();
-        }
+        fill_disk(&disk);
         // Walks, so the log has records to write; then its end.
         let mut s = None;
         for seq in 1..=5 {
@@ -743,7 +806,13 @@ echo "o10: exited $?""#;
             let err = read
                 .recv_timeout(Duration::from_secs(10))
                 .expect("its stderr ends");
-            if !err.is_ok_and(|e| e.contains("worldd: disk-failed: ")) {
+            let named = err.ok().and_then(|e| {
+                e.lines()
+                    .find(|l| l.contains("disk-failed:"))
+                    .map(String::from)
+            });
+            println!("5634 {case}: stderr said {named:?}");
+            if !named.is_some_and(|l| l.contains("worldd: disk-failed: ")) {
                 wrong.push(format!("{case}: disk-failed is not said"));
             }
         }
@@ -752,57 +821,32 @@ echo "o10: exited $?""#;
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// `disk.low` (#2806 follow-up): the disk under a world runs low (a 64 MB tmpfs filled to under the threshold, in a
-/// user and mount namespace of its own), then clears. The world says it once each way, `health.json` names it, acts
-/// are still answered, and it never restarts. Linux only: elsewhere it says so and ends.
+/// `disk.low` (#2806 follow-up): the disk under a world runs low ([`small_disk`], filled to under the threshold), then
+/// clears. The world says it once each way, `health.json` names it, acts are still answered, and it never restarts.
 // A real process on the real clock: the fill and the waits are real time.
 #[allow(clippy::disallowed_methods)]
 #[test]
+#[ignore = "needs a small file system of its own (WORLDD_SMALL_DISKS): v2/tools/ci.sh worldd"]
 fn o10_b_a_low_disk_is_said_before_it_is_full() {
-    if !cfg!(target_os = "linux") {
-        println!("B: a tmpfs of its own needs Linux");
-        return;
-    }
     const LOW: u64 = 16 << 20;
+    let disk = small_disk("o10_b_a_low_disk_is_said_before_it_is_full");
     let d = scratch("o10l");
     let (seed, body, root, ground) = seeded(&d);
     let w = Walker { body, root, ground };
     let socket = d.join("s");
-    let mnt = d.join("m");
-    std::fs::create_dir_all(&mnt).unwrap();
-    let script = r#"mount -t tmpfs -o size=64m tmpfs "$1" || exit 97
-cp -a "$2" "$1/w" || exit 98
+    let script = r#"cp -a "$2" "$1/w" || exit 98
 "$3" serve --dir "$1/w" --socket "$4" --checkpoint-every 2048; echo "o10: exited $?""#;
-    let mut c = Command::new("unshare");
-    c.args([
-        "--user",
-        "--map-root-user",
-        "--mount",
-        "sh",
-        "-c",
-        script,
-        "sh",
-    ])
-    .arg(&mnt)
-    .arg(&seed)
-    .arg(env!("CARGO_BIN_EXE_worldd"))
-    .arg(&socket)
-    .env("WORLDD_DISK_LOW_BYTES", LOW.to_string())
-    .env("WORLDD_DISK_LOW_PCT", "0");
+    let mut c = Command::new("sh");
+    c.args(["-c", script, "sh"])
+        .arg(&disk)
+        .arg(&seed)
+        .arg(env!("CARGO_BIN_EXE_worldd"))
+        .arg(&socket)
+        .env("WORLDD_DISK_LOW_BYTES", LOW.to_string())
+        .env("WORLDD_DISK_LOW_PCT", "0");
     let world = run(c);
-    if world
-        .line_within("listening", Duration::from_secs(60))
-        .is_none()
-    {
-        println!(
-            "B: no tmpfs of its own here (unprivileged namespaces off?); it printed:\n{}",
-            world.said()
-        );
-        return;
-    }
-    let inside = PathBuf::from(format!("/proc/{}/root", world.child.id()))
-        .join(mnt.strip_prefix("/").unwrap());
-    let health = || std::fs::read_to_string(inside.join("w/health.json")).unwrap_or_default();
+    world.line("listening");
+    let health = || std::fs::read_to_string(disk.join("w/health.json")).unwrap_or_default();
     let health_says = |state: &str, within: Duration| {
         let began = Instant::now();
         let want = format!("\"disk\":{{\"state\":\"{state}\"");
@@ -825,9 +869,9 @@ cp -a "$2" "$1/w" || exit 98
     assert!(a.is_some(), "a walk is answered before");
 
     // The fill: all but 8 MiB of what is free, under the 16 MiB threshold and well short of full.
-    let s = rustix::fs::statvfs(&inside).expect("the tmpfs's room");
+    let s = rustix::fs::statvfs(&disk).expect("the disk's room");
     let free = s.f_bavail * s.f_frsize;
-    let fill = inside.join("fill");
+    let fill = disk.join("fill");
     {
         let mut f = std::fs::File::create(&fill).expect("the fill");
         let mb = vec![7u8; 1 << 20];
