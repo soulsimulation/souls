@@ -83,15 +83,30 @@ export function verdictMarkdown(list) {
     ...list.map((v) => `| ${v.kind} | ${v.areas.join(', ')} | ${v.found === null ? '-' : v.found ? 'yes' : 'no'} | ${v.used ? 'yes' : 'no'} | ${v.verdict} | ${esc(v.why)} |`)].join('\n') + '\n';
 }
 
-/** The creator applies every plan once the world is up. → {plans: [{folder, ok, counts}], stop} */
-const applying = (plans) => async ({ world, dir, log }) => {
-  const god = await pairCreator({ world, worldDir: world.dir, dir });
+/** The plans that did not apply, as one reason (`folder: code`, else its ops' counts: `refused 2`), or null when
+ *  every one applied. */
+export function plansNotApplied(applied) {
+  const missed = applied.filter((p) => !p.ok);
+  const why = (p) => p.code ?? (p.counts ? Object.entries(p.counts).map(([k, n]) => `${k} ${n}`).join(', ') : 'no answer');
+  return missed.length ? `${missed.length} of ${applied.length} plans not applied: ${missed.map((p) => `${p.folder}: ${why(p)}`).join('; ')}` : null;
+}
+
+/** The creator applies every plan once the world is up. A sweep asked for with plans stops, with the plans that did
+ *  not apply and why, when any did not (#8722): it never goes on as a sweep without them under the same name. `pair`
+ *  and `apply` stand in for the creator in tests. → {plans: [{folder, ok, counts}], stop} */
+export const applying = (plans, { pair = pairCreator, apply = applyPlan } = {}) => async ({ world, dir, log, env = {} }) => {
+  const god = await pair({ world, worldDir: world.dir, dir, pkg: env.V2_REPLICA_PKG });
   for (let i = 0; i < 240 && !((await god('describe')).nodes ?? []).length; i++) await sleep(500);
   const out = [];
   for (const p of plans) {
-    const a = await applyPlan(god, p.file);
+    const a = await apply(god, p.file);
     out.push({ folder: p.folder, ok: !!a.ok, counts: a.counts ?? null, tries: a.tries, code: a.code ?? null });
     log(`plan ${p.folder}: ${a.ok ? 'applied' : `NOT ALL APPLIED ${a.code ?? ''}`} ${JSON.stringify(a.counts ?? '')}`);
+  }
+  const missed = plansNotApplied(out);
+  if (missed) {
+    await god.quit?.();
+    throw Object.assign(new Error(`a sweep with plans stopped: ${missed}`), { plans: out });
   }
   return { plans: out, stop: () => god.quit() };
 };
@@ -105,7 +120,8 @@ if (isMain(import.meta.url)) {
   const kinds = opt('kinds')?.split(',') ?? [...placed.keys()];
   for (const k of [...placed.keys()]) if (!kinds.includes(k)) placed.delete(k);
   const prefer = new Map([...placed].map(([k, t]) => [k, t.map((x) => x.name)]));
-  const t = await sweep({ dir, seats: Number(opt('seats') ?? 8), kinds, setup: applying(plans), prefer, log: (s) => console.error(s) });
+  const t = await sweep({ dir, seats: Number(opt('seats') ?? 8), kinds, setup: applying(plans), prefer, log: (s) => console.error(s) })
+    .catch((e) => { console.error(e.message); process.exit(1); });
   const entries = new Map();
   for (const f of execFileSync('git', ['ls-files', 'content/kinds'], { cwd: REPO_ROOT, encoding: 'utf8' }).split('\n').filter((f) => f.endsWith('.json'))) {
     try { const e = JSON.parse(readFileSync(join(REPO_ROOT, f), 'utf8')); if (e.kind) entries.set(e.kind, e); } catch {}

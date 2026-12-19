@@ -209,3 +209,10 @@ test('#8531: an amount refused, and a thing gone, are stated rules only by the n
   assert.equal(local("Creel (c-1)'s fish has room for 0; the act puts in 1; next: release").result, 'refused');
   assert.equal(local("Creel (c-1)'s fish has room for 0; the act puts in 1").why, 'no-way-named');
 });
+
+test('judge: a reserved thing is refused by a stated rule with its way out, waiting (#8722)', () => {
+  const reserved = judge({ phase: 'refused', code: 'thing-reserved', detail: 'cloth-bound volume (a1-3) is held by Wren (b2-0); next: wait until it is free, then ask again' });
+  assert.deepEqual([reserved.result, reserved.code], ['refused', 'thing-reserved']);
+  // the same code with no way out named is still a defect
+  assert.equal(judge({ phase: 'refused', code: 'thing-reserved', detail: 'cloth-bound volume is held by Wren' }).why, 'no-way-named');
+});
