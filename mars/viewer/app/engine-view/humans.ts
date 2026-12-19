@@ -3359,7 +3359,11 @@ function reachOver(v: View, arm: Arm, at: readonly [number, number, number], rea
   const pole = V().copy(_right).multiplyScalar(-arm.side * .6).addScaledVector(UP, -.5).addScaledVector(_fwd, -.2);
   noFarther(goal, () => armTo(arm, t, 1, .98, v.rig.holder, pole));
   if (level > 0) noFarther(t, () => flatHand(v, arm, t, -Infinity, level, pole));
+  // Where the hand could not be laid level, straight fingers reach further down than bent ones, through the surface: they stay bent.
+  const low = () => Math.min(...arm.fingers.map(o => o.getWorldPosition(V()).y)), rest = low(), bent = arm.fingers.map(o => o.quaternion.clone());
   openFingers(arm, 1);
+  const lower = smooth((rest - low()) / 0.02);
+  if (lower > 0) arm.fingers.forEach((o, k) => o.quaternion.slerp(bent[k], lower));
   bones.forEach((o, k) => o.quaternion.slerpQuaternions(saved[k], o.quaternion.clone(), w));
   v.rig.holder.updateMatrixWorld(true);
 }

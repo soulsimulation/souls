@@ -231,18 +231,22 @@ test('#8653: a standing body that just gets to the thing is not kept from it, an
       const w = stand('fixture:late@1', true, grip); w.run(T0 + 6_000_000, [{ at: TAKE, into: true }]);
       const takes = w.takes(), people = new TakePeople(takes[0], {}), views = (people as unknown as { humans: HumanViews }).humans, setFrame = views.setFrame.bind(views);
       views.setFrame = (s, ...more) => setFrame(s.map(({ bodyModel: _, ...p }) => p as never), ...more); people.setTemplates([await template(name)]);
-      let before: THREE.Vector3 | null = null, most = 0, miss = Infinity;
+      let before: THREE.Vector3 | null = null, most = 0, miss = Infinity, deepest = -Infinity;
       try {
-        for (let at = TAKE - 60 * FRAME; at < TAKE + 1; at += FRAME) {
+        for (let at = TAKE - 60 * FRAME; at < TAKE + 800_000; at += FRAME) {
           const tick = at / 50_000, take = takes.find((x) => x.startTick <= tick && tick < x.startTick + x.ticks)!;
           people.setTake(take); people.setWaterHistory(takes.filter((x) => x.startTick <= take.startTick)); people.show((tick - take.startTick) * 0.05, at / 1e6);
           const arms = (Object.values(views.bones())[0] as unknown as { arms: { side: string; palm: [number, number, number] }[] }).arms, palm = new THREE.Vector3(...arms.find((a) => a.side === 'left')!.palm);
           // (from the arm's second frame: in its first it leaves whatever this body's idle turn had it at)
-          if (before && at > TAKE - 390_000) most = Math.max(most, palm.distanceTo(before)); before = palm; miss = palm.distanceTo(new THREE.Vector3(0, (TOP + grip) / 1000, .3));
+          const off = palm.distanceTo(new THREE.Vector3(0, (TOP + grip) / 1000, .3)), under = TOP / 1000 - handLow(views.bodyObject(Object.keys(views.bones())[0])!);
+          if (at < TAKE + 1) { if (before && at > TAKE - 390_000) most = Math.max(most, palm.distanceTo(before)); before = palm; miss = off; }
+          // (beside the place, over the table; further back the hand hangs beside the body, off it)
+          if (off < .2) deepest = Math.max(deepest, under);
         }
       } finally { people.dispose(); }
       assert.ok(miss < short, `the palm is ${miss.toFixed(3)} m from the grip at the take`);
       assert.ok(most < fast, `its largest step in one frame: ${most.toFixed(3)} m`);
+      assert.ok(deepest < .01, `the hand's skin is ${deepest.toFixed(3)} m under the surface`);
     });
   } finally { setHumanGround(null); }
 });
