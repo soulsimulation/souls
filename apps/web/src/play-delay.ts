@@ -7,6 +7,8 @@
 // It looks at the least margin over a time, never at how little is left now: with half-second chunks the playhead runs
 // down to about 0.1 s twice a second by design.
 
+import { CATCH_S } from './live-clock.ts';
+
 /** Ticks a second, and one tick, s. */
 const TPS = 20, TICK = 1 / TPS;
 /** The delay is never longer than this, ticks: 0.9 s. */
@@ -20,8 +22,12 @@ export const SPARE_S = 0.05;
  *  less then still brings no freeze. */
 export const ROOMY_S = 0.02;
 export const GOOD_MS = 60_000;
-/** At most this many ticks in one change, and none before the clock has played the last one off: at most 0.05 on its rate. */
+/** The clock plays a change of the delay off over CATCH_S. What it still has to play off is never more than this, ticks, so
+ *  its rate is at most 0.05 from what it would be with no change. */
 export const STEP = 2;
+/** This many freezes in GOOD_MS while the delay is up and grows no more: it does not help on this connection, so it goes back
+ *  to the shortest and stays there for REST_MS. */
+export const NO_HELP = 10, REST_MS = 300_000;
 /** A page's first chunks come as it loads: they say nothing of its connection, ms. */
 export const SETTLE_MS = 10_000;
 /** No frame for this long: the tab was hidden. A frame longer than LONG_FRAME_MS: the page was busy. */
@@ -41,8 +47,11 @@ export class PlayDelay {
   changes = 0;
   private readonly base: number;
   private want: number;
-  /** The clock has played the last change off. */
-  private settled = true;
+  /** What the clock still has to play off of the changes, ticks: it is that much further behind (below 0: ahead) for them. */
+  private owed = 0;
+  /** The freezes of the last GOOD_MS at this delay (ms), and until when it stays the shortest. */
+  private froze: number[] = [];
+  private rest = -Infinity;
   /** From when chunks count (ms), and the least margin since, s. */
   private since = Infinity;
   private least = Infinity;
@@ -53,11 +62,11 @@ export class PlayDelay {
   constructor(base: number) { this.base = this.ticks = this.want = base; }
 
   /** The page plays live from `now` (ms), for the first time or again: what came before says nothing of what comes. */
-  start(now: number): void { this.want = this.ticks; this.since = now + SETTLE_MS; this.least = Infinity; this.newest = null; this.last = now; }
+  start(now: number): void { this.want = this.ticks; this.since = now + SETTLE_MS; this.least = Infinity; this.newest = null; this.last = now; this.froze = []; }
 
-  /** One drawn frame at `now` (ms): the clock drew `tick`, its target was `target`, the newest chunk, come at `receivedAt`,
+  /** One drawn frame at `now` (ms): the clock drew `tick`, the newest chunk, come at `receivedAt`,
    *  ends at `newest`. */
-  frame(now: number, tick: number, target: number, newest: number | null, receivedAt: number): void {
+  frame(now: number, tick: number, newest: number | null, receivedAt: number): void {
     const gap = now - this.last;
     if (gap > AWAY_MS) this.start(now);
     if (newest !== null && newest !== this.newest) {
@@ -67,16 +76,22 @@ export class PlayDelay {
       this.dry = Infinity;
     }
     if (newest !== null && (tick < newest || this.dry === Infinity)) this.dry = now + (newest - tick) * TICK * 1000;
+    this.step(now, Math.max(0, gap));
     this.last = now;
-    this.step(now, target - tick);
   }
 
   /** A chunk came at `now` with `margin` s of the one before it still to play; below 0, the picture had stood still for
    *  that long. */
   arrived(now: number, margin: number): void {
+    if (now < this.since) return;
+    const froze = -margin >= FREEZE_S, rising = this.want > this.ticks;
+    if (froze && this.ticks > this.base && this.want === this.ticks) {
+      this.froze = [...this.froze.filter((t) => now - t < GOOD_MS), now];
+      if (this.froze.length >= NO_HELP) { this.want = this.base; this.rest = now + REST_MS; this.froze = []; return; }
+    }
     // a stop longer than the longest delay could have hidden (a stalled world, a dropped line): no delay is the answer
-    if (now < this.since || -margin > (MOST - this.ticks) * TICK) return;
-    if (-margin >= FREEZE_S) this.want = Math.min(MOST, this.ticks + Math.ceil((SPARE_S - margin) / TICK - 1e-9));
+    if (-margin > (MOST - this.ticks) * TICK) return;
+    if (froze && now >= this.rest) this.want = Math.max(rising ? this.want : 0, Math.min(MOST, this.ticks + Math.ceil((SPARE_S - margin) / TICK - 1e-9)));
     this.least = Math.min(this.least, margin);
     if (this.want === this.ticks && this.ticks > this.base && now - this.since >= GOOD_MS) {
       if (this.least > ROOMY_S) this.want = this.ticks - 1;
@@ -84,14 +99,17 @@ export class PlayDelay {
     }
   }
 
-  /** Each frame: `lag` is how far the clock is from its target, ticks. Moves the delay on when it is due. */
-  step(now: number, lag: number): void {
-    if (Math.abs(lag) < 1) this.settled = true;
-    if (this.want === this.ticks || !this.settled) return;
-    this.ticks += Math.max(-STEP, Math.min(STEP, this.want - this.ticks));
+  /** Each frame, `ms` after the last: moves the delay on as far as the clock can follow. */
+  step(now: number, ms: number): void {
+    this.owed *= Math.exp(-ms / 1000 / CATCH_S);
+    const by = this.want - this.ticks, room = Math.floor(STEP - Math.sign(by) * this.owed + 1e-9);
+    if (!by || room < 1) return;
+    const step = Math.sign(by) * Math.min(Math.abs(by), room, STEP);
+    this.ticks += step;
+    this.owed += step;
     this.changes++;
-    this.settled = false;
     this.since = now;
     this.least = Infinity;
+    this.froze = [];
   }
 }

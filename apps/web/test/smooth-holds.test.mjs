@@ -8,13 +8,23 @@ import { recorded, TRACES } from '../../../tools/smooth/traces.mjs';
 const pins = (r) => ({ freezesPer10s: +r.freezesPer10s.toFixed(2), runsWithFreezes: r.runsWithFreezes, shorterPer10s: +r.shorterPer10s.toFixed(2), longestMs: Math.round(r.longestMs), heldFrames: r.heldFrames, latencyMs: Math.round(r.latencyMs) });
 
 test('on-time: the 200 ms hand-off holds a frame or two each second, three at its worst place; at once, none', () => {
-  assert.deepEqual(pins(measure(TRACES['on-time'](), { runs: 20, timerOnly: true })), { freezesPer10s: 0.5, runsWithFreezes: 1, shorterPer10s: 9, longestMs: 50, heldFrames: 8984, latencyMs: 1282 });
-  assert.deepEqual(pins(measure(TRACES['on-time'](), { runs: 4 })), { freezesPer10s: 0, runsWithFreezes: 0, shorterPer10s: 0, longestMs: 0, heldFrames: 0, latencyMs: 1250 });
+  assert.deepEqual(pins(measure(TRACES['on-time'](), { runs: 20, timerOnly: true, delay: 12 })), { freezesPer10s: 0.5, runsWithFreezes: 1, shorterPer10s: 9, longestMs: 50, heldFrames: 8984, latencyMs: 1282 });
+  assert.deepEqual(pins(measure(TRACES['on-time'](), { runs: 4, delay: 12 })), { freezesPer10s: 0, runsWithFreezes: 0, shorterPer10s: 0, longestMs: 0, heldFrames: 0, latencyMs: 1250 });
 });
 
 test('edge: parts learned of two or three at a time freeze the page at each', () => {
-  assert.deepEqual(pins(measure(TRACES.edge(), { runs: 4 })), { freezesPer10s: 7.42, runsWithFreezes: 4, shorterPer10s: 1.3, longestMs: 300, heldFrames: 13956, latencyMs: 2012 });
-  assert.deepEqual(pins(measure(TRACES.edge(), { runs: 4, timerOnly: true })), { freezesPer10s: 8.07, runsWithFreezes: 4, shorterPer10s: 0, longestMs: 383, heldFrames: 15693, latencyMs: 2093 });
+  assert.deepEqual(pins(measure(TRACES.edge(), { runs: 4, delay: 12 })), { freezesPer10s: 7.42, runsWithFreezes: 4, shorterPer10s: 1.3, longestMs: 300, heldFrames: 13956, latencyMs: 2012 });
+  assert.deepEqual(pins(measure(TRACES.edge(), { runs: 4, timerOnly: true, delay: 12 })), { freezesPer10s: 8.07, runsWithFreezes: 4, shorterPer10s: 0, longestMs: 383, heldFrames: 15693, latencyMs: 2093 });
+});
+
+test('#8093 a page that follows its connection: fewer freezes on a poor line, nothing changed on a good one, and back where a longer delay does not help', () => {
+  const [poor, fixed] = [measure(TRACES.poor(), { runs: 4 }), measure(TRACES.poor(), { runs: 4, delay: 12 })];
+  assert.ok(poor.freezesPer10s < fixed.freezesPer10s / 2, `${poor.freezesPer10s} freezes per 10 s, ${fixed.freezesPer10s} at the fixed delay`);
+  assert.ok(poor.longestDelay <= 18 && poor.latencyMs - fixed.latencyMs <= 300);
+  for (const name of ['on-time', 'lab', 'jitter']) assert.equal(measure(TRACES[name](), { runs: 2 }).longestDelay, 12, name);
+  const edge = measure(TRACES.edge(), { runs: 2 });
+  assert.equal(edge.longestDelay, 18);
+  assert.ok(edge.delay < 13, `${edge.delay} ticks on average`);
 });
 
 test('a held frame is one the walker stands still in, and no other is', () => {

@@ -29,6 +29,6 @@ export function stepLive(clock: LiveClock, realS: number, t: TargetTakes | null,
   // frame is caught up at most MAX_RATE fast, never skipped; only far off (a hidden tab) is it one cut
   if (clock.tick === null) t?.follow?.start(now);
   const tick = clock.step(realS, target, tps, chunks.length ? chunks[0].fromTick : null, newest);
-  if (t?.follow) t.follow.frame(now, tick, target, newest, t.receivedAt);
+  if (t?.follow) t.follow.frame(now, tick, newest, t.receivedAt);
   return { tick, target, newest };
 }

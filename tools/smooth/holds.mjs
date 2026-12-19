@@ -37,6 +37,8 @@ export const FRAME = 1000 / 60;
 export const FREEZE = 50;
 /** Left out at the start of each run, ms: the page's first chunks and the clock settling. */
 export const SETTLE = 10_000;
+/** Below this rate the picture is slow enough to count (#8093). */
+export const SLOW_RATE = 0.9;
 /** Enough that the timer's worst place, 5 ms wide in every 100, is among them. */
 export const RUNS = 40;
 const TPS = 1 / DT;
@@ -113,7 +115,7 @@ const at = (sorted, f) => (sorted.length ? sorted[Math.min(sorted.length - 1, Ma
 /** The numbers for one trace (traces.mjs), over RUNS runs. Lengths, latency in ms. */
 export function measure(trace, { timerOnly = false, runs = RUNS, delay } = {}) {
   const arrivals = arrivalsOf(trace), lengths = [], latency = [], perRun = [];
-  let changes = 0, longest = 0, delays = 0, seconds = 0, heldFrames = 0, still = 0, low = Infinity, high = -Infinity;
+  let changes = 0, longest = 0, delays = 0, seconds = 0, heldFrames = 0, slow = 0, still = 0, low = Infinity, high = -Infinity;
   for (let r = 0; r < runs; r++) {
     const part = (r + 0.5) / runs;
     const follow = new PlayDelay(PLAY_DELAY);
@@ -129,7 +131,7 @@ export function measure(trace, { timerOnly = false, runs = RUNS, delay } = {}) {
     for (const [i, f] of frames.entries()) {
       latency.push(f.at - trace.zero - f.tick * TICK_US / 1000);
       longest = Math.max(longest, f.delay); delays += f.delay;
-      if (f.held) heldFrames++; else { low = Math.min(low, f.rate); high = Math.max(high, f.rate); }
+      if (f.held) heldFrames++; else { if (f.rate < SLOW_RATE) slow++; low = Math.min(low, f.rate); high = Math.max(high, f.rate); }
       if (i && Math.abs(f.x - frames[i - 1].x) < SPEED * FRAME / 1000 * 0.01) still++;
     }
   }
@@ -142,7 +144,7 @@ export function measure(trace, { timerOnly = false, runs = RUNS, delay } = {}) {
     longestMs: lengths.length ? lengths.reduce((a, b) => Math.max(a, b)) : 0,
     shorterPer10s: (lengths.length - freezes.length) / seconds * 10,
     heldFrames, frames: latency.length, stillFrames: still,
-    latencyMs: at(latency, 0.5), latency95Ms: at(latency, 0.95), slowest: low, fastest: high,
+    latencyMs: at(latency, 0.5), latency95Ms: at(latency, 0.95), slowest: low, fastest: high, slowShare: slow / latency.length,
     delay: delays / latency.length, longestDelay: longest, changesPerMinute: changes / seconds * 60,
   };
 }
@@ -161,7 +163,7 @@ const COLUMNS = [
   ['frames held', (r) => `${r.heldFrames} of ${r.frames} (${(r.heldFrames / r.frames * 100).toFixed(1)} %)`],
   ['glass latency, ms: median / 95th', (r) => `${r.latencyMs.toFixed(0)} / ${r.latency95Ms.toFixed(0)}`],
   ['play delay, ticks: mean / longest (changes a minute)', (r) => `${r.delay.toFixed(1)} / ${r.longestDelay} (${r.changesPerMinute.toFixed(1)})`],
-  ['playback rate', (r) => `${r.slowest.toFixed(3)} to ${r.fastest.toFixed(3)}`],
+  ['playback rate (share of the time below 0.9)', (r) => `${r.slowest.toFixed(3)} to ${r.fastest.toFixed(3)} (${(r.slowShare * 100).toFixed(1)} %)`],
 ];
 export const table = (rows) => [COLUMNS.map(([h]) => h), COLUMNS.map(() => '---'), ...rows.map((r) => COLUMNS.map(([, f]) => f(r)))].map((c) => `| ${c.join(' | ')} |`).join('\n');
 
