@@ -23,7 +23,8 @@
 //!   drop. A link is never a way to fall, so a door never strands a body on the far side of nothing. A stair, ramp,
 //!   ladder or step whose ends both stand clear but on whose line a whole body meets something the building holds
 //!   (a partition across it, a table, a post beside it, a soffit over it) is `link-no-room` (#8412,
-//!   [`Building::read_sized`], [`swept`]): two clear ends do not make a crossing.
+//!   [`Building::read_checked`], [`swept`]): two clear ends do not make a crossing. Read so only where the room
+//!   check is asked for; no world asks yet ([`WHOLE_BODY`]).
 //! - **Two bodies at one door.** State is read a tick late (T1), so two bodies may both ask to open a shut door in
 //!   one tick. The door's own writer takes the asks of a tick together and writes one opening ([`Doors`]).
 //!
@@ -66,7 +67,13 @@ pub mod turns;
 
 /// Whether every building is read with the room check (#8412, [`Building::read_sized`]): a crossing between two
 /// walking surfaces is offered only where a whole body has room all along its line, not at its two ends alone.
-pub const WHOLE_BODY: bool = true;
+///
+/// **Off.** Every world reads each building by its crossings' ends alone, as before #8412: with the check on, the
+/// crossings listed in `tests/chiba_crossings.rs` (`REFUSED`) are refused, and the levels above them are cut off
+/// until their places are fixed. Turning it on is this one constant, when that list is empty. What needs the check
+/// meanwhile asks for it by name: [`Building::read_with_room`], and a town built with
+/// `Town::new_reading(.., true)`.
+pub const WHOLE_BODY: bool = false;
 
 use crate::ground::scene::{DOORWAY, F_OPEN_DOOR_LINK, FLOOR, Solid, Terrain, Xform};
 use crate::ground::{HUMAN_RADIUS, MARGIN, Meet, Patch, SQUARE, Scene, Turn, cut_floor};
@@ -801,7 +808,7 @@ impl Building {
         Building::read_checked(tree, thing, open, radius, WHOLE_BODY)
     }
 
-    /// [`Building::read_sized`], with the room check on (`room`) or off.
+    /// [`Building::read_sized`], with the room check on (`room`) or off, whatever [`WHOLE_BODY`] says.
     ///
     /// **The room check (#8412).** A stair, ramp, ladder or step whose two ends stand clear is crossed only if a
     /// whole body has room all along its line: one on whose line a body of `radius` mm, with the clearance its
@@ -813,7 +820,7 @@ impl Building {
     /// whose top lands on another thing's floor ([`Building::loose`]) is checked as far as its own top. Not seen
     /// here: what stands beside the building on the open ground or on a neighbour (#8498), and the short step
     /// between two things' floors ([`floor_joins`]).
-    fn read_checked(
+    pub fn read_checked(
         tree: &Tree,
         thing: Id,
         open: Option<Open>,

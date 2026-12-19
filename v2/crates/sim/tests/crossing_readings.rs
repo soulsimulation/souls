@@ -53,6 +53,50 @@ fn pair(solids: &str) -> Import {
     import_eden::load(&text).expect("loads")
 }
 
+/// Every crossing of a town's buildings: whose it is, why it is refused, and its line.
+fn crossings(t: &sim::walk::town::Town) -> Vec<(String, Option<&'static str>, Vec<Vec3>)> {
+    t.buildings
+        .iter()
+        .flat_map(|b| &b.links)
+        .map(|l| (format!("{:?}", l.id), l.blocked, l.line.clone()))
+        .collect()
+}
+
+#[test]
+fn a_town_reads_its_buildings_as_the_switch_says_and_with_room_only_when_asked() {
+    // While `links::WHOLE_BODY` is off a town reads every building by its crossings' ends, as before #8412: the
+    // town built with no word about the reading has the crossings of the one built by ends, link for link, on the
+    // test world and on the pair with a table across its flight. Asked for room, the pair's flight is refused and
+    // nothing else changes; the test world, whose stair and ladder keep a body's room, reads the same either way.
+    let table = "[1000, 0, 100, 600, 0, 1000, 1950]";
+    let test_world = || {
+        let w = testworld::generate(1, 0).expect("the test world");
+        import_eden::load(&w.text).expect("the test world loads")
+    };
+    let the_pair = || pair(table);
+    let worlds: [(&str, &dyn Fn() -> Import, bool); 2] = [
+        ("the test world", &test_world, false),
+        ("the pair", &the_pair, true),
+    ];
+    for (what, world, differs) in worlds {
+        let default = crossings(&common::town_of(world(), b"souls/crossing-default/1").0);
+        let ends = crossings(&common::town_reading(world(), b"souls/crossing-default/1", false).0);
+        let room = crossings(&common::town_reading(world(), b"souls/crossing-default/1", true).0);
+        assert!(!default.is_empty(), "{what}: it has crossings");
+        assert_eq!(
+            default,
+            if sim::links::WHOLE_BODY { room.clone() } else { ends.clone() },
+            "{what}: a town reads as the switch says"
+        );
+        let no_room = |c: &[(String, Option<&'static str>, Vec<Vec3>)]| {
+            c.iter().filter(|l| l.1 == Some("link-no-room")).count()
+        };
+        assert_eq!(no_room(&ends), 0, "{what}: read by ends, none is refused for room");
+        assert_eq!(no_room(&room), usize::from(differs), "{what}: read with room");
+        assert_eq!(ends == room, !differs, "{what}: the two readings");
+    }
+}
+
 #[test]
 fn the_reading_with_room_offers_no_flight_the_reading_by_ends_refuses() {
     let cases = [

@@ -5,8 +5,9 @@
 //! same link: no route takes it, and a body sent up stays on the floor it stands on, free to walk about it.
 //!
 //! Before #8412 a crossing was judged by its two ends alone, so every refusal here was a flight offered and walked
-//! through the thing in its way. This file reads buildings and walks only as a town does (nothing of the check's
-//! own): it is the same test on either side of the change.
+//! through the thing in its way. While worlds are still read that way (`links::WHOLE_BODY` is off), this file asks
+//! for the room check by name: the building read with room, and a town whose every reading is with room
+//! (`Town::new_reading`). Read by ends, the three tests of a refused flight fail, as they did before the change.
 
 mod common;
 
@@ -48,11 +49,11 @@ fn pair(solids: &str) -> String {
     )
 }
 
-/// The flight's `blocked` and line length, as every reader of buildings reads it.
+/// The flight's `blocked` and line length, read with the room check.
 fn flight(solids: &str) -> (Option<&'static str>, usize) {
     let im = import_eden::load(&pair(solids)).expect("loads");
     let thing = im.nodes["e_pair"];
-    let b = Building::read_sized(&im.tree, thing, None, HUMAN_RADIUS).expect("reads");
+    let b = Building::read_with_room(&im.tree, thing, None, HUMAN_RADIUS).expect("reads");
     let l = b
         .links
         .iter()
@@ -156,7 +157,7 @@ fn town_and_thing(solids: &str) -> (sim::walk::town::Town, Id, Id, Id) {
         .collect();
     floors.sort();
     let (lower, upper) = (floors[0].1, floors[1].1);
-    let (t, _) = common::town_of(im, b"souls/crossing-room/1");
+    let (t, _) = common::town_reading(im, b"souls/crossing-room/1", true);
     (t, thing, lower, upper)
 }
 

@@ -295,6 +295,9 @@ pub struct Basis {
     ends: Arc<BTreeMap<Id, [i64; 4]>>,
     /// The buildings that share a step with another's floor (#3227): never read again alone.
     joined: Arc<BTreeSet<Id>>,
+    /// Whether the buildings were read with the room check (#8412, [`Building::read_checked`]): a building read
+    /// again is read the same way.
+    room: bool,
 }
 
 #[derive(Clone, Default)]
@@ -1080,9 +1083,27 @@ impl Town {
     /// As [`Town::new`], assembled on at most `threads` threads ([`crate::ground::START_THREADS`] at a world's
     /// start): the same town.
     pub fn new_on(tree: Tree, ground: Id, doors: Doors, threads: usize) -> Result<Town, String> {
+        Town::new_read(tree, ground, doors, threads, crate::links::WHOLE_BODY)
+    }
+
+    /// As [`Town::new`], each building read with the room check (`room`, #8412: [`Building::read_checked`]) or by
+    /// its crossings' ends alone, whatever [`crate::links::WHOLE_BODY`] says; its buildings read again after a
+    /// change, and its other sizes of body, are read the same way. For what must hold with the check on while
+    /// worlds are read without it.
+    pub fn new_reading(tree: Tree, ground: Id, doors: Doors, room: bool) -> Result<Town, String> {
+        Town::new_read(tree, ground, doors, 1, room)
+    }
+
+    fn new_read(
+        tree: Tree,
+        ground: Id,
+        doors: Doors,
+        threads: usize,
+        room: bool,
+    ) -> Result<Town, String> {
         let versions = Versions::default();
         let (map, surfaces, buildings, basis, square_pieces) =
-            Town::assemble_for(&tree, ground, &versions, Size::Standard, threads)?;
+            Town::assemble_for(&tree, ground, &versions, Size::Standard, threads, room)?;
         let link_at = link_index(&buildings);
         let passages = passages_of(&buildings, ground);
         Ok(Town {
@@ -1162,7 +1183,9 @@ impl Town {
         for size in sizes {
             if size != Size::Standard && !self.classes.contains_key(&size) {
                 crate::commit::off_clock();
-                let g = Self::assemble_for(&self.tree, self.ground, &self.versions, size, 1)?;
+                let room = self.basis.room;
+                let g =
+                    Self::assemble_for(&self.tree, self.ground, &self.versions, size, 1, room)?;
                 self.classes.insert(size, Geometry::from(g, self.ground));
             }
         }
@@ -1516,7 +1539,7 @@ impl Town {
             let fresh = if ways {
                 why = Some("a part that holds a floor, a stair or a ladder moved");
                 Fresh::Whole(Box::new(Town::assemble_for(
-                    base, ground, &versions, basis.size, 1,
+                    base, ground, &versions, basis.size, 1, basis.room,
                 )?))
             } else if touched.contains(&ground) {
                 // The buildings whose floors the part touches besides the open ground (a creator's new building, S13):
@@ -1537,7 +1560,7 @@ impl Town {
                     Err(w) => {
                         why = Some(w);
                         Fresh::Whole(Box::new(Town::assemble_for(
-                            base, ground, &versions, basis.size, 1,
+                            base, ground, &versions, basis.size, 1, basis.room,
                         )?))
                     }
                 }
@@ -1548,7 +1571,7 @@ impl Town {
                         Fresh::Buildings(bs)
                     }
                     None => Fresh::Whole(Box::new(Town::assemble_for(
-                        base, ground, &versions, basis.size, 1,
+                        base, ground, &versions, basis.size, 1, basis.room,
                     )?)),
                 }
             };
@@ -1992,7 +2015,7 @@ impl Town {
                 doors: &open.doors,
                 terrain: open.tops.as_deref(),
             };
-            Building::read_sized(after, thing, Some(o), basis.size.radius_mm()).ok()
+            Building::read_checked(after, thing, Some(o), basis.size.radius_mm(), basis.room).ok()
         };
         // Each building of the group as read now, none for one gone.
         let mut group: BTreeMap<Id, Option<Building>> = BTreeMap::new();
@@ -2623,6 +2646,7 @@ impl Town {
         versions: &Versions,
         size: Size,
         threads: usize,
+        room: bool,
     ) -> Result<Assembled, String> {
         // One cut of the open ground and one read of its buildings, shared with the map (S5, 0.133): the squares cut
         // on at most `threads` threads, and the buildings the map read, in the same order as reading them again gave.
@@ -2688,6 +2712,7 @@ impl Town {
                 tops.as_deref(),
                 &cuts,
                 threads,
+                room,
             )
         };
         let (built, ground_part) = if threads > 1 {
@@ -2756,6 +2781,7 @@ impl Town {
                     .collect(),
             ),
             size,
+            room,
             classes: BTreeMap::new(),
             index,
             open: Arc::new(OpenCut {
@@ -3044,6 +3070,7 @@ impl Town {
             crate::commit::off_clock();
         }
         let (copy, versions) = (tree.frozen(), Versions::default());
+        let room = crate::links::WHOLE_BODY;
         let (towns, classes) = std::thread::scope(|s| {
             let jobs: Vec<_> = wanted
                 .iter()
@@ -3051,7 +3078,7 @@ impl Town {
                     let (copy, versions) = (&copy, &versions);
                     let job = s.spawn(move || {
                         crate::commit::off_clock();
-                        Self::assemble_for(copy, ground, versions, size, threads)
+                        Self::assemble_for(copy, ground, versions, size, threads, room)
                     });
                     (size, job)
                 })

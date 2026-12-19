@@ -124,13 +124,24 @@ fn nearest(map: &Map, node: Id, x: i64, z: i64) -> [i64; 3] {
 #[test]
 #[ignore = "needs the Mars campus's exported facts file"]
 fn chiba_crossings_against_chibas_solids() {
+    // Read by its crossings' ends, as worlds are while `links::WHOLE_BODY` is off: the walks go through what stands
+    // in the approaches (printed). Read with room: no walk is planned up or down.
+    for room in [false, true] {
+        println!("\n==== the town read {} ====", if room { "with room" } else { "by ends" });
+        chiba_trace(room);
+    }
+}
+
+/// Chiba's crossings against its solids, and the walks between its levels, in a town whose buildings are read with
+/// the room check (`room`) or by their crossings' ends.
+fn chiba_trace(room: bool) {
     let im = mars();
     let (thing, floors) = chiba(&im);
     let level: BTreeMap<Id, i64> = floors.iter().map(|(l, f)| (*f, *l)).collect();
     let ch = im.tree.handle(thing).unwrap();
     let (names, all) = solids(&im.tree, ch);
     println!("Chiba: {} floors, {} solids", floors.len(), all.len());
-    let (mut t, _) = common::town_of(im, b"souls/chiba-crossings/1");
+    let (mut t, _) = common::town_reading(im, b"souls/chiba-crossings/1", room);
 
     // 1. The geometry: every crossing of Chiba that is no doorway, as its ends alone read it (Chiba read by itself:
     // its steps to the open ground are not among them), its line sampled every 10 mm, and asked whole.
@@ -225,8 +236,16 @@ fn chiba_crossings_against_chibas_solids() {
         );
     }
     assert_eq!(no_room.len(), 5, "all five approaches that have ends");
-    // The town reads Chiba as every reader does: with the check on, the same five are refused in it.
-    if sim::links::WHOLE_BODY {
+    // The town reads Chiba as it was asked to: with room, the same five are refused in it; by ends, none.
+    if !room {
+        let shut = (t.buildings.iter())
+            .filter(|b| b.thing == thing)
+            .flat_map(|b| &b.links)
+            .filter(|l| l.blocked == Some("link-no-room"))
+            .count();
+        assert_eq!(shut, 0, "read by ends, the town refuses none of Chiba's crossings for room");
+    }
+    if room {
         for n in &no_room {
             let refused = t
                 .buildings
@@ -270,9 +289,9 @@ fn chiba_crossings_against_chibas_solids() {
                         break;
                     }
                 };
-                if sim::links::WHOLE_BODY {
+                if room {
                     panic!(
-                        "{name} {dir}: with the check on, no walk between the lower level and {goal_name} is \
+                        "{name} {dir}: read with room, no walk between the lower level and {goal_name} is \
                          planned through what stands in every approach"
                     );
                 }
@@ -322,9 +341,9 @@ fn chiba_crossings_against_chibas_solids() {
             }
         }
     }
-    // The way back is the same link: with the check on, a body standing on the first upper level, or on the top one,
+    // The way back is the same link: read with room, a body standing on the first upper level, or on the top one,
     // is given no walk down to the lower level either. It stays where it stands, on its level's own ground.
-    if sim::links::WHOLE_BODY {
+    if room {
         for (name, node) in [("the first upper level", f1), ("the top level", top)] {
             let from = nearest(&map, node, 8_400, 300);
             let to = nearest(&map, f0, 10_800, 225);
@@ -349,8 +368,8 @@ fn chiba_crossings_against_chibas_solids() {
 /// within its clearance, and how many the reading with room refuses (a solid in the way that does not carry the
 /// line). Each refused one is printed with what is in its way. Holds that no crossing the ends refuse is offered
 /// with room. Then, for the town as it was read (with the open ground), the crossings refused for room. Returns
-/// the crossings refused for room, of buildings read by themselves.
-fn sweep(t: &sim::walk::town::Town, what: &str) -> usize {
+/// the crossings refused for room, of buildings read by themselves, counted by the building's kind and definition.
+fn sweep(t: &sim::walk::town::Town, what: &str) -> BTreeMap<String, usize> {
     use common::trace::{BODY, CENTRE};
     use sim::ground::HUMAN_RADIUS;
     use sim::links::Building;
@@ -433,12 +452,10 @@ fn sweep(t: &sim::walk::town::Town, what: &str) -> usize {
             tally.print(&vec![String::new(); all.len()], &all, "samples");
         }
     }
-    let mut refused = 0;
     for (kind, [lines, centre, body, room, way]) in by {
         println!(
             "{what}: {kind}: {lines} lines offered by their ends; meeting a solid of their own building: {centre} at the centre, {body} by the body, {room} within its clearance; refused for room: {way}"
         );
-        refused += way;
     }
     for (kind, lines) in &under {
         println!(
@@ -448,9 +465,11 @@ fn sweep(t: &sim::walk::town::Town, what: &str) -> usize {
     if under.is_empty() {
         println!("{what}: no line offered with room rises through a solid that carries it");
     }
+    let mut refused = BTreeMap::new();
     for (thing, [lines, way]) in things {
         if way > 0 {
             println!("{what}: {thing}: {way} of {lines} crossings refused for room");
+            refused.insert(thing, way);
         }
     }
     let (mut offered, mut shut) = (0, 0);
@@ -504,12 +523,53 @@ fn risen_through(line: &[Vec3], solids: &[Solid]) -> Vec<(usize, i64)> {
     out.into_iter().collect()
 }
 
+/// **The crossings the room check refuses in our worlds** (#8412), by world and by the building's kind and
+/// definition: how many, and what stands in the way. Each is a real crossing a body is walked through a solid on
+/// while `links::WHOLE_BODY` is off, and each waits for its place to be fixed. The list only shrinks: the sweeps
+/// below hold the check's answer equal to it, so a crossing newly refused fails them, and one whose place is fixed
+/// fails them until it is taken off here. When the list is empty, `links::WHOLE_BODY` can go on.
+const REFUSED: &[(&str, &str, usize, &str)] = &[
+    (
+        "the Mars campus",
+        "eden:mars_fidelity_chiba mars-fidelity-chiba@1",
+        5,
+        "every approach from the lower level to the first upper level: the south and north partitions, the \
+         projector table and the box beside it stand on the lines (#8413)",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3",
+        11,
+        "the flight's top corner lies on the end wall's face, half the body in the wall",
+    ),
+    (
+        "Eden",
+        "eden:lighthouse core-lighthouse@3",
+        3,
+        "each flight's arrival passes through the first block of the next flight up",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3",
+        18,
+        "each flight's arrival passes through the first block of the next flight up",
+    ),
+];
+
+/// [`REFUSED`]'s crossings of `world`, as [`sweep`] counts them.
+fn listed(world: &str) -> BTreeMap<String, usize> {
+    (REFUSED.iter())
+        .filter(|(w, ..)| *w == world)
+        .map(|(_, building, n, _)| (building.to_string(), *n))
+        .collect()
+}
+
 #[test]
 fn the_test_worlds_crossings_against_their_buildings_solids() {
     let (t, _) = common::town(b"souls/crossings-sweep/1");
     assert_eq!(
         sweep(&t, "the test world"),
-        0,
+        listed("the test world"),
         "the test world's stair and ladder keep a standard body's room"
     );
 }
@@ -518,7 +578,11 @@ fn the_test_worlds_crossings_against_their_buildings_solids() {
 #[ignore = "needs the Mars campus's exported facts file"]
 fn the_campus_crossings_against_their_buildings_solids() {
     let (t, _) = common::town_of(mars(), b"souls/crossings-sweep/2");
-    sweep(&t, "the Mars campus");
+    assert_eq!(
+        sweep(&t, "the Mars campus"),
+        listed("the Mars campus"),
+        "the crossings refused for room are the listed ones (`REFUSED`): none new, none fixed and still listed"
+    );
 }
 
 /// The same sweep over Eden (`eden-2026.json` exported as the campus is, to `.local/import-eden/eden-2026.facts.json`).
@@ -532,5 +596,9 @@ fn edens_crossings_against_their_buildings_solids() {
     let text = std::fs::read_to_string(path).expect("export Eden's facts first");
     let im = import_eden::load(&text).expect("Eden loads");
     let (t, _) = common::town_of(im, b"souls/crossings-sweep/3");
-    sweep(&t, "Eden");
+    assert_eq!(
+        sweep(&t, "Eden"),
+        listed("Eden"),
+        "the crossings refused for room are the listed ones (`REFUSED`): none new, none fixed and still listed"
+    );
 }

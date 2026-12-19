@@ -1,4 +1,4 @@
 ---
-type: fix
+type: internal
 ---
-A Soul no longer takes a stair, ramp or ladder where its whole body has no room on the way: a wall, a table, a post or a low ceiling across it stops the crossing.
+The engine can check that a whole body has room all along a stair, ramp or ladder, not at its two ends alone. The check is off in every world until the places it would close are fixed, so nothing a Soul can do changes yet.

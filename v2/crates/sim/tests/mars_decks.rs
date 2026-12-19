@@ -303,7 +303,8 @@ fn onto_the_raised_west_racks_and_back_a_bodys_centre_passes_through_no_solid_of
         .filter(|(_, p)| p[1] == DECK)
         .min_by_key(|(_, p)| (p[0] - 8_500).pow(2) + (p[2] - 4_000).pow(2))
         .expect("a standing point on the deck's top");
-    let (mut t, _) = common::town_of(im, b"souls/mars-decks-test/3");
+    // Read with the room check (#8412), whatever worlds are read with: the deck's approach keeps a body's room.
+    let (mut t, _) = common::town_reading(im, b"souls/mars-decks-test/3", true);
     let mut on = stand(&t, id(1), ground, um(start));
     let mut c = Runner::new(TICK);
     println!("the racks: {} solids", solids.len());
