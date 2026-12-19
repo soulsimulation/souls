@@ -1619,11 +1619,13 @@ impl<S: Store> Archiver<S> {
                     sim::recorder::read(raw)?;
                     continue;
                 }
+                let part = Part::read(raw)?;
+                let unseen = indexer.unseen(&part.effects, &bundler.after);
                 keep(
                     &self.shelf,
                     bundler.feed_based(&self.header, first + offset as u64, raw)?,
                 )?;
-                views.extend(indexer.feed(&Part::read(raw)?.effects, &bundler.after)?);
+                views.extend(indexer.feed(&part.effects, &unseen, &bundler.after)?);
             }
         }
         keep(&self.shelf, bundler.finish()?.into_iter().collect())?;
@@ -1738,6 +1740,9 @@ impl<S: Store> Archiver<S> {
         self.shelf.flush()
     }
     fn feed_public(&mut self, n: u64, bytes: &[u8]) -> R<()> {
+        // The bundler applies the part: its state is the world before it here, and as the part leaves it below.
+        let part = Part::read(bytes)?;
+        let unseen = self.indexer.unseen(&part.effects, &self.bundler.after);
         let bundles = if self.bundler.based.is_some() {
             self.bundler.feed_based(&self.header, n, bytes)?
         } else {
@@ -1746,9 +1751,8 @@ impl<S: Store> Archiver<S> {
         for bundle in bundles {
             self.shelf.put(&bundle)?;
         }
-        // The bundler has applied the part: its state is the world as the part leaves it.
-        let part = Part::read(bytes)?;
-        for (k, v) in self.indexer.feed(&part.effects, &self.bundler.after)? {
+        let after = &self.bundler.after;
+        for (k, v) in self.indexer.feed(&part.effects, &unseen, after)? {
             self.shelf.put_view(&k, &v)?;
         }
         Ok(())
@@ -2104,10 +2108,11 @@ pub fn rebuild_views_with_redactions(
                 continue;
             }
             let part = Part::read(r)?;
+            let unseen = ix.unseen(&part.effects, &state);
             for e in &part.effects {
                 state.apply_entry(&header, e)?;
             }
-            out.extend(ix.feed(&part.effects, &state)?);
+            out.extend(ix.feed(&part.effects, &unseen, &state)?);
         }
     }
     out.extend(ix.finish()?);
