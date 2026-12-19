@@ -276,16 +276,15 @@ pub fn stand_clear(
     true
 }
 
-/// The doorways round a place, and which side of each its thing is on (#8754): the side of the doorway's middle, along
-/// the way through it, where the thing rests on the floor (its slot's point, for a thing on the middle itself or on
-/// another floor). Read from poses and links alone, never from a name, a kind or a door.
+/// The doorways round a place, and which side of each it is on (#8754): the side of the doorway's middle, along the way
+/// through it, where its slot stands on the floor. Not where its thing's own middle is: a long thing (a pitch, a table
+/// astride a doorway) has slots on both sides, each used from its own. Read from poses and links alone, never from a
+/// name, a kind or a door.
 struct OwnSide<'a> {
     tree: &'a replica::tree::Tree,
     place: &'a PlaceAt,
     /// The slot's point at the floor's height.
     slot: Vec3,
-    /// Where the thing rests on the place's floor.
-    at: Vec3,
     doorways: Vec<Doorway<'a>>,
 }
 
@@ -377,15 +376,10 @@ impl<'a> OwnSide<'a> {
                 }
             }
         }
-        let at = view
-            .on_floor(place.thing, Vec3::ZERO)
-            .filter(|(f, ..)| *f == floor)
-            .map_or(point, |(_, p, _)| p);
         OwnSide {
             tree: view.tree,
             place,
             slot: Vec3::new(point.x, floor_y, point.z),
-            at,
             doorways,
         }
     }
@@ -397,15 +391,11 @@ impl<'a> OwnSide<'a> {
             && sim::spots::flat(stand, self.slot) <= skills::form_runner::REACH
     }
 
-    /// Whether `p` lies past a doorway from the thing: the straight way between them goes through the doorway, or
+    /// Whether `p` lies past a doorway from the slot: the straight way between them goes through the doorway, or
     /// through the wall it is in within a form's reach of it. Round the end of that wall is no way past it.
     fn across(&self, p: Vec3) -> bool {
         self.doorways.iter().filter(|d| d.between).any(|d| {
-            let from = if d.past(self.at) != 0 {
-                self.at
-            } else {
-                self.slot
-            };
+            let from = self.slot;
             let (a, b) = (d.past(from), d.past(p));
             if a.signum() * b.signum() >= 0 {
                 return false;
