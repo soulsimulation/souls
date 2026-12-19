@@ -597,8 +597,9 @@ fn i8812_the_places_round_the_projector_table() {
         panic!("a point")
     };
     let (on, middle) = (t.node, t.point());
-    let from = (ground, Vec3::new(-6 * M, 0, -30 * M));
     let view = town.view();
+    // A place to stand with no passage over it: asked from the place itself, so nothing else can refuse it.
+    let clear = |p: Vec3| view.stand_reached(on, p, (on, p)).is_some();
     let shape = |p: Vec3| select::gap(tree, table, on, p).expect("the gap to its shape") / 1000;
     println!("the table's middle {middle:?} on {on:?}");
     let at = |p: Vec3, r: i64, k: i64, n: i64| {
@@ -609,14 +610,18 @@ fn i8812_the_places_round_the_projector_table() {
     };
     let fine = (1..=4).map(|i| (i * sim::spots::NEAR_PITCH, sim::spots::NEAR_EACH));
     let rings = (1..=4).map(|i| (i * sim::spots::PITCH, 6_283 * i / 1_000));
+    let mut tried: Vec<(i64, i64, Vec3)> = Vec::new();
     for (r, n) in fine.chain(rings) {
         for k in 0..n {
             let p = at(middle, r, k, n);
-            let why = match (view.on_map(on, p), view.stand_reached(on, p, from)) {
+            let why = match (view.on_map(on, p), clear(p)) {
                 (false, _) => "no ground to stand on",
-                (true, None) => "a passage, or out of reach",
-                (true, Some(_)) => "FREE",
+                (true, false) => "in a passage",
+                (true, true) => "clear",
             };
+            if clear(p) {
+                tried.push((r / 1000, shape(p), p));
+            }
             println!(
                 "ring {} mm, {k} of {n}: {} mm from its shape: {why}",
                 r / 1000,
@@ -624,20 +629,45 @@ fn i8812_the_places_round_the_projector_table() {
             );
         }
     }
+    // Which of the places tried are joined to which: a walk reaches only those on its own side.
+    for (r, gap, p) in &tried {
+        let joined: Vec<i64> = tried
+            .iter()
+            .filter(|(_, _, q)| view.stand_reached(on, *p, (on, *q)).is_some())
+            .map(|(r, _, _)| *r)
+            .collect();
+        println!(
+            "clear at ring {r} mm, {gap} mm from its shape, {p:?}: joined to rings {joined:?}"
+        );
+    }
     let mut free: Vec<(i64, i64, Vec3)> = Vec::new();
     for x in -60..=60 {
         for z in -60..=60 {
             let p = Vec3::new(middle.x + x * 50_000, middle.y, middle.z + z * 50_000);
-            if view.stand_reached(on, p, from).is_some() {
+            if clear(p) {
                 free.push((shape(p), level(p, middle) / 1000, p));
             }
         }
     }
     free.sort_unstable_by_key(|(s, m, _)| (*s, *m));
     println!(
-        "on the grid, {} free; nearest its shape: {:?}",
+        "on the grid, {} clear; nearest its shape: {:?}",
         free.len(),
         &free[..free.len().min(5)]
+    );
+    // The same, only of those joined to a place tried past the second ring, where the walk of #8795 ended.
+    let far: Vec<Vec3> = tried
+        .iter()
+        .filter(|(r, _, _)| *r > 1_400)
+        .map(|(_, _, p)| *p)
+        .collect();
+    let joined = free.iter().filter(|(_, _, p)| {
+        far.iter()
+            .any(|q| view.stand_reached(on, *p, (on, *q)).is_some())
+    });
+    println!(
+        "nearest its shape, joined to where the walk ended: {:?}",
+        joined.take(5).collect::<Vec<_>>()
     );
     free.sort_unstable_by_key(|(_, m, _)| *m);
     println!("nearest its middle: {:?}", &free[..free.len().min(5)]);
