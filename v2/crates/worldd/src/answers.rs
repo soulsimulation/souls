@@ -11766,9 +11766,10 @@ pub fn start<S: Storage + 'static>(
                     continue;
                 }
                 // One complete due tick, then one FIFO event: neither catch-up nor a busy queue starves the other.
-                // #8614: how far the clock has got, for the acts this tick takes.
-                c.newest_due = ticker.newest_due(&mut *pace).ok();
-                if let Err(e) = ticker.run_one_due(&mut *pace, &beat, &mut |n, s| {
+                if let Err(e) = ticker.run_one_due(&mut *pace, &beat, &mut |n, s, newest| {
+                    // #8614: how far the clock has got, for the acts this tick takes, by the reading that found the
+                    // tick due (#8777).
+                    c.newest_due = Some(newest);
                     c.tick(n, s);
                     thread_ticked.fetch_max(handed_after(s), std::sync::atomic::Ordering::Release);
                 }) {
@@ -14089,8 +14090,9 @@ mod tests {
     }
 
     /// #8777: #8614's promise holds wherever in its loop the clock thread stands as the clock moves on. The thread is
-    /// held with the act in hand, and the clock jumps 2 s after the thread's next 0, 1 or 2 reads of it: before it
-    /// reads how far the clock has got, between that and its reading of which ticks are due, and after both.
+    /// held with the act in hand, and the clock jumps 2 s after the thread's next 0, 1 or 2 reads of it. The loop once
+    /// read how far the clock had got and then, again, which ticks were due: a jump between the two ended the act at
+    /// once. Both are one reading now.
     #[test]
     fn an_act_in_hand_as_the_clock_jumps_is_open_after_the_catch_up_whichever_read_sees_the_jump() {
         const BEHIND: Micros = 2_000_000;
