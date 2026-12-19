@@ -1113,6 +1113,77 @@ fn i8798_a_thing_is_put_down_only_within_reach() {
     again.stop();
 }
 
+/// #8798: [`world`] with a chair where the first birth's seat is, a table 1 m north of it and another 8 m north.
+fn world_dining() -> Replica {
+    let mut r = world();
+    let s = first_spot();
+    let v = r.version();
+    let seat = Vec3::new(s.x, 0, s.z - 300_000);
+    // The seat's point, as a world gives a placed chair of its entry: a body sits in slot 1, 450 mm up.
+    let slot = BTreeMap::from([(
+        sim::ground::scene::F_SLOTS,
+        Value::Array(vec![Value::Array(
+            [1u64, 0, 450, 0].map(Value::Uint).to_vec(),
+        )]),
+    )]);
+    let table = |n: u64, node: u64, out: i64| {
+        let at = Vec3::new(seat.x, 0, seat.z - out);
+        create_with(v + n, id(node), RACK, ground(), at, crate_box())
+    };
+    let part = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(r.header().hash().to_bytes())),
+        (
+            2,
+            Value::Array(vec![
+                create_with(v, chair(), RACK, ground(), seat, slot),
+                table(1, 31, 1_000_000),
+                table(2, 32, 8_000_000),
+            ]),
+        ),
+    ])))
+    .unwrap();
+    r.apply(&Part::read(&part).unwrap())
+        .expect("the chair and the tables");
+    r
+}
+
+/// #8798: a seated Soul puts a thing on the table in front of it, and not on one across the room.
+#[test]
+fn i8798_a_seated_soul_reaches_the_table_in_front_and_not_one_across_the_room() {
+    let (run, mut a, _b) = serve_built(
+        "i8798-seat",
+        Mem::with(Vec::new()),
+        None,
+        world_dining,
+        false,
+    );
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    a.act("test:take", Some(vessel()), BTreeMap::new())
+        .expect("the take lands");
+    let held = at(&run.replay(), vessel());
+    assert_eq!(held.0, Some(body), "held by the body");
+    let sat = a.act("eden:sit", Some(chair()), BTreeMap::new());
+    println!("#8798 sit: {sat:?}; now {:?}", at(&run.replay(), body));
+    sat.expect("Ada sits");
+    let on = |table: u64| {
+        let mut m = word("on");
+        m.insert(2, id(table).to_value());
+        m
+    };
+    let across = a.act(SET_DOWN, Some(vessel()), on(32));
+    assert_eq!(across, Err("out-of-reach".to_owned()), "across the room");
+    assert_eq!(at(&run.replay(), vessel()), held, "still in the hand");
+    a.act(SET_DOWN, Some(vessel()), on(31))
+        .expect("put on the table in front");
+    let r = run.replay();
+    let (parent, _, p) = at(&r, vessel());
+    println!("#8798 from the seat: on {parent:?} at {p:?}");
+    assert_ne!(parent, Some(body), "out of the hand");
+    assert_eq!(p.y, 800_000, "on the table's top");
+    run.stop();
+}
+
 /// `[[name, value], ...]`: a form's arguments by name.
 fn named(pairs: &[(&str, Value)]) -> BTreeMap<u64, Value> {
     let a = pairs
@@ -1887,6 +1958,13 @@ mod makes {
 
     /// The vessel in the maker's hand, and a rack 1.5 m from it, to the micrometre.
     fn holding() -> Here {
+        let s = spot();
+        let at = Vec3::new(s.x + 900_000, 0, s.z + 1_200_000);
+        holding_by(at, BTreeMap::new())
+    }
+
+    /// [`holding`], the rack at `at` with `fields`.
+    fn holding_by(at: Vec3, fields: BTreeMap<u64, Value>) -> Here {
         let mut h = here(&[]);
         let header = h.copy.header().clone();
         let hand = Frame {
@@ -1899,17 +1977,13 @@ mod makes {
         let part = sim::setdown::part(&header, next, 1, maker(), Cause::World, taken.to_vec())
             .expect("the take");
         h.copy.apply(&part).expect("in its hand");
-        let s = spot();
-        let at = Vec3::new(s.x + 900_000, 0, s.z + 1_200_000);
-        let rack = create(h.copy.tree().next(), id(22), RACK, ground(), at);
+        let rack = create_with(h.copy.tree().next(), id(22), RACK, ground(), at, fields);
         let part = encode(&Value::Map(BTreeMap::from([
             (1, Value::Bytes(header.hash().to_bytes())),
             (2, Value::Array(vec![rack])),
         ])))
         .unwrap();
-        h.copy
-            .apply(&Part::read(&part).unwrap())
-            .expect("a rack at the edge of its reach");
+        h.copy.apply(&Part::read(&part).unwrap()).expect("the rack");
         h
     }
 
@@ -1950,7 +2024,7 @@ mod makes {
 
     /// #8798: the reach is asked again as a set-down is written, against where the body is then. Chosen within reach,
     /// it stands while the body does, and one that walked 3 m off since is refused `out-of-reach` and told where it
-    /// stood.
+    /// stood. When the place moved instead, the body is told only to ask again.
     #[test]
     fn i8798_a_body_that_walked_away_since_the_check_is_refused() {
         let mut h = holding();
@@ -1966,6 +2040,27 @@ mod makes {
         assert_eq!(r.name, "out-of-reach");
         let back = format!("stand at ({}, {}) mm", s.x / 1000, s.z / 1000);
         assert!(r.detail.contains(&back), "{}", r.detail);
+
+        // On a table that takes things, the table moved 3 m since and the body not: it is told only to ask again.
+        let on_table = |dx: i64| {
+            let at = Vec3::new(s.x + 1_000_000 + dx, 0, s.z);
+            let mut h = holding_by(at, crate_box());
+            let kind = h.rules.kinds.get_mut(&fullname(RACK)).expect("the rack's");
+            kind.children.insert("thing".to_owned());
+            h
+        };
+        let mut h = on_table(0);
+        let c = h
+            .put(replica::kinds::place::Word::On, 0)
+            .unwrap_or_else(|r| panic!("on the table: {}: {}", r.name, r.detail));
+        assert_eq!(c.parent, id(22), "the table holds it");
+        worldd::setdown::still_near(h.copy.tree(), None, &c).expect("neither moved");
+        let moved = on_table(3_000_000);
+        let r = worldd::setdown::still_near(moved.copy.tree(), None, &c)
+            .expect_err("its place went with the table");
+        println!("#8798 {}: {}", r.name, r.detail);
+        assert_eq!(r.name, "out-of-reach");
+        assert!(r.detail.ends_with("; next: ask again"), "{}", r.detail);
     }
 
     /// #8798: one measure both times. A thing put exactly as far off as the body reaches (1.5 m) is chosen, and a body

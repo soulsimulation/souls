@@ -846,8 +846,12 @@ const SPARE: i64 = skills::route::AT_GOAL;
 
 /// A point the body may walk to from which the same words choose the place `c` again, within reach wherever a walk to
 /// it ends (#8798): on the open ground's plan, as a move's refusal names one. Tried round the place from the side the
-/// body is on, each by the choice itself made from there, so it is never a guess; `None` when none of them does.
+/// body is on, each by the choice itself made from there, so it is never a guess; `None` when none of them does. The
+/// ground at hand is a standard body's, so a body of another size is named none: it might not stand there.
 fn walk_to(w: &mut World, a: &Ask, r: &Reach, c: &Choice, held: &Held) -> Option<Vec3> {
+    if r.size != Size::Standard {
+        return None;
+    }
     let at = root_of(w.tree, c.chosen.parent)
         .ok()?
         .point(c.chosen.pose.position)
@@ -1081,7 +1085,7 @@ fn on_ground(w: &mut World, a: &Ask, me: &Me, held: &Held) -> R<Choice> {
         "setdown.no-room",
         match within {
             Some(r) => format!(
-                "no place within its reach of {} mm fits; move and try again, or set it down on a surface",
+                "no place within {} mm of it fits; move and try again, or set it down on a surface",
                 r.um / 1000
             ),
             None => format!(

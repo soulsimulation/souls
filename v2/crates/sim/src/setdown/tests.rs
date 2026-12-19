@@ -1699,6 +1699,45 @@ fn i8798_each_size_reaches_as_far_as_its_own_class() {
     }
 }
 
+/// #8798: a point is named only to a body known to stand there. The way to a post runs 500 mm beside a wall: a standard
+/// body is sent along it, and a giant, whose own ground ends further from the wall, is told to walk nearer.
+#[test]
+fn i8798_a_giant_is_not_sent_to_a_point_beside_a_wall() {
+    for size in [Size::Standard, Size::Giant] {
+        let mut e = built();
+        e.reach = true;
+        let (_, post) = tiered(&mut e, lawn(), &[[0, 0, 200, 130, 0, 0, 800]], 800);
+        let p = e.pos(post);
+        let (kind, g) = (e.names[3].clone(), e.ground);
+        let wall = [0u64, 0, 4_000, 100, 0, 0, 2_500].map(Value::Uint).to_vec();
+        let wall = BTreeMap::from([(
+            crate::ground::scene::F_SOLIDS,
+            Value::Array(vec![Value::Array(wall)]),
+        )]);
+        e.create_with(kind, g, Vec3::new(p.x, 0, p.z - 600_000), g, wall);
+        let body = e.on_ground(Vec3::new(p.x - 9_000_000, 0, p.z));
+        e.sizes.insert(body, size);
+        let w = e.weight_for(body);
+        let r = e
+            .plan(body, What::Held(w), Word::On, Some(post), Facing::AsItWas)
+            .expect_err("9 m off");
+        println!("{size:?}: {}: {}", r.name, r.detail);
+        assert_eq!(r.name, "out-of-reach");
+        if size == Size::Standard {
+            let [_, z] = named_point(&r);
+            let gap = z - (p.z - 500_000);
+            let giant = Size::Giant.radius_mm() * 1000;
+            assert!(
+                gap < giant,
+                "a giant does not fit there: {gap} um of {giant}"
+            );
+        } else {
+            assert!(!r.detail.contains("stand at"), "{}", r.detail);
+            assert!(r.detail.contains("next: walk nearer"), "{}", r.detail);
+        }
+    }
+}
+
 /// #8798: the distance to a thing's outline: to its nearest edge, 0 in it, and to the point itself for a thing that
 /// gives no outline (a lamp with neither boxes nor a kind's footprint), never 0 because a point has no inside.
 #[test]

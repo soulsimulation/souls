@@ -751,8 +751,9 @@ pub fn still_held(tree: &Tree, c: &Checked) -> R<()> {
 }
 
 /// The commit's second look at the reach (#8798), by lookups: the body where `bodies` has it now (where the tree has
-/// it, in a world with none) is still within the reach its set-down was chosen within. One that walked away meanwhile
-/// is refused `out-of-reach`, with how far it is and where it stood when the place was chosen.
+/// it, in a world with none) is still within the reach its set-down was chosen within, of the place where its parent has
+/// it now. Either may have moved. Past it: `out-of-reach`, with how far it is, and where the body stood when the place
+/// was chosen if the body is the one that moved.
 pub fn still_near(tree: &Tree, bodies: Option<&crate::bodies::Bodies>, c: &Checked) -> R<()> {
     let now = bodies
         .and_then(|b| b.runner.controller.body(c.body))
@@ -771,8 +772,9 @@ pub fn near(tree: &Tree, c: &Checked, from: Vec3) -> R<()> {
         return Ok(());
     }
     let next = match c.stood {
+        _ if from == c.reach.from => "ask again".to_owned(),
         Some(p) => format!(
-            "stand at ({}, {}) mm, where it stood when it asked, then ask again",
+            "stand at ({}, {}) mm, then ask again",
             p.x / 1000,
             p.z / 1000
         ),
@@ -781,7 +783,7 @@ pub fn near(tree: &Tree, c: &Checked, from: Vec3) -> R<()> {
     Err(refusal(
         "out-of-reach",
         format!(
-            "{} walked away while it was put down: {} mm to where it would be put down, reach {} mm; next: {next}",
+            "{} is now {} mm from where it would be put down, reach {} mm; next: {next}",
             show(c.body),
             e4::mm(far),
             c.reach.um / 1000
