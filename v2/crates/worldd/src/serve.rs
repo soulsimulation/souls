@@ -9921,7 +9921,7 @@ mod s10c_lockstep {
         let creator = Id::new(Scope([0x5c; 16]), 8789).unwrap();
         let mut w = judging(creator, || panic!("a test's panic in the edit checker"));
         let first = place_upright(&mut w, creator, 50_000_000);
-        let mut run = |w: &mut Lock| {
+        let run = |w: &mut Lock| {
             let (done, ran) = channel();
             w.tick += 20;
             let run = answers::Event::RunTo { tick: w.tick, done };
