@@ -1937,6 +1937,9 @@ struct Clock {
     places_followed: usize,
     /// Whether the places of the things carried as the world opened were taken back (#8726, [`Clock::places_follow`]).
     carried_read: bool,
+    /// #8794: the things whose places an edit registered since [`Clock::places_follow`] last ran, for it to judge
+    /// where somebody can stand to take them.
+    places_edited: BTreeSet<Id>,
     bodies: Option<Bodies>,
     /// Move intents taken since the last tick, committed at the next (I4b).
     moving: Vec<(Id, Asked)>,
@@ -4823,15 +4826,20 @@ impl Clock {
     /// Asked after the tick's set-downs and crews' parts, before its forms and moves start, and again before the tick's
     /// parts are frozen, so no later tick reads a place where its thing stood before. A part that moves no thing with
     /// places costs one lookup for each node under what it moved.
+    ///
+    /// #8794: and a place nobody can stand at to take it is no longer offered, and is again once somebody can: those of
+    /// the things moved or edited, and those by ground a commit cut again ([`crate::edit_places::judge_ground`]).
     fn places_follow(&mut self) {
         let from = std::mem::replace(&mut self.places_followed, self.parts.len());
         let Some(b) = self.bodies.as_mut() else {
             return;
         };
-        if !std::mem::replace(&mut self.carried_read, true) {
+        let first = !std::mem::replace(&mut self.carried_read, true);
+        if first {
             // The world's first tick, its start's own writes in the tree: what a hand or a crew held as it closed.
             crate::edit_places::withhold_carried(&mut b.slots, self.replica.tree(), b.town.ground);
         }
+        let edited = std::mem::take(&mut self.places_edited);
         let mut moved = BTreeSet::new();
         for part in self.parts.iter().skip(from) {
             for e in &part.effects {
@@ -4850,18 +4858,32 @@ impl Clock {
             }
         }
         // #8726: a thing that moved while its places could not follow is read again once they can.
-        if moved.is_empty() && b.slots.to_read_again(&b.runner.controller).is_empty() {
+        let follow = !moved.is_empty() || !b.slots.to_read_again(&b.runner.controller).is_empty();
+        if !follow && !first && edited.is_empty() && !b.town.was_recut() {
             return;
         }
         let tree = self.replica.tree();
-        let again = crate::edit_places::follow(
+        let mut again = BTreeSet::new();
+        if follow {
+            again = crate::edit_places::follow(
+                &mut b.slots,
+                &mut b.town,
+                &b.runner.controller,
+                tree,
+                &self.boot,
+                &moved,
+            );
+        }
+        let judged = again.union(&edited).copied().collect();
+        again.extend(crate::edit_places::judge_ground(
             &mut b.slots,
             &mut b.town,
             &b.runner.controller,
             tree,
             &self.boot,
-            &moved,
-        );
+            &judged,
+            first,
+        ));
         if again.is_empty() {
             return;
         }
@@ -5233,6 +5255,7 @@ impl Clock {
                     }
                     // #7688: the places the edit touched, and those near ground it cut again, judged again off the
                     // clock (handed to the checker after `committed` below, which its town installs first).
+                    self.places_edited.extend(replaced.iter().copied());
                     let mut touched = replaced;
                     touched.extend(c.part.effects.iter().map(|e| e.envelope.node));
                     self.unsealed = true;
@@ -7317,7 +7340,9 @@ impl Clock {
                     format!("no {kind} free in {room}{near}; {o}, or wait for one to be left")
                 }
                 None => {
-                    format!("every place to sit in {room} is held{near}: wait for one to be left")
+                    format!(
+                        "every place to sit in {room} is held, or nobody can stand at it{near}: wait for one to be left"
+                    )
                 }
             },
         )
@@ -11433,6 +11458,7 @@ pub fn start<S: Storage + 'static>(
         parts: Vec::new(),
         places_followed: 0,
         carried_read: false,
+        places_edited: BTreeSet::new(),
         bodies: None,
         moving: Vec::new(),
         walks: BTreeMap::new(),
