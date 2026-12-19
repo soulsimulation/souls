@@ -4242,7 +4242,12 @@ impl Clock {
             }
             let done = checked.and_then(|(c, maps)| {
                 crate::setdown::still_held(self.replica.tree(), &c)?;
-                crate::setdown::still_near(self.replica.tree(), self.bodies.as_ref(), &c)?;
+                crate::setdown::still_near(
+                    self.replica.tree(),
+                    &self.boot,
+                    self.bodies.as_ref(),
+                    &c,
+                )?;
                 let bodies = match &self.bodies {
                     Some(b) => buildsafe::judged(c.souls, &buildsafe::moving(b)),
                     None => c.souls,
@@ -12237,7 +12242,7 @@ fn edit_checker(
                                 let t = town.on(&copy, ground, false);
                                 let classes = &snapshot.classes;
                                 crate::setdown::check(
-                                    &a, &copy, t, rules, mint, &bodies, classes, souls,
+                                    &a, &copy, &entries, t, rules, mint, &bodies, classes, souls,
                                 )
                             }
                             None => Err(Refusal {
@@ -12371,6 +12376,7 @@ fn edit_checker(
                                 crate::setdown::check_makes(
                                     &a,
                                     &copy,
+                                    &entries,
                                     t,
                                     rules,
                                     &made_kinds,

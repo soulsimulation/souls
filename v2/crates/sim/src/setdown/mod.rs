@@ -822,18 +822,37 @@ pub fn gap(tree: &Tree, parent: Id, outline: &[Quad], from: Vec3) -> R<i64> {
 }
 
 /// Where a body at `position` of frame `frame` is, µm in the root's frame: carried up the tree from its slot's point
-/// when it sits or lies in one that has a point.
-pub fn body_in_root(tree: &Tree, frame: Frame, position: Vec3) -> R<Vec3> {
+/// when it is held in a slot ([`in_thing`]).
+pub fn body_in_root(tree: &Tree, frame: Frame, position: Vec3, points: &Points) -> R<Vec3> {
+    root_of(tree, frame.node)?
+        .point(in_thing(tree, frame, position, points)?)
+        .map_err(err)
+}
+
+/// The point of a thing's slot, in the thing's own axes, as the thing's entry gives it: asked for a slot the thing
+/// itself lists no point for (its field 13), which a thing whose slots hold only bodies may not (#8827).
+pub type Points<'a> = dyn Fn(Id, u64) -> Option<Vec3> + 'a;
+
+/// Where a body at `position` of frame `frame` is in the axes of the frame's own thing: its position from its slot's
+/// point, the thing's own or else its entry's (`points`). Refused, with what to do next, when neither gives one: a
+/// body is never taken to be at the thing's origin.
+pub fn in_thing(tree: &Tree, frame: Frame, position: Vec3, points: &Points) -> R<Vec3> {
+    let Some(slot) = frame.slot else {
+        return Ok(position);
+    };
     let h = tree
         .handle(frame.node)
         .ok_or_else(|| err(show(frame.node)))?;
-    let slot = frame
-        .slot
-        .and_then(|s| crate::ground::scene::slot_point(tree, h, s))
-        .unwrap_or(Vec3::ZERO);
-    root_of(tree, frame.node)?
-        .point(position.plus(slot).map_err(err)?)
-        .map_err(err)
+    let point = crate::ground::scene::slot_point(tree, h, slot)
+        .or_else(|| points(frame.node, slot))
+        .ok_or_else(|| Refusal {
+            name: "setdown.frame",
+            detail: format!(
+                "where you are in place {slot} of {} is not known; next: stand up, then ask again",
+                show(frame.node)
+            ),
+        })?;
+    position.plus(point).map_err(err)
 }
 
 /// Whole millimetres of `um`, rounded up.

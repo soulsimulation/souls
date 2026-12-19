@@ -36,16 +36,18 @@ use replica::intents::{Intent, Target};
 use replica::kinds::Kinds;
 use replica::kinds::place::{Facing, Outlines, Word};
 use replica::kinds::sizes::Size;
-use replica::pose::{Frame, Pose, Vec3};
+use replica::pose::{Frame, Pose, Support, Vec3};
 use replica::rules::json::Value as Json;
 use replica::time::Micros;
 use replica::tree::{Rules, Tree};
 use replica::world_model::show;
 use sim::edit::safety::{self, Guard, Known, Who};
-use sim::ground::scene::xform_to;
+use sim::ground::scene::{slot_point, xform_to};
 use sim::setdown::{self as e4, What};
 use sim::slots::hands::Entry;
 use sim::walk::town::Town;
+
+use crate::edit_places::point_of;
 
 type R<T> = Result<T, Refusal>;
 
@@ -299,9 +301,45 @@ pub fn of_form(
     })())
 }
 
-/// The copy's tree with `body` stood at `pose`, where the controller has it.
-fn standing(copy: &Replica, body: Id, pose: Option<Pose>, at: Micros) -> R<Tree> {
+/// The copy's tree with `body` at `pose`, where the controller has it, or where the tree has it with none. A body held
+/// in a slot its thing lists no point for is put at the point the thing's entry gives (#8827), in the thing's own axes:
+/// every reader of this tree then finds it, and what it holds, where it is.
+fn standing(copy: &Replica, entries: &Json, body: Id, pose: Option<Pose>, at: Micros) -> R<Tree> {
     let mut tree = copy.tree().frozen();
+    let had = || {
+        let n = tree.node(tree.handle(body)?)?;
+        let (node, place) = (n.parent()?, n.place()?);
+        Some(Pose {
+            frame: Frame {
+                node,
+                slot: n.slot(),
+            },
+            position: place.position,
+            orientation: place.orientation,
+            support: place.support,
+        })
+    };
+    let listed = |f: Frame| match (f.slot, tree.handle(f.node)) {
+        (Some(slot), Some(h)) => slot_point(&tree, h, slot).is_some(),
+        _ => true,
+    };
+    let pose = match pose.or_else(had) {
+        Some(p) if !listed(p.frame) => Some(Pose {
+            frame: Frame {
+                node: p.frame.node,
+                slot: None,
+            },
+            position: e4::in_thing(&tree, p.frame, p.position, &|thing, slot| {
+                point_of(&tree, entries, thing, slot)
+            })?,
+            support: Support::Surface {
+                surface: p.frame.node,
+                height: 0,
+            },
+            ..p
+        }),
+        _ => pose,
+    };
     let Some(pose) = pose else { return Ok(tree) };
     let n = tree
         .handle(body)
@@ -354,11 +392,12 @@ fn stood(tree: &Tree, bodies: &[Who], classes: &BTreeMap<Id, Size>) -> Vec<(Vec3
 
 /// Checks `a` off the clock thread on `copy` and the checker's `town` (its open ground's), with `bodies` the Souls'
 /// bodies as G2 judges them (the controller's where it holds them), `classes` each body's size class where it is not
-/// the standard (the clock's snapshot), and `souls` the copy's.
+/// the standard (the clock's snapshot), and `souls` the copy's. `entries` are the world's, by kind.
 #[allow(clippy::too_many_arguments)]
 pub fn check(
     a: &Ask,
     copy: &Replica,
+    entries: &Json,
     town: Option<&mut Town>,
     rules: &Rules,
     mint: &mut Minter,
@@ -369,6 +408,7 @@ pub fn check(
     let town = town.ok_or_else(|| refusal("setdown.no-ground", "the zone has no open ground"))?;
     let tree = standing(
         copy,
+        entries,
         a.body,
         bodies.iter().find(|w| w.body == a.body).map(|w| w.pose),
         a.at,
@@ -471,7 +511,7 @@ fn placed(tree: &Tree, body: Id) -> R<(Frame, Vec3)> {
 fn reach_from(tree: &Tree, (frame, position): (Frame, Vec3), size: Option<Size>) -> R<e4::Reach> {
     let size = size.unwrap_or(Size::Standard);
     Ok(e4::Reach {
-        from: e4::body_in_root(tree, frame, position)?,
+        from: e4::body_in_root(tree, frame, position, &|_, _| None)?,
         um: crate::acts::reach_um(size.reach_more_mm() * 1000),
         size,
     })
@@ -547,6 +587,7 @@ fn flat_outlines(kinds: &Kinds, kind: &Name) -> R<Outlines> {
 pub fn check_makes(
     a: &MakeAsk,
     copy: &Replica,
+    entries: &Json,
     town: Option<&mut Town>,
     rules: &Rules,
     kinds: &Kinds,
@@ -587,7 +628,7 @@ pub fn check_makes(
         .find(|w| w.body == a.body)
         .map(|w| w.pose)
         .or(a.pose);
-    let before = standing(copy, a.body, pose, a.at)?;
+    let before = standing(copy, entries, a.body, pose, a.at)?;
     let standing = stood(&before, bodies, classes);
     let mut reach = reach_from(
         &before,
@@ -753,8 +794,13 @@ pub fn still_held(tree: &Tree, c: &Checked) -> R<()> {
 /// The commit's second look at the reach (#8798), by lookups: the body where `bodies` has it now (where the tree has
 /// it, in a world with none) is still within the reach its set-down was chosen within, of the place where its parent has
 /// it now. Either may have moved. Past it: `out-of-reach`, with how far it is, and where the body stood when the place
-/// was chosen if the body is the one that moved.
-pub fn still_near(tree: &Tree, bodies: Option<&crate::bodies::Bodies>, c: &Checked) -> R<()> {
+/// was chosen if the body is the one that moved. `entries` are the world's, by kind, as [`check`] had them.
+pub fn still_near(
+    tree: &Tree,
+    entries: &Json,
+    bodies: Option<&crate::bodies::Bodies>,
+    c: &Checked,
+) -> R<()> {
     let now = bodies
         .and_then(|b| b.runner.controller.body(c.body))
         .map(|b| (b.pose.frame, b.pose.position));
@@ -762,7 +808,8 @@ pub fn still_near(tree: &Tree, bodies: Option<&crate::bodies::Bodies>, c: &Check
         Some(p) => p,
         None => placed(tree, c.body)?,
     };
-    near(tree, c, e4::body_in_root(tree, frame, position)?)
+    let points = |thing, slot| point_of(tree, entries, thing, slot);
+    near(tree, c, e4::body_in_root(tree, frame, position, &points)?)
 }
 
 /// [`still_near`] for a body at root point `from`.

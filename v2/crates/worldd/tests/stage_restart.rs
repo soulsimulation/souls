@@ -8,6 +8,7 @@
 //! back into its spot and left its mark among the near at the steps (#6995), so every rise from the stage found its
 //! landing taken; and the stage's own boxes were read with the bodies held in its spots, which its rows give no point
 //! for, so it had none and no step off its deck was a way out (#6821). The step down was refused `off-surface`.
+//! A second test (#8827) sets a thing down from such a spot.
 //! Needs no Eden facts: `cargo test -p worldd --test stage_restart`.
 
 use std::collections::BTreeMap;
@@ -17,10 +18,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use replica::effects::{Actor, Part};
+use replica::effects::{Actor, Body, Change, Part, TransferRec};
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::{Id, Scope, Version};
 use replica::intents::{Intent, Target};
+use replica::pose::Vec3;
 use replica::rules::json::{self, Value as Json};
 use sim::controller::Stance;
 use worldd::answers::{self, JOIN};
@@ -31,6 +33,8 @@ use world_child::SpawnWorld;
 /// Where the stage stands on the test world's open ground, mm, and where Souls are born, m (`slot_exits`' own).
 const AT: [i64; 2] = [0, -6_000];
 const BORN: &str = "-4,14";
+/// Where a bowl stands on the ground, mm, out of every way.
+const BOWL: [i64; 2] = [-2_500, 13_000];
 /// How many Souls step up.
 const UP: u64 = 3;
 /// The stage's deck as a box, mm: half its width and depth, and its height (Eden's festival stage's, as its facts
@@ -131,6 +135,7 @@ fn facts(entries: &Path) -> String {
     for (from, to) in [
         ("body/humanoid.json", "humanoid.json"),
         ("floors/stage.json", "stage.json"),
+        ("kitchen/bowl.json", "bowl.json"),
     ] {
         std::fs::copy(root.join(from), entries.join(to)).expect("a shipped entry");
     }
@@ -141,18 +146,24 @@ fn facts(entries: &Path) -> String {
     let [x, z] = AT;
     for (key, value) in top.iter_mut() {
         match (key.as_str(), value) {
-            ("kinds", Json::Arr(a)) => a.push(
+            ("kinds", Json::Arr(a)) => a.extend([("stage", 0), ("bowl", 1)].map(|(k, n)| {
                 json::parse(&format!(
-                    r#"{{"ref":"core-stage@1","hash":"{:064x}","name":"core:stage","form":"point","layer":"solid","door":false,"mesh":false,"slots":1}}"#,
-                    0x6995_0000
+                    r#"{{"ref":"core-{k}@1","hash":"{:064x}","name":"core:{k}","form":"point","layer":"solid","door":false,"mesh":false,"slots":1}}"#,
+                    0x6995_0000 + n
                 ))
-                .unwrap(),
-            ),
-            ("things", Json::Arr(a)) => a.push(
-                json::parse(&format!(
-                    r#"{{"id":"stage","def":"core-stage@1","ref":"core-stage@1","parent":null,"pose":[{x},0,{z},0],"world":[{x},0,{z},0],"scale_ppm":1000000,"name":"stage","solids":[[0,0,{DECK_X},{DECK_Z},0,0,{DECK_Y},0,0]]}}"#
-                ))
-                .unwrap(),
+                .unwrap()
+            })),
+            ("things", Json::Arr(a)) => a.extend(
+                [
+                    ("stage", [x, z], format!("[[0,0,{DECK_X},{DECK_Z},0,0,{DECK_Y},0,0]]")),
+                    ("bowl", BOWL, "[[0,0,80,80,0,0,60,0,0]]".to_owned()),
+                ]
+                .map(|(k, [x, z], solids)| {
+                    json::parse(&format!(
+                        r#"{{"id":"{k}","def":"core-{k}@1","ref":"core-{k}@1","parent":null,"pose":[{x},0,{z},0],"world":[{x},0,{z},0],"scale_ppm":1000000,"name":"{k}","solids":{solids}}}"#
+                    ))
+                    .unwrap()
+                }),
             ),
             _ => {}
         }
@@ -202,21 +213,19 @@ fn last_rows(dir: &Path) -> BTreeMap<Id, (Id, Option<u64>, i64, Option<Stance>)>
     out
 }
 
-fn scratch() -> PathBuf {
-    let d = std::env::temp_dir().join(format!("stage-restart-{}", std::process::id()));
+fn scratch(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("stage-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
 }
 
-#[test]
-fn souls_on_a_stage_step_down_after_a_restart() {
-    let d = scratch();
+/// The test world seeded in `d`: its folder, its lineage and its things by name.
+fn seeded(d: &Path) -> (PathBuf, Scope, BTreeMap<String, Id>) {
     let text = facts(&d.join("entries"));
     let path = d.join("facts.json");
     std::fs::write(&path, &text).unwrap();
     let im = import_eden::load(&text).expect("the facts load");
-    let (stage, lineage) = (im.nodes["stage"], im.nodes["world"].scope());
     let dir = d.join("w");
     let seeded = Command::new(env!("CARGO_BIN_EXE_worldd"))
         .args(["seed", "--facts"])
@@ -233,6 +242,98 @@ fn souls_on_a_stage_step_down_after_a_restart() {
         "{}",
         String::from_utf8_lossy(&seeded.stderr)
     );
+    let things = ["stage", "bowl"].map(|k| (k.to_owned(), im.nodes[k]));
+    (dir, im.nodes["world"].scope(), BTreeMap::from(things))
+}
+
+/// Where the log in `dir` last put `node`: what it is in or on, and its place there.
+fn last_put(dir: &Path, node: Id) -> Option<(Id, Vec3)> {
+    let bytes = std::fs::read(dir.join("log")).unwrap();
+    let mut out = None;
+    for r in sim::log::recover(&bytes).unwrap().records {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        for e in Part::read(&r).unwrap().effects {
+            match e.body {
+                Body::Changes(cs) => {
+                    for c in cs {
+                        match c.change {
+                            Change::Reparent { node: n, pose, .. } if n == node => {
+                                out = Some((pose.frame.node, pose.position));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Body::Transfer(TransferRec::Leave { node: n, pose, .. }) if n == node => {
+                    out = Some((pose.frame.node, pose.position));
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// #8827: a Soul standing in a spot of a stage puts down what it holds, within its reach of where it stands. The stage
+/// lists no point for its spots, so the Soul's place is its entry's: the spot is 3.6 m from the stage's own origin,
+/// further than a body reaches. Before, every set-down there was refused `setdown.frame`.
+#[test]
+fn i8827_a_soul_in_a_place_its_thing_lists_no_point_for_sets_a_thing_down() {
+    let d = scratch("i8827");
+    let (dir, lineage, things) = seeded(&d);
+    let (stage, bowl) = (things["stage"], things["bowl"]);
+    let served = serve(&dir);
+    let mut ada = connect(&dir, 1, 0, lineage);
+    ada.act(JOIN, None, BTreeMap::new()).expect("born");
+    let body = *last_rows(&dir).keys().next().expect("a body");
+    let thing = Value::Array(vec![Value::Bytes(b"thing".to_vec()), bowl.to_value()]);
+    ada.act(
+        "eden:pick_up",
+        Some(body),
+        BTreeMap::from([(1, Value::Array(vec![thing]))]),
+    )
+    .expect("the bowl in hand");
+    ada.act("eden:step_up", Some(stage), BTreeMap::new())
+        .expect("up on the stage");
+    let (node, slot, ..) = last_rows(&dir)[&body];
+    assert_eq!(node, stage);
+    let here = BTreeMap::from([(1, Value::Text(name("place:here")))]);
+    let down = ada.act("hands:set-down", Some(bowl), here);
+    println!("#8827 in spot {slot:?}: {down:?}");
+    down.expect("put down from the spot");
+    let (on, p) = last_put(&dir, bowl).expect("it was put somewhere");
+    println!("#8827 the bowl is on {on:?} at {p:?}");
+    assert_ne!(on, body, "out of the hand");
+    // The stage is unturned, so its own axes are the ground's.
+    let entry = std::fs::read_to_string(d.join("entries/stage.json")).unwrap();
+    let entry = json::parse(&entry).unwrap();
+    let spots = entry.get("slots").and_then(Json::obj).expect("its spots");
+    let spot = &spots[usize::try_from(slot.expect("in a spot")).unwrap() - 1].1;
+    let Some([Json::Int(x), _, Json::Int(z)]) = spot.get("at_mm").and_then(Json::arr) else {
+        panic!("the spot's point")
+    };
+    let [ox, oz] = if on == stage { [0, 0] } else { AT };
+    let off = |x: i64, z: i64| {
+        (((p.x / 1000 - ox - x).pow(2) + (p.z / 1000 - oz - z).pow(2)) as f64).sqrt()
+    };
+    let (from_spot, from_origin) = (off(*x as i64, *z as i64), off(0, 0));
+    println!("#8827 {from_spot:.0} mm from the Soul, {from_origin:.0} mm from the stage's origin");
+    assert!(from_spot < 1_600.0, "within reach of the Soul: {from_spot}");
+    assert!(
+        from_origin > 2_000.0,
+        "not by the stage's origin: {from_origin}"
+    );
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn souls_on_a_stage_step_down_after_a_restart() {
+    let d = scratch("restart");
+    let (dir, lineage, things) = seeded(&d);
+    let stage = things["stage"];
     let served = serve(&dir);
     let mut souls: Vec<Client> = (1..=UP).map(|n| connect(&dir, n, 0, lineage)).collect();
     for s in &mut souls {
