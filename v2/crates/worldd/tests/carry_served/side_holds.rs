@@ -379,13 +379,19 @@ async fn side_holds_refuse_a_hand_out_of_reach_a_destination_a_turn_and_a_thing_
         .expect("lifted");
     lifted(&y.dir, carry).await;
     let turn = y.souls[0]
-        .act(
+        .act_detail(
             "carry:turn",
             carry,
             BTreeMap::from([(3, Value::Array(vec![int(0), int(0), int(M)]))]),
         )
         .await;
-    assert_eq!(turn, Err("carry-turn-unproven".to_owned()));
+    let (name, why) = turn.expect_err("a turn of a load held by its side holds");
+    assert_eq!(name, "carry-turn-unproven");
+    // Its next step is one this crew can take: it is always measured to the side holds, never to the ends.
+    assert!(
+        why.ends_with("next: walk it where it goes as it is held, or set it down"),
+        "{why}"
+    );
     y.souls[1]
         .act("carry:set-down", carry, BTreeMap::new())
         .await

@@ -289,9 +289,7 @@ test('a part that is late is asked for again and got; one later than the waits g
   const later = await watch({ seconds: 50, late: (end) => (end === 30_000 ? 3000 : 0) });
   whole(later, 50);
   const tried = later.asks.filter((a) => a.n === n && a.status === 404);
-  // #8096: the third of the five is the origin's pointer, which would say if the generation had ended
-  assert.equal(tried.length + later.looks.length, 5, 'at most five');
-  assert.equal(later.looks.length, 1);
+  assert.equal(tried.length, 5, 'at most five');
   assert.ok(tried.at(-1)!.t - tried[0].t >= 700, `over ${tried.at(-1)!.t - tried[0].t} ms`);
   assert.ok(later.asks.filter((a) => a.t > 40_000 && a.status === 200).length >= 18, 'and direct asks go on after it');
 });
@@ -577,15 +575,16 @@ test('#8096 a change of generation is on time: the origin\'s pointer is asked fo
   assert.ok(first!.origin <= 4, `${first!.origin} requests at the origin`);
   assert.equal(r.view.askFallbacks, 0, 'the safety net stays off');
   // counted on the page
-  assert.ok(r.view.originLooks >= 10 && r.view.originLooks <= 15, `${r.view.originLooks} reads of the origin's pointer`);
+  assert.ok(r.view.originLooks >= 9 && r.view.originLooks <= 10, `${r.view.originLooks} reads of the origin's pointer`);
   assert.equal(r.view.lateTurns, first!.late > 290 ? 1 : 0);
 });
 
-test('#8096 a generation that ends sooner or later than the last: found within 0.6 s, with no more than five requests at the origin', async () => {
+test('#8096 a generation that ends sooner or later than the last: found as it was before, by the edge\'s pointer, with no more than five requests at the origin', async () => {
   const r = await watch({ seconds: 250, generation: 60, counts: [60, 40, 75, 60, 60, 61, 60] }), all = turns(r);
   whole(r, 250);
   assert.ok(all.length >= 6);
-  assert.ok(all.every((t) => t.late <= 600 && t.origin <= 5), all.map((t) => `${t.late} ms, ${t.origin}`).join('; '));
+  // none does while a world runs; the read is for the count alone, so that a part that is only late never waits for the origin
+  assert.ok(all.every((t) => t.late <= 1500 && t.origin <= 5), all.map((t) => `${t.late} ms, ${t.origin}`).join('; '));
   assert.equal(r.view.askFallbacks, 0);
 });
 
@@ -628,16 +627,31 @@ test('#8096 a new generation in a format this page cannot read plays nothing, an
   assert.ok(back && back.t - next.at < 12_000, `${back?.t - next.at} ms after it began`);
 });
 
-test('#8096 an origin that never answers holds nothing up for long: at a change, and away from one', async () => {
-  const change = await watch({ seconds: 340, generation: 60, origin: Infinity }), all = turns(change);
-  whole(change, 340);
-  assert.ok(all.every((t) => t.gap < 2500), `at a change: ${all.map((t) => t.gap).join(', ')} ms between two parts`);
-  assert.ok(change.looks.length >= 10 && all.length >= 10, `${change.looks.length} reads, ${all.length} changes`);
-  // one part in thirty comes 0.7 s late, so that the origin is asked in place of its third ask
-  const away = await watch({ seconds: 110, origin: Infinity, late: (end) => (end % 15_000 === 0 ? 700 : 0) }), apart = gaps(away, SETTLED);
-  whole(away, 110);
-  assert.ok(Math.max(...apart) < 2500, `away from one: ${Math.max(...apart)} ms between two parts`);
-  assert.ok(away.looks.length >= 4, `${away.looks.length} reads`);
+test('#8096 an origin that never answers holds a change up for its second, no more', async () => {
+  const r = await watch({ seconds: 340, generation: 60, origin: Infinity }), all = turns(r);
+  whole(r, 340);
+  assert.ok(all.every((t) => t.gap < 1650), `${all.map((t) => t.gap).join(', ')} ms between two parts`);
+  assert.ok(r.looks.length >= 6 && all.length >= 10, `${r.looks.length} reads, ${all.length} changes`);
+});
+
+test('#8096 parts that are late away from a change never wait for the origin, however slow it is', async () => {
+  // one part in thirty is late, in the part of a first generation before its likely end
+  for (const line of ['steady', 'jitter']) for (const by of [150, 300]) {
+    const run = async (origin: number) => {
+      let k = 3;
+      const chance = () => (k = (k * 16807) % 2147483647) / 2147483647;
+      const r = await watch({ seconds: 110, origin, late: (end) => (end % 15_000 === 0 ? by : 0), ...(line === 'jitter' ? { line: 90, vary: () => (2 * chance() - 1) * 80 } : {}) });
+      whole(r, 110);
+      return r;
+    };
+    const usual = await run(180), most = Math.max(...gaps(usual, SETTLED));
+    assert.ok(most <= by + 850, `${line}, ${by} ms late: ${most} ms between two parts`);
+    for (const origin of [700, Infinity]) {
+      const r = await run(origin);
+      assert.deepEqual(gaps(r, SETTLED), gaps(usual, SETTLED), `${line}, ${by} ms late, the origin ${origin === 700 ? 'takes 0.7 s' : 'silent'}`);
+      assert.equal(r.looks.length, 0);
+    }
+  }
 });
 
 test('#8096 a world\'s first change of generation is on time too, though no pointer has said where it comes', async () => {

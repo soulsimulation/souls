@@ -2060,6 +2060,8 @@ mod named_args;
 mod no_reach;
 #[path = "acts/place_on_another.rs"]
 mod place_on_another;
+#[path = "acts/put_reach.rs"]
+mod put_reach;
 #[path = "acts/reopened.rs"]
 mod reopened;
 #[path = "acts/seat_held.rs"]
