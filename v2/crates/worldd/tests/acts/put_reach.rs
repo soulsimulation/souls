@@ -87,14 +87,14 @@ fn walker_at() -> Vec3 {
     let p = spot(4_000_000);
     Vec3::new(p.x - 800_000, p.y, p.z)
 }
-/// The two walkers, the second 15 m from the place, in a town with a wall 40 mm thick and 2 m long whose middle is `wall`
-/// mm north or south of the place, when there is one.
-fn walkers(wall: Option<i64>) -> Result<Bodies, replica::effects::Refusal> {
+/// The two walkers, the first at `from` and the second 15 m from the place, in a town with a wall 40 mm thick and 2 m long
+/// whose middle is `wall` mm north or south of the place, when there is one.
+fn walkers(wall: Option<i64>, from: Vec3) -> Result<Bodies, replica::effects::Refusal> {
     let (town, ground) = match wall {
         Some(z) => walled(z),
         None => town(),
     };
-    bodies_on(town, ground, [(ground, walker_at()), (ground, at2())])
+    bodies_on(town, ground, [(ground, from), (ground, at2())])
 }
 fn walled(z: i64) -> (Town, Id) {
     let mut facts = parse(&testworld::generate(1, 0).unwrap().text).unwrap();
@@ -133,6 +133,17 @@ enum At {
 /// A world of `put`'s place and its thing `at`, the first walker nearest the place: the world run, that walker's client,
 /// and the world as it was made, which its log is read back on.
 fn put_world(put: &Put, at: At, wall: Option<i64>, tag: &str) -> (Run, Client, Replica) {
+    put_world_from(put, at, wall, walker_at(), tag)
+}
+
+/// [`put_world`] with the first walker at `from`.
+fn put_world_from(
+    put: &Put,
+    at: At,
+    wall: Option<i64>,
+    from: Vec3,
+    tag: &str,
+) -> (Run, Client, Replica) {
     let g = ground();
     let (on, mut moved) = match at {
         At::Off(off) => create(thing(), PLANK, g, spot(put.stand * 1_000 + off)),
@@ -147,7 +158,7 @@ fn put_world(put: &Put, at: At, wall: Option<i64>, tag: &str) -> (Run, Client, R
         if let Change::Create { node, pose, .. } = c
             && *node == w1()
         {
-            pose.position = walker_at();
+            pose.position = from;
         }
     }
     all.extend([
@@ -155,7 +166,9 @@ fn put_world(put: &Put, at: At, wall: Option<i64>, tag: &str) -> (Run, Client, R
         borrowing((on, moved), put.thing, &[]),
     ]);
     let mut cfg = Config::new(LINEAGE, 1);
-    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| walkers(wall)));
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        walkers(wall, from)
+    }));
     cfg.engine = Some((tree_rules(), Vec::new()));
     let made = world_of(zone_place(), all);
     let (run, a, _) = serve_world(tag, made.frozen(), with_these(), cfg, Mem::with(Vec::new()));
@@ -230,11 +243,12 @@ fn i8744_a_thing_too_far_to_put_says_how_far_and_where_to_stand() {
             assert_eq!(
                 words,
                 format!(
-                    "{}: 9000 mm to {} from where it is put, reach {} mm; next: bring it nearer, then stand at \
-                     ({}, {}) mm and ask again",
+                    "{}: 9000 mm to {} from where it is put, reach {} mm less the 300 mm a walk may end short; next: \
+                     bring it within {} mm of there, then stand at ({}, {}) mm and ask again",
                     put.arg,
                     replica::world_model::show(thing()),
                     put.reach,
+                    put.reach - 300,
                     stand.0,
                     stand.1
                 )
@@ -288,7 +302,7 @@ fn i8744_by_a_thin_wall_the_put_works_from_the_point_named() {
         s.spawn(move || {
             let (_, words) = told(40, "i8744-w2");
             assert!(
-                words.ends_with("; next: bring it nearer, then ask again"),
+                words.ends_with("; next: bring it within 2400 mm of there, then ask again"),
                 "{words}"
             );
         });
@@ -319,23 +333,90 @@ fn i8744_a_thing_too_far_off_in_anothers_hand_is_said_to_be_held() {
     );
 }
 
-/// Words only: at exactly the reach the put is done and a micrometre past it refused, as before; one in the hand is
-/// never measured.
+/// One put asked by a Soul that stands `behind` mm from the stand point, on the side away from the thing, with the
+/// thing `off` µm from the stand point, on the other: done with the thing in the place, or refused before anybody
+/// walks.
+fn edge(put: &Put, behind: i64, off: i64, done: bool, tag: &str) {
+    let from = spot((put.stand - behind) * 1_000);
+    let (run, mut a, made) = put_world_from(put, At::Off(off), None, from, tag);
+    let (got, words) = ask(&mut a, put);
+    let now = run.replay_on(made);
+    let case = format!(
+        "{} {behind} mm behind, thing {off} µm off: {words}",
+        put.verb
+    );
+    if done {
+        assert_eq!(got, Ok(()), "{case}");
+        assert_eq!(parent(&now, thing()).0, Some(place()), "{case}");
+    } else {
+        assert_eq!(got, Err("out-of-reach".to_owned()), "{case}");
+        assert!(
+            words.contains(&format!(
+                "{} mm to {} from where it is put, reach {} mm less the 300 mm a walk may end short; next: bring it \
+                 within {} mm of there, then ",
+                (off + 999) / 1_000,
+                replica::world_model::show(thing()),
+                put.reach,
+                put.reach - 300
+            )),
+            "{case}"
+        );
+        assert_eq!(parent(&now, thing()).0, Some(ground()), "{case}");
+        let t = now.tree();
+        let me = t.node(t.handle(w1()).unwrap()).unwrap();
+        assert_eq!(me.place().unwrap().position, from, "{case}: nobody walked");
+    }
+    run.stop();
+}
+
+/// #8799: the edge of the reach. Asked on the stand point, a thing at exactly the reach is put, as before, and a
+/// micrometre past it refused. Asked 250 mm behind it, where the Soul has arrived and does not walk, the thing is put
+/// when it is in reach from there, and else refused at once: before, a thing 20 or 150 mm inside the reach was begun and
+/// then refused `not-held` at each ask. What the refusal names works: brought that near, the thing is put from there.
 #[test]
-fn i8744_what_is_refused_out_of_reach_is_as_before() {
+fn i8799_at_the_edge_of_the_reach_a_put_that_is_begun_is_done() {
+    std::thread::scope(|s| {
+        for (k, put) in PUTS.iter().enumerate() {
+            let reach = put.reach * 1_000;
+            for (n, (off, done)) in [(reach, true), (reach + 1, false)].into_iter().enumerate() {
+                s.spawn(move || edge(put, 0, off, done, &format!("i8799-on{k}{n}")));
+            }
+        }
+        // The raft's stand point is on clear ground on every side.
+        let put = &PUTS[1];
+        let reach = put.reach * 1_000;
+        for (n, (off, done)) in [
+            (reach - 300_000, true),
+            (reach - 250_000, true),
+            (reach - 249_999, false),
+            (reach - 150_000, false),
+            (reach - 20_000, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            s.spawn(move || edge(put, 250, off, done, &format!("i8799-by{n}")));
+        }
+    });
+}
+
+/// At exactly the reach less what a walk may end short the put a Soul walks to is done, and a micrometre past it
+/// refused (#8799: it is never begun when where the walk ends may be out of reach); one in the hand is never measured.
+#[test]
+fn i8744_what_is_refused_out_of_reach_is_told_before_the_walk() {
     each(
         "same",
         |put| {
-            let reach = put.reach * 1_000;
-            [At::Off(reach), At::Hand(w1()), At::Off(reach + 1)]
+            let sure = (put.reach - 300) * 1_000;
+            [At::Off(sure), At::Hand(w1()), At::Off(sure + 1)]
         },
         |put, at, tag| {
             let (run, mut a, _) = put_world(put, at, None, tag);
             let (got, words) = ask(&mut a, put);
-            if at == At::Off(put.reach * 1_000 + 1) {
+            if at == At::Off((put.reach - 300) * 1_000 + 1) {
                 assert_eq!(got, Err("out-of-reach".to_owned()));
                 assert!(
-                    words.contains(&format!("{} mm to ", put.reach + 1)),
+                    words.contains(&format!("{} mm to ", put.reach - 299)),
                     "{words}"
                 );
             } else {

@@ -367,7 +367,7 @@ fn a2_a_soul_parks_and_takes_out_a_bicycle_through_edens_own_rack() {
 }
 
 /// #7235: a bicycle named for `park` (`bike=<id>`) standing loose on the same ground as the Soul but nearly 10 m from
-/// the rack is refused at the put by name (`not-held`): the put measures beside from where the body stands at the
+/// the rack is refused at the put by name (`out-of-reach`): the put measures beside from where the body stands at the
 /// stand's front, never anywhere on the same ground. It stays where it stands: nothing is put into a stand from afar.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
@@ -401,7 +401,7 @@ fn i7235_a_named_bicycle_far_from_the_rack_is_not_parked() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_file(&path);
     assert!(
-        park.as_ref().is_err_and(|e| e.contains("not-held")),
+        park.as_ref().is_err_and(|e| e.contains("out-of-reach")),
         "refused at the put, by name: {park:?}"
     );
     assert!(moves.is_empty(), "never moved into a stand from afar");

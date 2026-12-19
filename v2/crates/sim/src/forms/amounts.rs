@@ -24,7 +24,7 @@
 //! - **Take and put** are B4's transfer ([`crate::slots::transfer`], called, not edited): T1's leave and arrive under
 //!   one transfer id, into a free hand of the body or a slot of the node. A put moves a thing the body holds, or one
 //!   standing loose on what the body stands on (wheeled or pushed in, C12) within the form's reach of where the body
-//!   stands at the put (#7235: the world's [`crate::host::Geometry::within_reach`]; `not-held` beyond it).
+//!   stands at the put (#7235: the world's [`crate::host::Geometry::within_reach`]; `out-of-reach` beyond it, #8799).
 //! - **Make** creates a thing of a kind into a free hand of the body or a slot of the node, written by its parent's
 //!   entry; a place that is not free is refused (`hands-full`, `slot-occupied`). It writes nothing about how long the
 //!   thing lasts: that is its kind's data (F10). The fields its `create` sets (#4104) are read against the made kind's
@@ -1128,9 +1128,10 @@ impl Cx<'_> {
                     Some(f) if loose(f) => {
                         if (self.within_reach)(thing) == Some(false) {
                             return refuse(
-                                "not-held",
+                                "out-of-reach",
                                 format!(
-                                    "{} is not within reach of {}",
+                                    "{} is not within reach of {} where it is put; next: bring it nearer to there, then \
+                                     ask again",
                                     show(thing),
                                     show(self.body)
                                 ),

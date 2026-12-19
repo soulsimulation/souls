@@ -3520,17 +3520,17 @@ fn i8744_a_thing_too_far_to_put_names_a_stand_point_only_when_there_is_one() {
     let thing = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
     let said = |stand| too_far_to_put("bike", thing, (13_800_000, 2_400_000), stand);
     let measured = format!(
-        "bike: 13800 mm to {} from where it is put, reach 2400 mm",
+        "bike: 13800 mm to {} from where it is put, reach 2400 mm less the 300 mm a walk may end short",
         replica::world_model::show(thing)
     );
     for (stand, next) in [
         (
             Ok([-54_000_000, 41_200_000]),
-            "; next: bring it nearer, then stand at (-54000, 41200) mm and ask again",
+            "; next: bring it within 2100 mm of there, then stand at (-54000, 41200) mm and ask again",
         ),
         (
             Err(Some(NoStand::InSlot)),
-            "; next: rise, bring it nearer, then ask again",
+            "; next: rise, bring it within 2100 mm of there, then ask again",
         ),
         (
             Err(Some(NoStand::NoPlace)),
@@ -3540,10 +3540,56 @@ fn i8744_a_thing_too_far_to_put_names_a_stand_point_only_when_there_is_one() {
             Err(Some(NoStand::NotJoined)),
             "; where it is put is not joined on foot to where the body stands",
         ),
-        (Err(None), "; next: bring it nearer, then ask again"),
+        (
+            Err(None),
+            "; next: bring it within 2100 mm of there, then ask again",
+        ),
     ] {
         assert_eq!(said(stand), format!("{measured}{next}"));
     }
+}
+
+/// #8799: a put is sure when the thing is in reach from every place the body's walk may end, 300 mm round the stand point;
+/// for a body that stands that near already, which does not walk, when it is in reach from the stand point and from
+/// where the body stands. Both sides of each edge, in µm; never further than the reach.
+#[test]
+fn i8799_a_put_is_sure_only_from_where_the_body_will_stand() {
+    let bike = content_entry("vehicles/bicycle");
+    let reach = 2_400_000;
+    let stand = Vec3::new(0, 0, 0);
+    let at = |x| Vec3::new(x, 0, 0);
+    let sure = |thing: i64, here| unsure_put(&bike, stand, at(thing), here, 0).is_none();
+    for (here, last, why) in [
+        (None, reach - 300_000, "in a slot, or not known"),
+        (Some(at(-5_000_000)), reach - 300_000, "walks to it"),
+        (Some(at(5_000_000)), reach - 300_000, "walks to it"),
+        (Some(at(-300_001)), reach - 300_000, "just too far to stay"),
+        (
+            Some(at(-300_000)),
+            reach - 300_000,
+            "stays, at its furthest",
+        ),
+        (Some(at(-250_000)), reach - 250_000, "stays, behind it"),
+        (Some(stand), reach, "on it"),
+        (
+            Some(at(250_000)),
+            reach,
+            "nearer the thing, and no further than before",
+        ),
+        (
+            Some(Vec3::new(0, 2_800_000, 0)),
+            reach - 300_000,
+            "on the floor above",
+        ),
+    ] {
+        assert!(sure(last, here), "{why}: {last}");
+        assert!(!sure(last + 1, here), "{why}: {last} + 1");
+    }
+    assert_eq!(
+        unsure_put(&bike, stand, at(reach), None, 0),
+        Some((i128::from(reach), i128::from(reach))),
+        "as measured from the stand point"
+    );
 }
 
 /// #7417: a Soul seated by a form whose links run from its Soul (`"from": "soul"`), here the story circle's member

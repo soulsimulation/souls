@@ -2662,7 +2662,12 @@ impl Runner {
             // that found no way, a walk that stopped short, a thing moved meanwhile. Nothing is taken from afar.
             Step::Hand => {
                 if host.within_reach(self.node) == Some(false) {
-                    return self.end(host, name("out-of-reach"));
+                    let words = format!(
+                        "{} is not within reach of where the body stands; next: stand nearer to it, or bring it nearer to \
+                         where the form is done, then ask again",
+                        replica::world_model::show(self.node)
+                    );
+                    return self.end_saying(host, name("out-of-reach"), words);
                 }
                 if self.hand == Some(self.at) {
                     self.effect_now();

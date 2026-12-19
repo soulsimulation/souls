@@ -343,6 +343,111 @@ fn place_stand(entry: &Json, slot: &str) -> Option<[i64; 3]> {
     }
 }
 
+/// Whether form `f` walks to the place its slot argument `key` names.
+fn walks_to(f: &Json, key: &str) -> bool {
+    f.get("steps")
+        .and_then(Json::arr)
+        .unwrap_or(&[])
+        .iter()
+        .any(|s| {
+            s.get("step").and_then(Json::str) == Some("walk_to")
+                && s.get("point")
+                    .and_then(|p| p.get("arg"))
+                    .and_then(Json::str)
+                    == Some(key)
+        })
+}
+
+/// The things a put of form `f` of `node` into slot argument `key`, on thing `on`, needs within reach of the body where
+/// it is made (#8799), that `body` does not carry: the thing put there, and on another thing also the act's own, which a
+/// hand step with no move measures. One that a closed container keeps from `body`'s Soul is left out: how far it is
+/// would tell where it is.
+fn put_needs(
+    tree: &Tree,
+    kinds: &Json,
+    f: &Json,
+    key: &str,
+    (node, on): (Id, Option<Id>),
+    body: Id,
+    all: &skills::form_runner::Args,
+) -> Vec<Id> {
+    let by_hand = f
+        .get("steps")
+        .and_then(Json::arr)
+        .unwrap_or(&[])
+        .iter()
+        .any(|s| {
+            matches!(s.get("step").and_then(Json::str), Some("take" | "put"))
+                && s.get("move").is_none()
+        });
+    let own = (on != Some(node) && by_hand).then_some(node);
+    let carried_by_it = |t: Id| {
+        let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
+        std::iter::successors(Some(t), up).any(|id| id == body)
+    };
+    let mut needs: Vec<Id> = put_there(f, key, node, all)
+        .into_iter()
+        .chain(own)
+        .collect();
+    needs.dedup();
+    needs.retain(|t| !carried_by_it(*t));
+    if !needs.is_empty() {
+        let closed = crate::closed::Closed::of(kinds.obj().unwrap_or(&[]));
+        let soul = soul_of(tree, body);
+        needs.retain(|t| !closed.keeps_places_from(tree, *t, soul));
+    }
+    needs
+}
+
+/// What [`reach_measured`] gives for a thing of entry `e` at `at` put from stand point `from`, when the put might be
+/// refused where the body's walk ends (#8799): a walk may end [`skills::route::AT_GOAL`] short of its point, so the thing
+/// must be that much nearer than the reach; a body that stands so near the point already (`here`) does not walk, and
+/// the thing need only be within its reach from there too. None when the put is sure.
+fn unsure_put(
+    e: &Json,
+    from: Vec3,
+    at: Vec3,
+    here: Option<Vec3>,
+    more: i64,
+) -> Option<(i128, i128)> {
+    let short = i128::from(skills::route::AT_GOAL);
+    let (gap, reach) = reach_measured(e, from, at, more);
+    if gap + short <= reach {
+        return None;
+    }
+    let there = here.is_some_and(|h| {
+        let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+        d(h.x, from.x) + d(h.z, from.z) <= short * short
+            && i128::from(h.y - from.y).abs() <= short
+            && reach_between(e, h, at, more)
+    });
+    (gap > reach || !there).then_some((gap, reach))
+}
+
+/// The first of `needs` ([`put_needs`]) that a put made from `from` might not reach ([`unsure_put`]), as measured.
+fn out_of_put(
+    tree: &Tree,
+    kinds: &Json,
+    needs: &[Id],
+    from: Vec3,
+    here: Option<Vec3>,
+    more: i64,
+) -> Option<(Id, (i128, i128))> {
+    needs.iter().find_map(|t| {
+        let n = tree.node(tree.handle(*t)?)?;
+        let e = entry_in(kinds, tree, &n)?;
+        Some((*t, unsure_put(&e, from, world_at(tree, *t)?, here, more)?))
+    })
+}
+
+/// The name of slot `slot` of `entry`, and the stand point it names (else its own name) with [`place_stand`]'s point.
+fn stand_of(entry: &Json, slot: u64) -> Option<(&str, &str, [i64; 3])> {
+    let i = usize::try_from(slot).ok()?.checked_sub(1)?;
+    let (name, d) = entry.get("slots")?.obj()?.get(i)?;
+    let stand = d.get("stand").and_then(Json::str).unwrap_or(name);
+    Some((name, stand, place_stand(entry, name)?))
+}
+
 /// Where slot argument `take` of a form is chosen from (its `select`'s `in`), when it is chosen from free slots.
 fn free_slots_in(take: &Json) -> Option<&str> {
     let select = take.get("select")?;
@@ -3722,23 +3827,48 @@ fn too_far_to_put(
     stand: Result<[i64; 2], Option<sim::moves::NoStand>>,
 ) -> String {
     use sim::moves::NoStand;
+    let (short, sure) = short_and_sure(reach);
     let next = match stand {
         Ok([x, z]) => format!(
-            "; next: bring it nearer, then stand at ({}, {}) mm and ask again",
+            "; next: bring it within {sure} mm of there, then stand at ({}, {}) mm and ask again",
             x / 1000,
             z / 1000
         ),
-        Err(Some(NoStand::InSlot)) => "; next: rise, bring it nearer, then ask again".to_owned(),
+        Err(Some(NoStand::InSlot)) => {
+            format!("; next: rise, bring it within {sure} mm of there, then ask again")
+        }
         Err(Some(NoStand::NoPlace)) => "; no place a body may stand is there".to_owned(),
         Err(Some(NoStand::NotJoined)) => {
             "; where it is put is not joined on foot to where the body stands".to_owned()
         }
-        Err(None) => "; next: bring it nearer, then ask again".to_owned(),
+        Err(None) => format!("; next: bring it within {sure} mm of there, then ask again"),
     };
     format!(
-        "{key}: {} mm to {} from where it is put, reach {} mm{next}",
+        "{key}: {} mm to {} from where it is put, reach {} mm less the {short} mm a walk may end short{next}",
         (gap + 999) / 1000,
         replica::world_model::show(thing),
+        reach / 1000
+    )
+}
+
+/// How far short of its point a walk may end, and how near a thing must be to the stand point for a put of `reach` (µm)
+/// to be sure from there, both mm (#8799).
+fn short_and_sure(reach: i128) -> (i128, i128) {
+    let short = i128::from(skills::route::AT_GOAL);
+    (short / 1000, (reach - short).max(0) / 1000)
+}
+
+/// [`too_far_to_put`] for a place on another thing, `on`, the first the act's selector ranks, none being near enough
+/// to `thing` (#8799).
+fn place_too_far(key: &str, thing: Id, on: Id, (gap, reach): (i128, i128)) -> String {
+    let (short, sure) = short_and_sure(reach);
+    let show = replica::world_model::show;
+    format!(
+        "{key}: {} mm to {} from where a body puts things on {}, reach {} mm less the {short} mm a walk may end short; \
+         next: bring the two nearer, until that is {sure} mm or less, then ask again",
+        (gap + 999) / 1000,
+        show(thing),
+        show(on),
         reach / 1000
     )
 }
@@ -5499,6 +5629,13 @@ impl Acts {
                 .as_deref()
                 .and_then(|b| b.runner.controller.body(body))
                 .and_then(|b| carried(tree, Some(b.pose.frame.node), b.pose.position));
+            // Where it stands now, when it is in no slot: one in a slot rises first (#8799).
+            let here = body_at.filter(|_| {
+                bodies
+                    .as_deref()
+                    .and_then(|b| b.runner.controller.body(body))
+                    .is_some_and(|b| b.pose.frame.slot.is_none())
+            });
             // How much further than a standard body it reaches (#6521), as the run's own hand contact counts it.
             let more = bodies
                 .as_deref()
@@ -5530,6 +5667,9 @@ impl Acts {
             }
             // A thing's place on another thing the caller left out (#8745), after the things: a missing thing is told
             // before its place. None free is told as nothing selected is.
+            // A put of a thing the body does not carry walks to the place's stand point, from where its reach was measured:
+            // the argument, the thing it is on, the stand point's name and its point from that thing (#8799).
+            let mut to_stand: Option<(String, Id, Name, Vec3)> = None;
             if none_selected.is_none()
                 && let Some(f) = entry.get("forms").and_then(|f| f.get(form))
             {
@@ -5546,19 +5686,71 @@ impl Acts {
                         continue;
                     }
                     let thing = put_there(f, key, *node, &all);
-                    match other_place(
-                        tree,
-                        &self.kinds,
-                        &near,
-                        take,
-                        *node,
-                        body,
-                        body_at,
-                        &is_body,
-                        &|on, s| refused_there(tree, bodies.as_deref(), thing, on, s),
-                        key,
-                    ) {
+                    let pick = |refuses: &dyn Fn(Id, u64) -> bool| {
+                        other_place(
+                            tree,
+                            &self.kinds,
+                            &near,
+                            take,
+                            *node,
+                            body,
+                            body_at,
+                            &is_body,
+                            refuses,
+                            key,
+                        )
+                    };
+                    let refuses =
+                        |on: Id, s: u64| refused_there(tree, bodies.as_deref(), thing, on, s);
+                    let needs = if walks_to(f, key) {
+                        put_needs(tree, &self.kinds, f, key, (*node, None), body, &all)
+                    } else {
+                        Vec::new()
+                    };
+                    let stand = |on: Id, s: u64| {
+                        let n = tree.node(tree.handle(on)?)?;
+                        let e = entry_in(&self.kinds, tree, &n)?;
+                        let (_, name, p) = stand_of(&e, s)?;
+                        Some((Name::new(name)?, p))
+                    };
+                    let too_far = |on: Id, s: u64| {
+                        let from = carried_mm(tree, on, stand(on, s)?.1)?;
+                        out_of_put(tree, &self.kinds, &needs, from, here, more)
+                    };
+                    // The first place the put is sure from; with none, the first there is, to say how far it is (#8799).
+                    let mut found = if needs.is_empty() {
+                        pick(&refuses)
+                    } else {
+                        pick(&|on, s| refuses(on, s) || too_far(on, s).is_some())
+                    };
+                    if !needs.is_empty() && matches!(found, Ok(Err(_))) {
+                        found = pick(&refuses);
+                    }
+                    match found {
                         Ok(Ok((on, s))) => {
+                            if let Some((t, measured)) = too_far(on, s) {
+                                other = Some(refusal(
+                                    "out-of-reach",
+                                    place_too_far(key, t, on, measured),
+                                ));
+                                break;
+                            }
+                            if !needs.is_empty()
+                                && let Some((name, [x, y, z])) = stand(on, s)
+                                && let Some(at) = tree
+                                    .handle(on)
+                                    .and_then(|h| tree.node(h))
+                                    .map(|n| {
+                                        n.place().map_or(replica::pose::Quat::IDENTITY, |p| {
+                                            p.orientation
+                                        })
+                                    })
+                                    .and_then(|q| {
+                                        q.rotate(Vec3::new(x * 1000, y * 1000, z * 1000)).ok()
+                                    })
+                            {
+                                to_stand = Some((key.clone(), on, name, at));
+                            }
                             all.insert(key.clone(), skills::form_runner::Arg::Slot(on, s));
                             picked = true;
                         }
@@ -5620,7 +5812,39 @@ impl Acts {
                     let anchor = slot_anchor(tree, take, *node, body_at);
                     let thing = put_there(f, key, *node, &all);
                     let refuses = |s: u64| refused_there(tree, bodies.as_deref(), thing, *node, s);
-                    match free_place_of(tree, *node, entry, take, anchor, &refuses) {
+                    // The first place the put is sure from (#8799); with none, the first there is: told below.
+                    let needs =
+                        put_needs(tree, &self.kinds, f, key, (*node, Some(*node)), body, &all);
+                    let too_far = |s: u64| {
+                        stand_of(entry, s)
+                            .and_then(|(_, _, p)| carried_mm(tree, *node, p))
+                            .and_then(|from| {
+                                out_of_put(tree, &self.kinds, &needs, from, here, more)
+                            })
+                            .is_some()
+                    };
+                    let pick = |refuses: &dyn Fn(u64) -> bool| {
+                        free_place_of(tree, *node, entry, take, anchor, refuses)
+                    };
+                    let mut found = if needs.is_empty() {
+                        pick(&refuses)
+                    } else {
+                        pick(&|s| refuses(s) || too_far(s))
+                    };
+                    if !needs.is_empty() && found.is_err() {
+                        found = pick(&refuses);
+                    }
+                    // A thing the caller named is measured as a chosen one is, for a place the world chooses.
+                    for t in needs {
+                        if !selected.iter().any(|(_, c)| *c == t)
+                            && let Some((k, _)) = all.iter().find(
+                                |(_, a)| matches!(a, skills::form_runner::Arg::Node(n) if *n == t),
+                            )
+                        {
+                            selected.push((k.clone(), t));
+                        }
+                    }
+                    match found {
                         Ok(name) => {
                             all.insert(key.clone(), skills::form_runner::Arg::Name(name));
                             picked = true;
@@ -5656,10 +5880,14 @@ impl Acts {
                     let measured = n
                         .and_then(|n| entry_in(&self.kinds, tree, &n))
                         .zip(put_at.zip(world_at(tree, *t)))
-                        .map(|(e, (from, at))| reach_measured(&e, from, at, more));
-                    if measured.is_some_and(|(gap, reach)| gap <= reach) {
+                        .map(|(e, (from, at))| {
+                            let (gap, reach) = reach_measured(&e, from, at, more);
+                            (gap, reach, unsure_put(&e, from, at, here, more).is_none())
+                        });
+                    if measured.is_some_and(|(_, _, sure)| sure) {
                         return None;
                     }
+                    let measured = measured.map(|(gap, reach, _)| (gap, reach));
                     // The stand point the place names (`stand`), by its name in the entry.
                     let stand = put_slot(f, key, &all)
                         .and_then(|s| entry.get("slots")?.get(s)?.get("stand")?.str())
@@ -5890,6 +6118,16 @@ impl Acts {
                     sim::reach::approach_argument(&mut steps, t);
                 }
                 sim::forms::Forms::to_role_place(w, body, *node, &entry, form, &mut steps);
+                if let Some((key, thing, stand, from)) = &to_stand {
+                    for s in &mut steps {
+                        if let skills::form_runner::Step::WalkTo { point, at, on: Some(on), approach: false, .. } = s
+                            && *on == *thing
+                            && point.as_str() == key
+                        {
+                            (*point, *at) = (stand.clone(), *from);
+                        }
+                    }
+                }
                 let mut effects = skills::form_runner::bind_effects_args(&entry, form, &all)?;
                 // #8375: a put or take walks to the stand point that reaches its place, the one the check above found.
                 let build = w.controller.build(body).unwrap_or(sim::slots::STANDARD_BUILD);
