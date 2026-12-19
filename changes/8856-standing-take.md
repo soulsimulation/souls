@@ -1,0 +1,4 @@
+---
+type: fix
+---
+When someone standing takes a small thing from a table or sets it down, the hand and the other arm no longer jump when the reach begins, ends, or is cut short by a walk or another move.
