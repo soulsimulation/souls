@@ -741,12 +741,14 @@ fn i8745_a_place_that_does_not_take_the_thing_is_passed_over() {
             )),
         ),
     ];
-    for (n, (form, things, full, then)) in cases.into_iter().enumerate() {
+    for (n, (form, mut things, full, then)) in cases.into_iter().enumerate() {
         let on = match (form, &things[0]) {
             ("stow", (_, Change::Create { node, .. })) => *node,
             _ => tag,
         };
-        let made = laid_out(false, full, things);
+        // What is on the tray is made after the tray.
+        things.extend(full.iter().map(|(t, k, on, s)| inside(*t, k, *on, *s)));
+        let made = laid_out(false, &[], things);
         let mut w = Laid::from(made, Mem::with(Vec::new()));
         let got = take_then(&mut w, w1(), tag, &format!("test:{form}"), on, none());
         let r = w.now();
