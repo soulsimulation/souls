@@ -147,6 +147,12 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    `souls:moved`, `souls:changed` and `souls:removed`; an undo `souls:undone` and a redo `souls:redone`. With the actor
    `[2, creator]` they are the rows God Mode's edit log reads (`apps/web/src/v2-engine/edit-log.ts`), only the days
    and split hours whose counts (rule 10) count one of them.
+   A thing that changes holder has a row under itself (#8801, `part_rows`), read from the change, since a set-down's
+   record names no event and a crew's events are at the crew: `souls:taken` (into its actor's hand), `souls:given`
+   (into another's), `souls:lifted` (by a crew), `souls:set-down`, `souls:put` (into a place of a thing) or
+   `souls:made` (by a Soul or a creator). A crew's carry has one row for each carrier, at one time. A take's row
+   stands in place of its `souls:effect` row. No row says where a thing came from, and there is none for a thing that
+   is private, or in a private thing or a closed container, once moved, as the world stood then.
 10. **The coarse levels** count those events by kind: per ten minutes for a day (144 slots) and per day for a year of
     365 world days. A day's timeline is drawn from its counts; scrubbing reads them while the handle moves and seeks
     on release (V9).
