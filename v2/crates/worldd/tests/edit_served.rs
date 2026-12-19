@@ -1829,9 +1829,12 @@ async fn i8726_a_bench_moved_undone_and_redone_is_sat_on_where_it_stands() {
     let mut sequence = 0;
     let mut go = async |ws: &mut Ws, what: &str, asked: Asked| {
         sequence += 1;
-        let got = send(ws, asked_intent(&w, creator, sequence, version.get(), &asked))
-            .await
-            .0;
+        let got = send(
+            ws,
+            asked_intent(&w, creator, sequence, version.get(), &asked),
+        )
+        .await
+        .0;
         assert_eq!(got.kind, 1, "{what}: {got:?}");
         version.set(got.version);
         got
