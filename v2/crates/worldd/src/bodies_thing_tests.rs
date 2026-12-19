@@ -373,38 +373,33 @@ fn a_walk_to_a_body_a_thing_at_rest_or_a_place_is_sent_where_it_was_before() {
     );
 }
 
-/// `effects` on the world `live`, as the tree after them.
+/// The world `live` after `entries`, each by the node whose entry it is.
 fn after(
     live: import_eden::Import,
-    ground: Id,
-    changes: Vec<replica::effects::Change>,
+    entries: impl FnOnce(&replica::effects::Header) -> Vec<(Id, replica::effects::Body)>,
 ) -> replica::apply::Replica {
-    use replica::effects::{Body, Cause, ChangeRec, Effect, Envelope, Rest};
+    use replica::effects::{Cause, Effect, Envelope, Rest};
     let header = import_eden::header(live.nodes["world"], &live.rules).unwrap();
+    let entries = entries(&header);
     let version = live.tree.next();
     let mut now = replica::apply::Replica::restored(header, live.tree, version);
-    let effect = Effect {
-        envelope: Envelope {
-            sequence: now.version(),
-            at: 0,
-            cause: Cause::World,
-            actor: Actor::World,
-            audience: Audience::Everyone,
-            node: ground,
-        },
-        body: Body::Changes(
-            changes
-                .into_iter()
-                .map(|change| ChangeRec {
-                    change,
-                    rest: Rest::new(),
-                })
-                .collect(),
-        ),
-        events: None,
-        rest: Rest::new(),
-    };
-    sim::commit::write(&mut now, &[effect]).expect("written");
+    let effects: Vec<Effect> = (now.version()..)
+        .zip(entries)
+        .map(|(sequence, (node, body))| Effect {
+            envelope: Envelope {
+                sequence,
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node,
+            },
+            body,
+            events: None,
+            rest: Rest::new(),
+        })
+        .collect();
+    sim::commit::write(&mut now, &effects).expect("written");
     now
 }
 
@@ -425,33 +420,43 @@ fn until_ended(b: &mut Bodies, world: &Tree, ticks: i64) -> Option<(Id, Result<(
 /// container; the same walk with the thing left where it was ends done, with a distance.
 #[test]
 fn a_thing_put_into_a_closed_container_in_the_middle_of_a_walk_ends_it_without_a_word_of_where() {
+    use replica::effects::{Body, TransferRec};
     let facing = |b: &Bodies, who: Id| b.runner.controller.body(who).unwrap().pose.orientation;
     for hidden in [false, true] {
         let (mut b, live, closed) = bench();
         b.closed = Arc::new(closed);
         let n = |name: &str| live.nodes[name];
-        let (walker, moved, boxed, ground) = (n("walker"), n("moved"), n("box"), n("ground"));
+        let (walker, moved, boxed) = (n("walker"), n("moved"), n("box"));
         let before = import_eden::load(&facts(true)).unwrap().tree;
-        let into = replica::effects::Change::Reparent {
-            node: moved,
-            from: Frame {
-                node: ground,
-                slot: None,
-            },
-            pose: Pose {
-                frame: Frame {
-                    node: boxed,
-                    slot: None,
+        let transfer = Id::new(Scope([0x88; 16]), 13).unwrap();
+        let now = after(live, |header| {
+            let leave = TransferRec::Leave {
+                transfer,
+                node: moved,
+                lineage: header.lineage,
+                zone: header.zone,
+                pose: Pose {
+                    frame: Frame {
+                        node: boxed,
+                        slot: None,
+                    },
+                    position: Vec3::ZERO,
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: boxed,
+                        height: 0,
+                    },
                 },
-                position: Vec3::ZERO,
-                orientation: Quat::IDENTITY,
-                support: Support::Surface {
-                    surface: boxed,
-                    height: 0,
-                },
-            },
-        };
-        let now = after(live, ground, vec![into]);
+            };
+            let arrive = TransferRec::Arrive {
+                transfer,
+                carried: Vec::new(),
+            };
+            vec![
+                (moved, Body::Transfer(leave)),
+                (boxed, Body::Transfer(arrive)),
+            ]
+        });
         let id = Id::new(Scope([0x88; 16]), 12).unwrap();
         let asked = Asked {
             body: walker,
@@ -502,32 +507,34 @@ fn a_thing_put_into_a_closed_container_in_the_middle_of_a_walk_ends_it_without_a
 /// leaves the owner out hides it from the owner too.
 #[test]
 fn the_owner_of_a_closed_container_walks_to_what_is_in_it_and_nobody_else_does() {
-    use replica::effects::Change;
+    use replica::effects::{Body, Change, ChangeRec, Rest};
     use replica::world_model::End;
     let (mut b, live, _) = bench();
     let n = |name: &str| live.nodes[name];
     let (walker, holder, inside) = (n("walker"), n("holder"), n("inside"));
-    let (boxed, ground) = (n("box"), n("ground"));
+    let boxed = n("box");
     let (soul, link) = (
         Id::new(Scope([0xc1; 16]), 1).unwrap(),
         Id::new(live.nodes["world"].scope(), 3_000_000_001).unwrap(),
     );
-    let owns = |link, ty: &str, ends| Change::Link {
-        link,
-        ty: Name::new(ty).unwrap(),
-        ends,
-        owner: End::First,
-        audience: Audience::Everyone,
+    let to_soul = |link, ty: &str, from: Id| {
+        let change = Change::Link {
+            link,
+            ty: Name::new(ty).unwrap(),
+            ends: [from, soul],
+            owner: End::First,
+            audience: Audience::Everyone,
+        };
+        let rest = Rest::new();
+        (from, Body::Changes(vec![ChangeRec { change, rest }]))
     };
     let body_of = Id::new(link.scope(), 3_000_000_002).unwrap();
-    let now = after(
-        live,
-        ground,
+    let now = after(live, |_| {
         vec![
-            owns(link, "souls:owns", [boxed, soul]),
-            owns(body_of, "souls:body-of", [walker, soul]),
-        ],
-    );
+            to_soul(link, "souls:owns", boxed),
+            to_soul(body_of, "souls:body-of", walker),
+        ]
+    });
     let of = |rule: &str| {
         let entry = format!(r#"{{"closed": {{"audience": {{"rule": "{rule}"}}, "fields": []}}}}"#);
         crate::closed::Closed::of(&[("eden:box".to_owned(), json::parse(&entry).unwrap())])
