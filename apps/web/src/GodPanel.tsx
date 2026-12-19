@@ -366,7 +366,7 @@ export function GodPanel({ flagMode, onFlagMode, entitiesAt, soulName }: { flagM
     {ghostBar}
     {build && v2 && !god.open && <Suspense fallback={null}><BuildBar creator={v2} start={build} onClose={endBuild} /></Suspense>}
       {god.open && <OwnerGod key="god-mode" banner={banner} connectUrl={connectUrl} grant={status.creatorGrant ?? null} paired={agentsPaired} tools={tools} ownTools={!!v2} prayers={<PrayersWaiting source={prayerSource} />} more={more}
-        edits={v2 ? <Suspense fallback={null}><EditLog grant={status.creatorGrant ?? null} /></Suspense> : null}
+        edits={v2 ? <Suspense fallback={null}><EditLog grant={status.creatorGrant ?? null} kept={async (from) => (await v2).kept(from)} /></Suspense> : null}
         forsake={v2 ? <Suspense fallback={null}><V2ForsakeWorld name={name} /></Suspense> : <ForsakeWorld name={name} />} />}
   </>;
 }

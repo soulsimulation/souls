@@ -159,8 +159,8 @@ impl Told {
                 }
                 let was = before.nodes.get(&node);
                 let (kind, parent) = match (now(node), was) {
-                    (Some(n), _) => (n.kind(), n.parent()),
-                    (None, Some(w)) => (&w.kind, w.parent),
+                    (Some(n), _) => (n.kind().clone(), n.parent()),
+                    (None, Some(w)) => (w.kind.clone(), w.parent),
                     (None, None) => continue,
                 };
                 if did == Did::Placed && parent.is_some_and(|p| made.contains(&p)) {
@@ -177,8 +177,8 @@ impl Told {
                 told.things.push(Thing {
                     did,
                     node,
-                    kind: short(kind),
-                    parent: parent.and_then(|p| Some((p, short(now(p)?.kind())))),
+                    kind: short(&kind),
+                    parent: parent.and_then(|p| now(p).map(|n| (p, short(n.kind())))),
                     closed: parent.is_some_and(|p| closes(tree, p)),
                 });
             }

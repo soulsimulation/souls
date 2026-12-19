@@ -1243,12 +1243,7 @@ fn the_kept_edits_say_what_they_did_where_and_what_an_undo_took_back() {
             node: Ref::Node(key),
         }],
     );
-    let again = place(
-        0,
-        &kind(&h, "souls:key"),
-        Ref::Node(cr),
-        spot(0, Some(1)),
-    );
+    let again = place(0, &kind(&h, "souls:key"), Ref::Node(cr), spot(0, Some(1)));
     let new = edit(&mut w, vec![again]).names[&0];
     let name = |s: &str| Name::new(s).unwrap();
     let in_crate = Some((cr, name("souls:crate")));
@@ -1280,12 +1275,18 @@ fn the_kept_edits_say_what_they_did_where_and_what_an_undo_took_back() {
     let (now, _) = w.history.told(0, 64);
     assert_eq!((now.len(), now[0].state), (3, State::Undone));
     assert_eq!(now[0].things, [placed.clone()], "what the undo took back");
-    assert_eq!((now[0].first, now[0].turned), (first(&undo.part), Some(w.at)));
+    assert_eq!(
+        (now[0].first, now[0].turned),
+        (first(&undo.part), Some(w.at))
+    );
     assert_eq!(now[0].at, told[0].at);
     assert_eq!(now[1], told[1], "the next an undo takes back");
     w.redo().expect("redone");
     let (now, _) = w.history.told(0, 64);
-    assert_eq!((now[0].state, &now[0].things), (State::Redone, &vec![placed]));
+    assert_eq!(
+        (now[0].state, &now[0].things),
+        (State::Redone, &vec![placed])
+    );
 
     // Page by page, and nothing once it is no longer kept.
     let (page, older) = w.history.told(0, 2);

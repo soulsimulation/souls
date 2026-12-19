@@ -1772,7 +1772,11 @@ async fn a_hidden_edit_is_told_to_its_creator_alone() {
         Name::new(rules.kinds.keys().find(full).expect("pinned")).unwrap()
     };
     let (chest, mug) = (pinned("eden:chest"), pinned("eden:coffee_mug"));
-    let inside = *rules.kinds[chest.as_str()].slots.keys().next().expect("its slot");
+    let inside = *rules.kinds[chest.as_str()]
+        .slots
+        .keys()
+        .next()
+        .expect("its slot");
     let soul = Actor::Soul(w.souls[0]);
     let (url, tokens) = gateway(&socket, &[creator, other, soul]).await;
     let mut ws = sign_in(&url, &tokens[0]).await;
@@ -1827,7 +1831,10 @@ async fn a_hidden_edit_is_told_to_its_creator_alone() {
     let (edits, answer) = told(&next(&mut ws).await);
     assert_eq!((answer.kind, edits.len()), (6, 2));
     let thing = &edits[0].things[0];
-    assert_eq!((thing.did, thing.node, thing.closed), (Did::Placed, hidden, true));
+    assert_eq!(
+        (thing.did, thing.node, thing.closed),
+        (Did::Placed, hidden, true)
+    );
     assert_eq!(thing.kind.as_str(), "eden:coffee_mug");
     assert_eq!(thing.parent.as_ref().expect("in the chest").0, chest);
     let open = &edits[1].things[0];
@@ -1875,7 +1882,10 @@ async fn a_hidden_edit_is_told_to_its_creator_alone() {
     assert_eq!(undone.kind, 1, "undone: {undone:?}");
     put(&mut ws, ask(creator, 12)).await;
     let (now, answer) = told(&next(&mut ws).await);
-    assert_eq!((now[0].state, &now[0].things), (State::Undone, &edits[0].things));
+    assert_eq!(
+        (now[0].state, &now[0].things),
+        (State::Undone, &edits[0].things)
+    );
     assert!(now[0].first < undone.version, "before the undo's receipt");
     assert_eq!(answer.version, undone.version, "a question writes nothing");
 

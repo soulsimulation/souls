@@ -1050,7 +1050,10 @@ pub fn wire_kept(frame: &[u8]) -> Result<String, JsError> {
         s.push('}');
         rows.push(s);
     }
-    Ok(format!("{{\"edits\":[{}],\"older\":{older}}}", rows.join(",")))
+    Ok(format!(
+        "{{\"edits\":[{}],\"older\":{older}}}",
+        rows.join(",")
+    ))
 }
 
 fn edit_intent(
