@@ -447,6 +447,16 @@ fn chord_point(from: [i128; 2], to: [i128; 2], at: ChordAt) -> Result<[i128; 2],
     Ok([coordinate(0)?, coordinate(1)?])
 }
 
+// The same bounds test as top_over(), evaluated at an exact rational point: a ring holds
+// no point outside its bounds, so only a cover the point can be in is tested by its ring.
+fn chord_within(bounds: &[i64; 4], p: [i128; 2], denominator: i128) -> Result<bool, ()> {
+    let scale = |v: i64| i128::from(v).checked_mul(denominator).ok_or(());
+    Ok(scale(bounds[0])? <= p[0]
+        && p[0] <= scale(bounds[2])?
+        && scale(bounds[1])? <= p[1]
+        && p[1] <= scale(bounds[3])?)
+}
+
 // The same half-open crossing rule as inside(), evaluated at an exact rational point.
 fn chord_inside(ring: &[Xz], p: [i128; 2], denominator: i128) -> Result<bool, ()> {
     let mut inside = false;
@@ -645,9 +655,10 @@ impl Terrain {
                     let height = |at: ChordAt| -> Result<i64, ()> {
                         let point = chord_point(from, to, at)?;
                         let mut height = base;
-                        for (ring, top, _) in &self.tops.list {
+                        for (ring, top, bounds) in &self.tops.list {
                             if *top > height
                                 && i128::from(*top) - i128::from(base) <= i128::from(STEP) * 1000
+                                && chord_within(bounds, point, at.1)?
                                 && chord_inside(ring, point, at.1)?
                             {
                                 height = *top;

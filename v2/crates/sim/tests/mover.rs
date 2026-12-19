@@ -755,6 +755,74 @@ fn level_chord_checks_top_seams_highest_top_and_step_eligibility() {
     );
 }
 
+/// #8710: a cover bears on a level chord only where its bounds hold the point, as in the height read. A chord that
+/// leaves a wide triangle by a slanted edge has an exact crossing with a large denominator. Tested against the ring
+/// of a low cover that lies beside the chord's line but well beyond its end, that arithmetic left what an i128
+/// holds, and a level walk over flat ground was refused.
+#[test]
+fn level_chord_across_a_slanted_seam_ignores_a_cover_whose_bounds_it_never_enters() {
+    // Two triangles of flat ground in 1 m cells that share the edge from (4.951, 7.231) m to (16, 16) m.
+    let ground = |covers: &[sim::ground::scene::Surface]| {
+        let text = format!(
+            r#"{{"format":"souls/import-eden/1","kinds":[],"things":[],"doors":[],"places":[],"bake":{{}},"byRef":{{}},"ground":{{"tileM":16,"tiles":[{{"tx":0,"tz":0,"heights":"{}AA==","classes":"{}AA=="}}]}}}}"#,
+            "A".repeat(1540),
+            "A".repeat(340)
+        );
+        let im = import_eden::load(&text).unwrap();
+        let terrain = sim::ground::Terrain::of(&im.tree, im.nodes["ground"])
+            .unwrap()
+            .unwrap();
+        let piece = Piece {
+            outline: vec![vec![
+                [4951, 0, 7231],
+                [16000, 0, 0],
+                [16000, 0, 16000],
+                [4951, 0, 9769],
+            ]],
+            vertices: vec![
+                [16000, 0, 0],
+                [16000, 0, 16000],
+                [4951, 0, 7231],
+                [4951, 0, 9769],
+            ],
+            triangles: vec![[0, 1, 2], [2, 1, 3]],
+            ground: sim::gaits::Ground::Dry,
+        };
+        Surface::new(fixture(2), vec![piece])
+            .on_terrain(terrain.with_tops(covers), vec![vec![true; 2]])
+    };
+    let cover = |x0, z0, x1, z1| sim::ground::scene::Surface {
+        y: 19_000,
+        ring: vec![[x0, z0], [x1, z0], [x1, z1], [x0, z1]],
+    };
+    let from = Vec3::new(7_451_000, 0, 7_928_000);
+    let end = Vec3::new(5_082_000, 0, 7_928_793);
+    let both_ways = |s: &Surface| {
+        [(from, end), (end, from)].map(|(a, b)| {
+            let body = chord_body(s, a);
+            assert_eq!(body.pose.position, a);
+            level_chord(s, &body, b)
+        })
+    };
+    assert_eq!(
+        both_ways(&ground(&[])),
+        [true; 2],
+        "flat ground with no cover"
+    );
+    assert_eq!(
+        both_ways(&ground(&[cover(586_000, 7_291_000, 2_414_000, 8_509_000)])),
+        [true; 2],
+        "a cover beside the chord's line, 2.6 m beyond its end"
+    );
+    assert_eq!(
+        both_ways(&ground(&[cover(
+            6_000_000, 7_500_000, 6_500_000, 8_500_000
+        )])),
+        [false; 2],
+        "a cover the chord steps onto"
+    );
+}
+
 #[test]
 fn level_chord_checks_diagonal_seams_and_stale_triangle_without_mutation() {
     let s = Surface::new(
