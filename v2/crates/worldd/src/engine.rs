@@ -658,6 +658,12 @@ pub struct Engine {
     /// The world's step length, µs, as its bodies are stepped, given at each tick and act: a turn's walks are checked
     /// in it ([`Engine::turn_act`], #7758). `None` until given.
     pub(crate) controller_tick: Option<Micros>,
+    /// #8305: the start of the newest tick due by the clock as this tick began, when the clock gives one (the world's
+    /// own reading on a free-running clock, the recording's in a replay); given at each tick. See [`Engine::opened`].
+    pub(crate) newest_due: Option<Micros>,
+    /// #8305: where a wait of this tick was counted from, when that is past the tick's own start: the world takes it
+    /// and tells the recorder (its `Late` input).
+    pub(crate) counted_late: Option<Micros>,
     header: Header,
     rules: Rules,
     kinds: Vec<ActivityKind>,
@@ -2162,6 +2168,8 @@ impl Engine {
     pub fn new(header: Header, rules: Rules, kinds: Vec<ActivityKind>, scope: Scope) -> Engine {
         Engine {
             controller_tick: None,
+            newest_due: None,
+            counted_late: None,
             activities: Activities::new(header.clone(), rules.clone(), 0, kinds.clone()),
             kinds,
             header,
@@ -4844,6 +4852,21 @@ impl Engine {
             effects.extend(c.log.parts.drain(..).flatten());
         }
         self.push(effects, by);
+    }
+
+    /// Where a wait for work done off the clock thread (a commit out with the edit checker, a seating tried again
+    /// for a stale map) is counted from, when it starts in the tick that starts at `now` (#8305, by #8614's rule for
+    /// an act's open time): the newest tick due by the clock, when this one runs late. A world behind its clock runs
+    /// its owed ticks back to back, each at its own past start: counted from there, a wait of ten world seconds is
+    /// over in a fraction of a real one, before the work can come back. On time it is `now`. The clock's reading is
+    /// an input from outside: counted from past the tick's start it is told to the recorder ([`Engine::counted_late`]),
+    /// and a replay given it back counts from the same world time and gives the wait up at the same tick.
+    pub(crate) fn opened(&mut self, now: Micros) -> Micros {
+        let from = self.newest_due.map_or(now, |due| due.max(now));
+        if from > now {
+            self.counted_late = Some(from);
+        }
+        from
     }
 
     /// The engine's part of a tick at `now`: its due timers (a leave let go, an offer or a pair lapsed), then one
@@ -7658,11 +7681,19 @@ impl Engine {
     /// left meanwhile; #5067: a raise's or a seating's end while bodies walk): prepared again from the world as it is
     /// then, once a tick, at most [`RETRIES`] times; `false` when it has been, and it is refused. A seating at the end
     /// of a raise's or a set-in's track (FOR-FABLE 15) is under way: it is prepared again for up to the world's seat wait
-    /// ([`SEAT_WAIT`]) of world time from its first stale try, and its raise does not count that as a commit that never
+    /// ([`SEAT_WAIT`]) of world time from its first stale try, counted from where the clock has got to then
+    /// ([`Engine::opened`], #8305), and its raise does not count that as a commit that never
     /// came back. Past it a raise stops held where it stands (`raise.map-busy`, never turned back); a set-in is refused.
     pub fn retry(&mut self, r: crate::assembly::Ready, now: Micros, live: &Tree) -> bool {
         if r.step.seating() {
-            let since = *self.seat_since.entry(r.activity).or_insert(now);
+            let since = match self.seat_since.get(&r.activity) {
+                Some(since) => *since,
+                None => {
+                    let since = self.opened(now);
+                    self.seat_since.insert(r.activity, since);
+                    since
+                }
+            };
             if now.saturating_sub(since) > self.seat_wait {
                 self.seat_since.remove(&r.activity);
                 // A raise stops held where it stands; a set-in's seating is refused as before.
@@ -8052,6 +8083,14 @@ impl Engine {
             return Err(refusal(
                 "carry.lift-cancelled",
                 "a carrier left before the lift was written",
+            ));
+        }
+        // #8305: a seating that comes back after the wait for it was given up, its part already being laid down
+        // again, is never written: the lowering the world said is the one that happens.
+        if ready.step == crate::assembly::Step::Seated && self.raise_turned_back(ready.activity) {
+            return Err(refusal(
+                "part.turned-back",
+                "the part was being laid down again before its seating was written",
             ));
         }
         // A holder gone from its crew meanwhile (left, or left the world) cancels its lift too.
