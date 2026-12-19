@@ -3471,6 +3471,21 @@ fn c21_the_sandpit_walk_arrives_or_ends_blocked() {
     assert!(ticks <= 100, "ended within 5 s of its last progress");
 }
 
+/// The folder of the served world's public stream, once `views/world.json` names it: a world listens before its stream
+/// has opened (#8398), so this waits for the name while worldd runs.
+fn public_stream(dir: &Path, served: &mut Served) -> PathBuf {
+    loop {
+        if let Ok(text) = std::fs::read_to_string(dir.join("views/world.json")) {
+            let world = replica::rules::json::parse(&text).unwrap();
+            return dir.join(world.get("stream").and_then(|v| v.str()).unwrap());
+        }
+        if let Some(status) = served.0.try_wait().expect("worldd's state") {
+            panic!("worldd ended ({status}) before its public stream opened");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Every motion sample the served world's public stream holds, part by part, read by the normal public reader from
 /// the files `worldd serve` wrote under `views/` (the stream `views/world.json` names): `(part, sample)`.
 fn public_samples(dir: &Path) -> Vec<(u64, replica::pose::HandOff)> {
@@ -5682,11 +5697,7 @@ fn i3691_the_balloons_fly_their_loops_and_a_soul_rides_one() {
     let mut projected = Vec::new();
     {
         use replica::stream::{Pointer, public::PublicPlayer};
-        let world = replica::rules::json::parse(
-            &std::fs::read_to_string(dir.join("views/world.json")).unwrap(),
-        )
-        .unwrap();
-        let stream = dir.join(world.get("stream").and_then(|v| v.str()).unwrap());
+        let stream = public_stream(&dir, &mut served);
         // worldd listens before its stream publishes its first part (#8424): wait for one while worldd runs.
         let (pointer, pointer_bytes) = loop {
             let bytes = std::fs::read(stream.join("pointer")).unwrap();
@@ -5761,27 +5772,33 @@ fn i3691_the_balloons_fly_their_loops_and_a_soul_rides_one() {
     std::thread::sleep(Duration::from_micros((period - p + 2_000_000) as u64));
     let off = soul.act("eden:rise", None, BTreeMap::new());
     println!("rise at its home: {off:?}");
-    // DIAGNOSTIC (#8855), not for main: the stream and the world's record for ten seconds after the rise.
+    // DIAGNOSTIC (#8855), not for main: how late the stream is, and what it and the world say of the body.
     let rose = (std::time::Instant::now(), answers::now());
-    while rose.0.elapsed() < Duration::from_secs(10) {
+    let stream = public_stream(&dir, &mut served);
+    let mut until = None;
+    while rose.0.elapsed() < Duration::from_secs(120) {
+        let p = replica::stream::Pointer::read(&std::fs::read(stream.join("pointer")).unwrap()).unwrap();
+        let shown = p.newest_to.max(p.quiet_until);
         let began = rose.0.elapsed().as_secs_f64();
-        let all = public_samples(&dir);
-        let read = rose.0.elapsed().as_secs_f64() - began;
-        let health = std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
-        let behind: String = health.split("stream_behind_ms").nth(1).unwrap_or("?").chars().take(16).collect();
         println!(
-            "D {began:.2} s (read {read:.2} s) newest part {:?}, {} samples, behind {behind}; world body {:?}",
-            all.last().map(|s| s.0),
-            all.len(),
-            track(&dir).last()
+            "D {began:.2} s after the answer: newest {:?}, shows the world to {:+.2} s",
+            p.newest,
+            shown.map_or(f64::NAN, |s| (s - rose.1) as f64 / 1e6)
         );
-        for (n, h) in all.iter().rev().take(6).rev() {
-            println!(
-                "D   part {n} {:?}->{:?} at rise{:+.2} s frame {:?} pos {:?} support {:?} v {:?}",
-                h.from, h.to, (h.at - rose.1) as f64 / 1e6, h.pose.frame, h.pose.position, h.pose.support, h.linear
-            );
+        if shown.is_some_and(|s| s >= rose.1) && until.is_none() {
+            until = Some(rose.0.elapsed());
         }
-        std::thread::sleep(Duration::from_millis(400));
+        if until.is_some_and(|u| rose.0.elapsed() > u.max(Duration::from_secs(5))) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    println!("D the stream showed the rise's answer after {until:?}; the world's body {:?}", track(&dir).last());
+    for (n, h) in public_samples(&dir).iter().rev().take(8).rev() {
+        println!(
+            "D   part {n} {:?}->{:?} at rise{:+.2} s frame {:?} pos {:?} support {:?}",
+            h.from, h.to, (h.at - rose.1) as f64 / 1e6, h.pose.frame, h.pose.position, h.pose.support
+        );
     }
     println!("D ground {:?} balloon {balloon:?}", im.nodes["ground"]);
     let samples = public_samples(&dir);
@@ -6152,7 +6169,7 @@ fn a_rise_from_a_ride_is_in_the_public_stream_where_the_world_stands_the_body() 
     let path = std::env::temp_dir().join(format!("rides-{}.facts.json", std::process::id()));
     std::fs::write(&path, facts).unwrap();
     let im = import_eden::load(facts).expect("the rides load");
-    let (served, mut soul, dir) = serve(
+    let (mut served, mut soul, dir) = serve(
         path.to_str().unwrap(),
         "-3,0",
         "rides",
@@ -6165,6 +6182,7 @@ fn a_rise_from_a_ride_is_in_the_public_stream_where_the_world_stands_the_body() 
         println!("{ride}: ride {on:?}, rise {off:?}");
         seen.push((ride, on, off));
     }
+    public_stream(&dir, &mut served);
     std::thread::sleep(Duration::from_secs(3));
     let samples = public_samples(&dir);
     for (n, h) in &samples {
