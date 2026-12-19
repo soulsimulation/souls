@@ -3309,3 +3309,154 @@ fn headroom_rejects_a_persistent_roof_over_a_runners_live_landing() {
     run.controller.glide(body_id, glide(goal)).unwrap();
     t.check_landings(&blocked[0], &run.controller).unwrap();
 }
+
+/// #8752: a roof whose middle stands over low ground and whose low end stands over a pond on higher ground in the
+/// next square: the dry ground under that end is cut round the whole roof, the wading ground is left.
+fn roof_over_a_pond(y0: i64) -> Town {
+    use crate::ground::scene::{F_PLACE_OF, F_WATER_LEVEL};
+    let w = testworld::generate(1, 0).unwrap();
+    let z = -88i64;
+    let mut t = town_of(&with_terrain(&w.text, &|x, zm| {
+        if !(0..48).contains(&x) || !(-110..-66).contains(&zm) {
+            0
+        } else if (18..=26).contains(&x) && (z - 3..=z + 3).contains(&zm) {
+            450
+        } else {
+            (200 * (x - 13)).clamp(0, 600)
+        }
+    }));
+    let p = part(
+        &t,
+        vec![
+            Change::Create {
+                node: new_id(&t, 752),
+                kind: box_kind(&t),
+                pose: on_ground(&t, Vec3::new(7 * M, 0, z * M)),
+                audience: Audience::Everyone,
+                fields: BTreeMap::from([(
+                    F_SOLIDS,
+                    Value::Array(vec![row(&[6000, 0, 6000, 1200, 0, y0, y0 + 100, 1, 0])]),
+                )]),
+            },
+            Change::Create {
+                node: new_id(&t, 753),
+                kind: place_kind(&t),
+                pose: under(t.ground),
+                audience: Audience::Everyone,
+                fields: BTreeMap::from([
+                    (
+                        F_OUTLINE,
+                        polygon(17_000, 27_000, (z - 4) * 1000, (z + 4) * 1000),
+                    ),
+                    (F_PLACE_OF, Value::Text(Name::new("eden:water").unwrap())),
+                    (F_WATER_LEVEL, int(600)),
+                ]),
+            },
+        ],
+    );
+    apply(&mut t, &p);
+    t
+}
+
+#[test]
+fn o31_probe_wading_under_a_low_roof() {
+    use crate::gaits::Ground;
+    use crate::host::Runner;
+    use crate::routes::{CLIMB, WADE};
+    use replica::bodies::{Class, Family, Resource};
+    use replica::kinds::sizes::Build;
+    for y0 in [2_200, 2_500] {
+        for height_mm in [1_750, 2_300] {
+            for (what, from, to) in [
+                ("to a spot under it", [18_500, -94_000], [18_500, -88_000]),
+                ("past it", [18_500, -94_000], [18_500, -82_000]),
+                ("round a corner", [24_000, -94_000], [17_500, -83_000]),
+            ] {
+                let mut t = roof_over_a_pond(y0);
+                let at = |p: [i64; 2]| Vec3::new(p[0] * 1000, 0, p[1] * 1000);
+                let who = new_id(&t, 754);
+                t.allow(who, HANDS | CLIMB | WADE);
+                let frame = Frame {
+                    node: t.ground,
+                    slot: None,
+                };
+                let build = Build {
+                    height_mm,
+                    ..Build::STANDARD
+                };
+                let tag = format!("roof {y0} body {height_mm} {what}");
+                let dry = &t.surfaces[&t.ground];
+                let under = [18_500_000, -88_000_000];
+                let wade = &t.water.surfaces(Ground::Wading).unwrap()[&t.ground];
+                println!(
+                    "{tag}: dry holds it {}, wading holds it {}, the dry limits permit the point {}",
+                    dry.holds(under),
+                    wade.holds(under),
+                    t.basis.open.headroom.permits(
+                        t.basis.open.tops.as_deref(),
+                        height_mm * 1000,
+                        under,
+                        under
+                    )
+                );
+                let body = dry
+                    .place_built(who, frame, at(from), Quat::IDENTITY, build)
+                    .unwrap();
+                let legs = match t.plan(&body, t.ground, at(to)) {
+                    Ok(l) => l,
+                    Err(e) => {
+                        println!("{tag}: plan refused {} {}", e.name, e.detail);
+                        continue;
+                    }
+                };
+                let family = Family {
+                    name: Name::new("souls:humanoid").unwrap(),
+                    resources: ["souls:leg-left", "souls:leg-right"]
+                        .map(|n| Resource {
+                            name: Name::new(n).unwrap(),
+                            class: Class::Locomotion,
+                            slot: None,
+                        })
+                        .to_vec(),
+                };
+                let mut run = Runner::new(50_000);
+                run.controller.add_built(family, body, build).unwrap();
+                let route = skills::route::Route::new(
+                    legs.iter()
+                        .map(|l| skills::route::Leg {
+                            link: l.link,
+                            to: l.to,
+                        })
+                        .collect(),
+                    M,
+                    run.tick,
+                );
+                run.start(who, Box::new(route)).unwrap();
+                let (mut under_it, mut least) = (0, i64::MAX);
+                for _ in 0..2_000 {
+                    run.tick(&mut t).unwrap();
+                    let p = run.controller.body(who).unwrap().pose.position;
+                    if (7 * M..=19 * M).contains(&p.x)
+                        && (-89_200_000..=-86_800_000).contains(&p.z)
+                    {
+                        under_it += 1;
+                        assert_eq!(run.controller.ground(who), Ground::Wading);
+                        let bed = t.basis.open.terrain.as_ref().unwrap();
+                        assert_eq!(bed.height_at(p.x, p.z), Some(p.y), "stands on the bed");
+                        least = least.min(y0 * 1000 - p.y);
+                    }
+                    if run.ended.contains_key(&who) {
+                        break;
+                    }
+                }
+                println!(
+                    "{tag}: legs {}, ended {:?} at {:?}, {under_it} ticks under the roof, least room {least} µm, refused {:?}",
+                    legs.len(),
+                    run.ended.get(&who),
+                    run.controller.body(who).unwrap().pose.position,
+                    run.refused
+                );
+            }
+        }
+    }
+}
