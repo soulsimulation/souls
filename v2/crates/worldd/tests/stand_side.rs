@@ -157,10 +157,7 @@ fn judged(kind: &str, site: Site) -> (Vec<String>, Vec<PlaceAt>) {
         }
         let reach = skills::form_runner::SIT_REACH;
         if let Err(e) = view.walk_end(floor, to, reach, None, None, None, Some(&visitor)) {
-            say(&format!(
-                "a walk from outside is refused {}: {}",
-                e.name, e.detail
-            ));
+            say(&format!("a walk from outside is refused: {e}"));
         }
     }
     (wrong, places)
