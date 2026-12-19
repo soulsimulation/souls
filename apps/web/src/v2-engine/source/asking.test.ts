@@ -28,36 +28,38 @@ export const readPointer = (b) => text(b);
 export const historyTimeline = undefined;
 export class StreamPlayer {
   static fromBaseline(h, b) { const p = new StreamPlayer(); p.v = b[b.length - 1]; return p; }
-  constructor() { this.n = 0; this.v = 0; }
+  constructor() { this.n = 0; this.v = 0; this.copy = globalThis.__copies = (globalThis.__copies ?? 0) + 1; }
   next() { return BigInt(this.n); }
   play(b) {
     const r = JSON.parse(text(b));
     if (r.n !== this.n) throw new Error('stream-gap');
+    if (globalThis.__refuses?.(r, this.copy)) throw new Error('field rows that replace no rows');
     this.n++; this.v = r.v; this.last = r;
     return JSON.stringify({ number: r.n, from: r.to - ${PERIOD_US}, to: r.to, version: r.v, hash: true });
   }
   playDeferred(b) { return this.play(b); }
   verify() {}
   query() { return new Uint8Array([0x80]); }
-  snapshot() { return new Uint8Array([0x80]); }
+  snapshot() { globalThis.__shown?.(this.v); return new Uint8Array([0x80]); }
   samples() { return '[]'; }
   events() { return globalThis.__events?.(this.last) ?? new Uint8Array([0x80]); }
-  publicHash() { return 'd' + this.v; }
+  publicHash() { return (globalThis.__drifted?.(this.copy) ? 'x' : 'd') + this.v; }
   cross(g, d) { if (d !== 'd' + this.v) throw new Error('stream-handoff-state'); this.n = 0; }
   free() {}
 }
 `);
 registerHooks({ resolve: (s, c, next) => (s === 'replica' ? { url: pathToFileURL(fake).href, shortCircuit: true } : next(s, c)) });
 
-const PERIOD = PERIOD_US / 1000, NAMED = 100, TRIP = 50, KEPT = 1000, REFRESH = 150;
+const PERIOD = PERIOD_US / 1000, NAMED = 100, KEPT = 1000;
 /** The world's clock when its time was 0. */
 const ZERO = 1_900_000_000_000;
 
 type Gen = { id: string; baseline: Uint8Array; first: number };
 /** A part: its generation and number, the world ms it ends at, and when it and its words are there (world ms). */
 type Part = { gen: Gen; n: number; v: number; end: number; at: number; words: number };
-const genOf = (first: number, seed = 0): Gen => {
-  const baseline = encode(new Map<number, unknown>([[9, seed], [3, new Map([[1, first]])]]));
+const genOf = (first: number, seed = 0, format?: number): Gen => {
+  // a format this page cannot read comes with a baseline of 1 MB, as a busy world's
+  const baseline = encode(new Map<number, unknown>([...(format ? [[1, format], [4, new Uint8Array(1 << 20)]] as [number, unknown][] : []), [9, seed], [3, new Map([[1, first]])]]));
   return { id: createHash('sha256').update(baseline).digest('hex'), baseline, first };
 };
 
@@ -79,23 +81,39 @@ type Plan = {
   skew?: (t: number) => number;
   /** A part whose 404 the edge keeps. */
   keeps404?: number;
+  /** What the page's chances come from. */
+  seed?: number;
+  /** #8808: the page's copies (the first is 1) that cannot play the part written as the world's `v`th. */
+  refuses?: (v: number, copy: number) => boolean;
+  /** #8808: the page's copies whose state is not the one the hand-off names. */
+  drifted?: (copy: number) => boolean;
+  /** The baseline format from this world ms on, at the next change of generation. */
+  format?: { at: number; format: number };
+  /** The format of the generation the page opens on. */
+  opened?: number;
+  /** Two edges that disagree: every other pointer read is answered without the quiet time it names. */
+  disagree?: boolean;
+  /** How long any answer takes (50 ms), a pointer the edge must fetch again 100 ms more. */
+  line?: number;
   /** How long a part's answer takes, by its number. */
   trip?: (n: number) => number;
   /** What happens to the page, at a world ms. */
   page?: { at: number; hidden: boolean }[];
 };
+type Read = { t: number; file: string };
 type Ask = { t: number; gen: string; n: number; status: number };
 type Played = { t: number; part: PartRec; written: number };
 
 async function watch(plan: Plan) {
+  const TRIP = plan.line ?? 50, REFRESH = TRIP + 100;
   // the world, worked out beforehand
   const parts: Part[] = [];
-  let gen = genOf(0), n = 0, v = 0;
+  let gen = genOf(0, 0, plan.opened), n = 0, v = 0;
   const handoffs = new Map<string, { from: Gen; count: number; v: number }>(), START = -5 * PERIOD;
   for (let end = START + PERIOD; end <= plan.seconds * 1000; end += PERIOD) {
     if (plan.replacedAt !== undefined && end - PERIOD < plan.replacedAt && end >= plan.replacedAt) { gen = genOf(v, 99); n = 0; }
     if (plan.still?.(end)) continue;
-    if (plan.generation && n === plan.generation) { const from = gen; gen = genOf(v, v); handoffs.set(gen.id, { from, count: n, v }); n = 0; }
+    if (plan.generation && n === plan.generation) { const from = gen; gen = genOf(v, v, plan.format && end >= plan.format.at ? plan.format.format : undefined); handoffs.set(gen.id, { from, count: n, v }); n = 0; }
     // one after the other: a part, its words, the next part
     const last = parts.at(-1), at = Math.max(end + NAMED + (plan.late?.(end) ?? 0), last ? (last.words === Infinity ? last.at : last.words) : -Infinity);
     parts.push({ gen, n: n++, v: ++v, end, at, words: at + (plan.words?.(end) ?? 2) });
@@ -110,18 +128,25 @@ async function watch(plan: Plan) {
   // the clock
   const real = { fetch: globalThis.fetch, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, setInterval: globalThis.setInterval, dateNow: Date.now, perf: performance.now, random: Math.random,
     self: (globalThis as { self?: unknown }).self, crypto: Object.getOwnPropertyDescriptor(globalThis, 'crypto') };
-  let now = 0, id = 0, seed = 7;
+  let now = 0, id = 0, seed = plan.seed ?? 7;
   const queue = new Map<number, { at: number; fn: () => void }>();
   const later = (ms: number, fn: () => void) => { queue.set(++id, { at: now + Math.max(0, ms), fn }); return id; };
   const settle = async () => { for (let k = 0; k < 6; k++) await new Promise<void>((r) => setImmediate(r)); };
   const asks: Ask[] = [], words: Ask[] = [], pointers: number[] = [], played: Played[] = [], errors: string[] = [], told: { asked: number; early: number; fallbacks: number }[] = [], kept404 = new Set<string>();
+  const reads: Read[] = [], shown: { t: number; v: number }[] = [], formats: number[] = [], steps: number[] = [];
+  const copies = (globalThis as { __copies?: number }).__copies ?? 0;
+  /** The version the player's last whole picture was read at, and the bytes of baselines taken. */
+  let read = 0, baselineBytes = 0;
   let snapshots = 0, edge: { body: string; until: number } | null = null, out = 0, most = 0;
   const bridge = new V2Bridge({ rulesVersion: 'test/1' });
+  bridge.reloadFor = () => true;
   const answer = (path: string): Promise<{ status: number; body: Uint8Array | string | null }> => new Promise((ok) => {
     const reply = (ms: number, status: number, body: Uint8Array | string | null) => later(ms, () => ok({ status, body }));
+    reads.push({ t: now, file: path.split('/').slice(-3).join('/') });
     const file = path.split('/').pop()!, g = /\/g\/([0-9a-f]{64})\//.exec(path)?.[1];
     if (file === 'pointer') {
       pointers.push(now);
+      if (plan.disagree && pointers.length % 2) return void reply(TRIP, 200, JSON.stringify({ ...JSON.parse(pointerAt(now)), quietUntil: null }));
       if (edge && edge.until > now + TRIP / 2) return void reply(TRIP, 200, edge.body);
       return void later(REFRESH / 2, () => { const body = pointerAt(now); edge = { body, until: now + REFRESH / 2 + KEPT }; reply(REFRESH / 2, 200, body); });
     }
@@ -146,16 +171,24 @@ async function watch(plan: Plan) {
       setTimeout: (fn: () => void, ms = 0) => later(ms, fn),
       clearTimeout: (t: number) => { queue.delete(t); },
       setInterval: (fn: () => void, ms: number) => { const again = () => { later(ms, again); fn(); }; return later(ms, again); },
-      fetch: async (input: string | URL) => {
+      __refuses: plan.refuses && ((r: { v: number }, copy: number) => plan.refuses!(r.v, copy - copies)), __drifted: plan.drifted && ((copy: number) => plan.drifted!(copy - copies)), __shown: (v: number) => { read = v; },
+      fetch: async (input: string | URL, init?: RequestInit) => {
         most = Math.max(most, ++out);
         const { status, body } = await answer(new URL(String(input)).pathname);
         out--;
         const bytes = typeof body === 'string' ? new TextEncoder().encode(body) : body ?? new Uint8Array();
-        return { ok: status === 200, status, arrayBuffer: async () => bytes.slice().buffer };
+        const isBaseline = String(input).endsWith('/baseline'), ranged = !!init?.headers;
+        if (isBaseline && ranged) baselineBytes += 16;
+        let sent = 0;
+        // a baseline comes a kilobyte at a time, counted as it is taken
+        const body1 = isBaseline && !ranged ? new ReadableStream<Uint8Array>({ pull: (c) => { if (sent >= bytes.length) return c.close(); const b = bytes.slice(sent, sent += 1024); baselineBytes += b.length; c.enqueue(b); } }, { highWaterMark: 0 }) : undefined;
+        return { ok: status === 200, status, body: body1, arrayBuffer: async () => { if (isBaseline && !ranged) baselineBytes += bytes.length; return bytes.slice(0, ranged ? 16 : undefined).buffer; } };
       },
-      self: { onmessage: null, postMessage: (m: { t: string; p: PartRec & { asks?: typeof told[0] }; message: string }) => {
+      self: { onmessage: null, postMessage: (m: { t: string; waits?: boolean; p: PartRec & { asks?: typeof told[0] }; message: string }) => {
         if (m.t === 'error') errors.push(m.message);
-        if (m.t === 'snapshot') snapshots++;
+        if (m.t === 'snapshot') { snapshots++; shown.push({ t: now, v: read }); }
+        if (m.t === 'format') formats.push(now);
+        if (m.t === 'out-of-step' && m.waits) steps.push(now);
         if (m.t === 'pointer' && m.p.asks) told.push(m.p.asks);
         if (m.t === 'part') played.push({ t: now, part: m.p, written: parts.find((p) => p.end * 1000 === m.p.to)!.at });
         bridge.receive(m as unknown as Parameters<V2Bridge['receive']>[0]);
@@ -175,11 +208,11 @@ async function watch(plan: Plan) {
       next[1].fn();
     }
   } finally {
-    Object.assign(globalThis, { fetch: real.fetch, setTimeout: real.setTimeout, clearTimeout: real.clearTimeout, setInterval: real.setInterval, self: real.self });
+    Object.assign(globalThis, { fetch: real.fetch, setTimeout: real.setTimeout, clearTimeout: real.clearTimeout, setInterval: real.setInterval, self: real.self, __refuses: undefined, __drifted: undefined, __shown: undefined });
     Date.now = real.dateNow; performance.now = real.perf; Math.random = real.random;
     if (real.crypto) Object.defineProperty(globalThis, 'crypto', real.crypto);
   }
-  return { asks, words, pointers, played, errors, told, snapshots, parts, view: bridge.view, most };
+  return { reads, shown, formats, steps, baselineBytes, asks, words, pointers, played, errors, told, snapshots, parts, view: bridge.view, most };
 }
 type Run = Awaited<ReturnType<typeof watch>>;
 
@@ -300,7 +333,7 @@ test('a change of generation: asks stop at its end, the pointer crosses, and the
 
 test('a world replaced while an ask is out: the new one is shown from its baseline and asked for in its own numbers', async () => {
   for (const replacedAt of [30_000, 30_140, 30_300]) {
-    const r = await watch({ seconds: 60, replacedAt, trip: (n) => (n > 60 ? 200 : TRIP) });
+    const r = await watch({ seconds: 60, replacedAt, trip: (n) => (n > 60 ? 200 : 50) });
     assert.deepEqual(r.errors, []);
     assert.equal(r.snapshots, 2, 'the old world, then the new');
     const fresh = r.parts.at(-1)!.gen.id, then = r.played.filter((p) => p.part.to / 1000 > 32_000);
@@ -311,7 +344,7 @@ test('a world replaced while an ask is out: the new one is shown from its baseli
 });
 
 test('a slow answer: the pointer does not bring the part a second time, and each is played once', async () => {
-  const r = await watch({ seconds: 60, trip: (n) => (n % 10 === 0 ? 900 : TRIP) });
+  const r = await watch({ seconds: 60, trip: (n) => (n % 10 === 0 ? 900 : 50) });
   whole(r, 60);
   assert.equal(new Set(r.played.map((p) => p.part.number)).size, r.played.length);
   assert.ok(r.asks.filter((a) => a.n === 70).length <= 1, 'asked for once');
@@ -335,6 +368,145 @@ test('a machine whose clock is wrong by seconds, either way, or that is put righ
     assert.ok(Math.max(...r.played.filter((p) => p.t > 55_000).map((p) => p.t - p.written)) <= 300, `${name}: ${Math.max(...r.played.filter((p) => p.t > 55_000).map((p) => p.t - p.written))} ms`);
     assert.ok(r.asks.filter((a) => a.status === 404).length <= 20, `${name}: ${r.asks.filter((a) => a.status === 404).length} early asks in 80 s`);
   }
+});
+
+/** The reads made in the minute from `from` (ms), all of them and those of the part written as the world's `v`th. */
+const minute = (r: Run, from: number, v: number) => {
+  const l = r.reads.filter((x) => x.t >= from && x.t < from + 60_000), p = r.parts.find((x) => x.v === v)!;
+  return { all: l.length, part: l.filter((x) => x.file.endsWith(`${p.gen.id}/${p.n}`)).length, baselines: l.filter((x) => x.file.endsWith('/baseline')).length };
+};
+/** What is shown never goes back: each whole picture and each part is no older than the last. */
+function neverBack(r: Run) {
+  const l = [...r.shown.map((s) => ({ t: s.t, v: s.v })), ...r.played.map((p) => ({ t: p.t, v: r.parts.find((x) => x.end * 1000 === p.part.to)!.v }))].sort((a, b) => a.t - b.t);
+  for (let i = 1; i < l.length; i++) assert.ok(l[i].v >= l[i - 1].v, `at ${l[i].t} ms the page shows ${l[i].v} after ${l[i - 1].v}`);
+}
+
+test('#8808 a part this page\'s own copy cannot play: it moves again within seconds, from a new baseline', async () => {
+  for (const pointerOnly of [false, true]) {
+    const V = 60, r = await watch({ seconds: 110, pointerOnly, refuses: (v, copy) => v === V && copy === 1 });
+    const at = r.parts.find((p) => p.v === V)!.at, next = r.played.find((p) => p.part.to / 1000 === r.parts.find((q) => q.v === V)!.end)!;
+    // up to 4 s of it a wait of random length, so the viewers of a world do not all ask for its baseline at once
+    assert.ok(next && next.t - at < 5000, `the part is shown ${next?.t - at} ms after it was written`);
+    const n = minute(r, at, V);
+    assert.equal(n.baselines, 1, 'one new baseline');
+    assert.ok(n.part <= 3, `${n.part} reads of the refused part`);
+    assert.equal(r.errors.length, 1);
+    assert.equal(r.steps.length, 0, 'never out of step');
+    assert.equal(new Set(r.played.map((p) => p.part.to)).size, r.played.length, 'no part is shown twice');
+    assert.deepEqual(r.played.map((p) => p.part.to / 1000).filter((end) => end >= next.part.to / 1000).slice(0, 100), r.parts.filter((p) => p.v >= V).map((p) => p.end).slice(0, 100), 'and none is missed');
+    neverBack(r);
+  }
+});
+
+test('#8808 a part nobody can play: one new baseline, then out of step and ever fewer reads until the next generation, which plays at once', async () => {
+  // a generation each 60 s; the part is 10 s into one, so 50 s pass before the next
+  const V = 120 + 10 + 20, r = await watch({ seconds: 150, generation: 120, refuses: (v) => v === V });
+  const bad = r.parts.find((p) => p.v === V)!, fresh = r.parts.find((p) => p.gen !== bad.gen && p.v > V)!;
+  const n = minute(r, bad.at, V);
+  assert.ok(n.part <= 4, `${n.part} reads of the refused part in a minute`);
+  assert.equal(n.baselines, 2, 'a new copy once, and the next generation\'s');
+  assert.equal(r.steps.length, 1, 'it says once that it is out of step');
+  // the second time the part can come in a joined object, and is then read on its own before it is given up
+  assert.ok(r.errors.length <= 3, r.errors.join());
+  // the baseline's words are never there in this world, and are asked for on their own (late-words.ts)
+  const quiet = r.reads.filter((x) => x.t > r.steps[0]! + 1000 && x.t < fresh.at && !x.file.endsWith('/baseline.text'));
+  assert.ok(quiet.length <= 25, `${quiet.length} reads while it waits`);
+  assert.ok(quiet.every((x) => x.file.endsWith('/pointer')), `the pointer alone, not ${[...new Set(quiet.map((x) => x.file))]}`);
+  const back = r.played.find((p) => p.part.to / 1000 >= fresh.end)!;
+  assert.ok(back.t - fresh.at <= 12_000, `moving ${back.t - fresh.at} ms after the next generation began`);
+  assert.equal(r.view.outOfStep, undefined, 'and it no longer says so');
+  neverBack(r);
+});
+
+test('#8808 a copy that is not what the hand-off says it is: the new generation\'s baseline is taken, once', async () => {
+  // refused at the first part of the next generation, as a copy that went wrong unseen is
+  const r = await watch({ seconds: 100, generation: 60, refuses: (v, copy) => v === 61 && copy === 1 });
+  const at = r.parts.find((p) => p.v === 61)!.at;
+  assert.equal(r.errors.length, 1);
+  assert.ok(r.played.find((p) => p.t > at && p.part.number === 0)!.t - at < 5000, 'the same random wait, then at once');
+  const g = r.parts.find((p) => p.v === 61)!.gen.id;
+  assert.equal(r.reads.filter((x) => x.file.endsWith(`${g}/baseline`)).length, 2, 'the first bytes at the crossing, then the baseline once');
+  neverBack(r);
+});
+
+test('#8808 the pages of a world that all meet a bad part do not ask for its baseline at the same moment', async () => {
+  // the part as written, the first of a generation, and a hand-off that does not fit: 60 pages each, alike but for their chances
+  for (const [v, generation, drifts] of [[60, undefined, false], [61, 60, false], [61, 60, true]] as const) {
+    const asked: number[] = [];
+    for (let seed = 1; seed <= 60; seed++) {
+      const r = await watch({ seconds: 37, seed, generation, ...(drifts ? { drifted: (copy: number) => copy === 1 } : { refuses: (x: number, copy: number) => x === v && copy === 1 }) }), p = r.parts.find((x) => x.v === v)!;
+      const whole = r.reads.filter((x) => x.t > p.at && x.file.endsWith(`${p.gen.id}/baseline`)).at(-1)!;
+      asked.push(whole.t - p.at);
+    }
+    const most = Math.max(...asked.map((t) => asked.filter((x) => x >= t && x < t + 250).length));
+    assert.ok(most <= 12, `${most} of 60 pages ask within one 250 ms`);
+    assert.ok(Math.max(...asked) < 5000 && Math.max(...asked) - Math.min(...asked) > 3000, `from ${Math.min(...asked)} to ${Math.max(...asked)} ms`);
+  }
+});
+
+test('#8808 a page hidden on a format it cannot read asks for nothing until it is shown', async () => {
+  const r = await watch({ seconds: 120, opened: 9, page: [{ at: 5000, hidden: true }, { at: 100_000, hidden: false }] });
+  assert.equal(r.reads.filter((x) => x.t > 16_000 && x.t < 100_000).length, 0, 'but the try it was waiting for');
+  assert.equal(r.formats.filter((t) => t > 16_000 && t < 100_000).length, 0, 'and is not told to reload');
+  assert.ok(r.reads.some((x) => x.t >= 100_000 && x.t < 102_000), 'shown again, it looks at once');
+});
+
+test('#8808 a slow spell of three seconds on a good line costs a few uneven parts, not half a minute of them', async () => {
+  // six parts in a row that take 700 ms each, on a line of 50
+  for (const from of [60, 70, 80]) {
+    const r = await watch({ seconds: 100, trip: (n) => (n >= from && n < from + 6 ? 700 : 50) });
+    const after = gaps(r, r.played.find((p) => p.part.number === from + 7)!.t).filter((g) => g > 650).length;
+    assert.ok(after <= 4, `${after} uneven parts after a spell at part ${from}`);
+    whole(r, 100);
+  }
+});
+
+test('#8808 parts that are refused one after another from each fresh copy cost three baselines a generation, no more', async () => {
+  const r = await watch({ seconds: 100, refuses: (v, copy) => v === 40 + 5 * copy });
+  assert.equal(minute(r, 20_000, 45).baselines, 3);
+  assert.equal(r.steps.length, 1);
+});
+
+test('#8808 a generation in a format this page cannot read: one small read of it, then the pointer alone ever less often', async () => {
+  const r = await watch({ seconds: 150, generation: 60, format: { at: 60_000, format: 9 } });
+  const from = r.formats[0]!;
+  assert.ok(from < 100_000, `refused at ${from} ms`);
+  const late = r.reads.filter((x) => x.t > from && x.file.endsWith('/baseline')), gens = new Set(r.parts.filter((p) => p.end >= 60_000).map((p) => p.gen.id)).size;
+  assert.ok(late.length <= gens, `${late.length} reads of ${gens} baselines`);
+  assert.ok(r.baselineBytes < 32 * 1024, `${r.baselineBytes} bytes of baselines, each 1 MB`);
+  const l = r.reads.filter((x) => x.t > from && x.t <= from + 60_000);
+  assert.ok(l.length <= 30, `${l.length} reads in a minute`);
+  assert.equal(r.view.reloading, 9, 'the page was told');
+});
+
+test('#8808 a page opened on a format it cannot read takes a kilobyte of its baseline, not all of it, and waits', async () => {
+  const r = await watch({ seconds: 60, opened: 9 });
+  assert.ok(r.baselineBytes <= 1024, `${r.baselineBytes} bytes of a 1 MB baseline`);
+  assert.equal(r.reads.filter((x) => x.file.endsWith('/baseline')).length, 1);
+  assert.ok(r.formats.length > 3, 'told at each try, so a later reload can be made');
+  assert.ok(r.reads.length <= 35, `${r.reads.length} reads in a minute`);
+  assert.equal(r.snapshots, 0);
+});
+
+test('#8808 two caches that disagree about quiet: a part that never comes is still asked for at most five times', async () => {
+  const r = await watch({ seconds: 70, disagree: true, still: (end) => end > 30_000 && end <= 50_000 });
+  const tries = new Map<string, number>();
+  for (const a of r.asks) if (a.status === 404 && a.t >= 30_000 && a.t < 50_000) tries.set(`${a.gen}/${a.n}`, (tries.get(`${a.gen}/${a.n}`) ?? 0) + 1);
+  assert.ok(Math.max(0, ...tries.values()) <= 5, `${Math.max(...tries.values())} asks`);
+});
+
+test('#8808 a clock put back by an hour does not stop the pointer\'s reads', async () => {
+  const r = await watch({ seconds: 80, pointerOnly: true, skew: (t) => (t > 30_000 ? -3_600_000 : 0) });
+  whole(r, 80);
+  assert.ok(Math.max(...r.pointers.map((t, i) => t - (r.pointers[i - 1] ?? 0))) < 2000);
+});
+
+test('#8808 a line too slow for one ask at a time goes back to the pointer, and tries again every half minute', async () => {
+  const r = await watch({ seconds: 110, line: 700 }), pointer = await watch({ seconds: 110, line: 700, pointerOnly: true });
+  const age = (x: Run) => { const l = x.played.filter((p) => p.t > 40_000).map((p) => p.t - p.written); return l.reduce((a, b) => a + b, 0) / l.length; };
+  assert.ok(age(r) <= age(pointer) + 60, `${Math.round(age(r))} ms old on average, ${Math.round(age(pointer))} by the pointer alone`);
+  assert.ok(r.told.at(-1)!.asked >= 1 && r.told.at(-1)!.asked <= 10, `${r.told.at(-1)!.asked} direct asks`);
+  assert.deepEqual(r.errors, []);
 });
 
 test('the past: a seek and a read ahead ask for the history\'s own files, and nothing is asked for after them', async () => {
