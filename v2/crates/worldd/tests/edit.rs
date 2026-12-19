@@ -2433,7 +2433,7 @@ fn an_undo_of_a_rows_edit_inside_a_later_claim_is_refused_claimed() {
 }
 
 /// A field of four rows on the crate, each `[k, 0, 1024 numbers]`, and the edit that sets it.
-fn i8380_rows(w: &mut W, cr: Id, field: u64) -> impl Fn(u64, i32) -> Value {
+fn i8380_rows(w: &mut W, cr: Id, field: u64) -> impl Fn(u64, i32) -> Value + use<> {
     let row = |k: u64, n: i32| {
         Value::Array(vec![
             Value::Uint(k),
