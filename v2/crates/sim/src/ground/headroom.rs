@@ -1,9 +1,9 @@
 //! Overhead solids on open ground. Keep the usual standing band in the shared mesh.
 //! Higher heads (including a hover offset) also check the prepared limits along
 //! each movement, without changing the map for other bodies of the same width.
-//! What a square's limits take from it is read from that square's limits and the
-//! terrain under it, never from the ground elsewhere (#8713): a cut of some squares
-//! alone leaves the ground a whole build would.
+//! What the limits take from a square is read from that square's limits and the
+//! terrain under it, never from the ground elsewhere (#8713): squares cut again
+//! alone are cut as a whole build cuts them.
 use super::*;
 use std::sync::Arc;
 
@@ -21,16 +21,19 @@ struct Limit {
 
 impl Limit {
     /// Whether the terrain lies within the standing band of this solid's underside all over `bb` (µm), its
-    /// outline's bounds within one square's window: no body stands under it anywhere there, and the square's ground
-    /// is cut round its whole outline, as round a box on a ground with no terrain. Read from the ground under that
-    /// square alone (#8713).
+    /// outline's bounds within one square's window: no body stands under it anywhere on that square.
     fn whole(&self, t: &Terrain, bb: [i64; 4]) -> bool {
         t.lowest(bb) > self.gap - BAND
     }
 }
 
+/// One square's limits. With each, whether the square's ground is cut round the solid's whole outline
+/// ([`Limit::whole`]), as round a box on a ground with no terrain: it is then no limit to a higher head on that
+/// square, where no body is under it. Read from the ground under that square alone (#8713).
+type Here = Vec<(Arc<Limit>, bool)>;
+
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Headroom(BTreeMap<Square, Arc<Vec<Arc<Limit>>>>);
+pub(crate) struct Headroom(BTreeMap<Square, Arc<Here>>);
 
 fn squares([x, z, u, v]: [i32; 4]) -> impl Iterator<Item = Square> {
     let s = SQUARE as i32;
@@ -95,18 +98,8 @@ impl Headroom {
                 faces.push((top.y, ring, bb));
             }
         }
-        let mut add = |ring: Vec<P>, gap, terrain| {
-            let bounds = bounds(&ring);
-            let limit = Arc::new(Limit {
-                ring,
-                bounds,
-                gap,
-                terrain,
-            });
-            for sq in squares(bounds) {
-                Arc::make_mut(out.0.entry(sq).or_default()).push(Arc::clone(&limit));
-            }
-        };
+        // The lowest ground under each square, read once.
+        let mut floors: HashMap<Square, i64> = HashMap::new();
         // Many solids share one outline, and a prepare meets the same outline over
         // the same top again and again: each such overlay is worked out once
         // (#8619). It is the same call on the same input, so the limits are the
@@ -117,7 +110,33 @@ impl Headroom {
             if !*contour {
                 continue;
             }
-            add(ring.clone(), solid.y0, true);
+            let limit = Arc::new(Limit {
+                ring: ring.clone(),
+                bounds: *bb,
+                gap: solid.y0,
+                terrain: true,
+            });
+            // The squares where some ground under its outline may clear its underside: only there can a top
+            // under it matter. On the others the square is cut round its whole outline.
+            let mut clear = BTreeSet::new();
+            for sq in squares(*bb) {
+                let window = window(sq);
+                let whole = s.terrain.as_ref().is_some_and(|t| {
+                    overlap(window, bb.map(|x| i64::from(x) * 1000)).is_some_and(|bb| {
+                        // The square's lowest ground is no higher than the lowest under the outline in it: the
+                        // same answer, from one read a square.
+                        *floors.entry(sq).or_insert_with(|| t.lowest(window)) > limit.gap - BAND
+                            || limit.whole(t, bb)
+                    })
+                });
+                if !whole {
+                    clear.insert(sq);
+                }
+                Arc::make_mut(out.0.entry(sq).or_default()).push((Arc::clone(&limit), whole));
+            }
+            if clear.is_empty() {
+                continue;
+            }
             let candidates: BTreeSet<_> = squares(*bb)
                 .filter_map(|sq| nearby.get(&sq))
                 .flatten()
@@ -132,7 +151,17 @@ impl Headroom {
                 }
                 let overlaps = done.entry((outline, k)).or_insert_with(|| over(ring, face));
                 for overlap in overlaps.iter() {
-                    add(overlap.clone(), solid.y0 - y, false);
+                    let around = bounds(overlap);
+                    let limit = Arc::new(Limit {
+                        ring: overlap.clone(),
+                        bounds: around,
+                        gap: solid.y0 - y,
+                        terrain: false,
+                    });
+                    for sq in squares(around).filter(|sq| clear.contains(sq)) {
+                        Arc::make_mut(out.0.entry(sq).or_default())
+                            .push((Arc::clone(&limit), false));
+                    }
                 }
             }
         }
@@ -147,10 +176,8 @@ impl Headroom {
         }
     }
 
-    /// The square's open ground less what its limits take from it in part, and the outlines of the solids taken
-    /// whole, for the square's one difference with its other boxes ([`cut_level`]). Each is decided from the limits
-    /// on this square and the terrain under it alone (#8713), so a square cut again alone is cut as a whole build
-    /// cuts it.
+    /// The square's open ground less what its limits take from it in part, and the outlines of the solids it is
+    /// cut round whole, for the square's one difference with its other boxes ([`cut_level`]).
     pub(super) fn cut(
         &self,
         sq: Square,
@@ -163,32 +190,22 @@ impl Headroom {
         };
         let window = window(sq);
         let mut clips = Vec::new();
-        // The lowest ground under the square, read once when a limit asks.
-        let mut floor = None;
-        // Whether the solid of the last terrain limit is taken whole here. Its limits over tops follow it in the
-        // square's list ([`Headroom::prepare`]) and lie within its outline: nothing is left for them to take.
-        let mut taken = false;
-        for limit in limits.iter() {
+        for (limit, all) in limits.iter() {
             if !limit.terrain {
-                if limit.gap < BAND && !taken {
+                if limit.gap < BAND {
                     clips.push(limit.ring.clone());
                 }
                 continue;
             }
-            taken = false;
+            if *all {
+                whole.push(limit.ring.clone());
+                continue;
+            }
             let Some(t) = t else { continue };
             let mut high = Vec::new();
             let Some(bb) = overlap(window, limit.bounds.map(|x| i64::from(x) * 1000)) else {
                 continue;
             };
-            // The square's lowest ground is no higher than the lowest under the outline in it: the same answer.
-            if *floor.get_or_insert_with(|| t.lowest(window)) > limit.gap - BAND
-                || limit.whole(t, bb)
-            {
-                whole.push(limit.ring.clone());
-                taken = true;
-                continue;
-            }
             t.above(bb, limit.gap - BAND, |b| {
                 let [x, z, u, v] = b.map(|a| a.div_euclid(1000) as i32);
                 high.push(square_ring([x - 2, z - 2, u + 2, v + 2]));
@@ -229,16 +246,14 @@ impl Headroom {
         }
         let [x, z, u, v] = line.map(|x| x.div_euclid(SQUARE * 1000) as i32);
         for (&sq, limits) in self.0.range((x, z)..=(u, v)) {
-            let window = window(sq);
-            let Some(line) = overlap(line, window) else {
+            let Some(line) = overlap(line, window(sq)) else {
                 continue;
             };
-            for limit in limits.iter() {
-                if !limit.terrain && (limit.gap >= height || limit.gap < BAND) {
+            for (limit, whole) in limits.iter() {
+                if *whole || (!limit.terrain && (limit.gap >= height || limit.gap < BAND)) {
                     continue;
                 }
-                let bounds = limit.bounds.map(|x| i64::from(x) * 1000);
-                let Some(bb) = overlap(line, bounds) else {
+                let Some(bb) = overlap(line, limit.bounds.map(|x| i64::from(x) * 1000)) else {
                     continue;
                 };
                 if !crosses(&limit.ring, a, b) {
@@ -253,11 +268,6 @@ impl Headroom {
                     }
                     continue;
                 };
-                // A solid this square's ground is cut round whole ([`Headroom::cut`]) is no limit here: no body
-                // is under it, and one at the edge of its outline stands clear of it, as beside any box.
-                if overlap(window, bounds).is_some_and(|w| limit.whole(t, w)) {
-                    continue;
-                }
                 let mut blocked = false;
                 t.above(bb, limit.gap.saturating_sub(height), |r| {
                     // Ignore high ground beside a diagonal crossing.

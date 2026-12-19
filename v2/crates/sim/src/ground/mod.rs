@@ -654,9 +654,9 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
         // A roof can clear only part of its footprint. A change under its
         // middle must never close a distant, unchanged square (#8387).
         // On a terrain every box that can span a body is cut against it, square by square, from the ground under
-        // that square alone ([`Headroom::cut`]). Before, the lowest sample of the box's tiles decided whether it
-        // was (#8713): a pond dug elsewhere in a tile changed how a whole build cut the squares of every box there,
-        // which a cut about the pond never reads again.
+        // that square alone ([`Headroom::prepare`]). Before, the lowest sample of the box's tiles decided whether
+        // it was (#8713): a pond dug elsewhere in a tile changed how a whole build cut the squares of every box
+        // there, which a cut about the pond never reads again.
         let contour = s.open
             && top > BODY_LOW * 1000
             && (s.terrain.is_some() || b.y0 - lift >= BODY_HIGH * 1000);
@@ -804,8 +804,9 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
 }
 
 /// Cuts `subj` (already the walkable area before boxes) at floor height `y`, keeping to `window` when given.
-/// `whole` on the terrain's dry ground: the outlines [`Headroom::cut`] found taken whole from this square. The boxes
-/// cut against the terrain are its to take, in part there or whole here, with every other box in one difference.
+/// `whole` on the terrain's dry ground: the outlines of the boxes this square is cut round whole
+/// ([`Headroom::cut`]). The boxes cut against the terrain are the headroom's to take, in part there or whole here,
+/// with every other box in one difference.
 fn cut_level(
     g: &Grown,
     subj: IntShapes<i32>,
