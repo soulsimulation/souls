@@ -23,13 +23,13 @@ const BENCH: &str =
 /// Where a thing is set down: the building and its room (none: the open ground), its place in the building's frame
 /// (or the ground's), mm, and its turn, millidegrees.
 #[derive(Clone, Copy, Debug)]
-struct Site {
-    room: Option<(&'static str, &'static str)>,
-    at: [i64; 2],
-    yaw: i64,
+pub struct Site {
+    pub room: Option<(&'static str, &'static str)>,
+    pub at: [i64; 2],
+    pub yaw: i64,
 }
 
-fn ints(v: Option<&Json>) -> Vec<i64> {
+pub fn ints(v: Option<&Json>) -> Vec<i64> {
     let Some(Json::Arr(a)) = v else {
         return Vec::new();
     };
@@ -42,7 +42,7 @@ fn ints(v: Option<&Json>) -> Vec<i64> {
 }
 
 /// The room's floor middle, its floor's height and its outline, in its building's frame, mm.
-fn room(facts: &Json, (building, room): (&str, &str)) -> ([i64; 3], Vec<[i64; 2]>) {
+pub fn room(facts: &Json, (building, room): (&str, &str)) -> ([i64; 3], Vec<[i64; 2]>) {
     let named = |a: &Json, id: &str| a.get("id").and_then(Json::str) == Some(id);
     let things = facts.get("things").and_then(Json::arr).unwrap();
     let b = things.iter().find(|t| named(t, building)).unwrap();
@@ -57,16 +57,13 @@ fn room(facts: &Json, (building, room): (&str, &str)) -> ([i64; 3], Vec<[i64; 2]
     ([pose[0], pose[1], pose[2]], ring.collect())
 }
 
-fn inside(ring: &[[i64; 2]], [x, z]: [i64; 2]) -> bool {
-    let [x0, x1] = [
-        ring.iter().map(|p| p[0]).min(),
-        ring.iter().map(|p| p[0]).max(),
-    ];
-    let [z0, z1] = [
-        ring.iter().map(|p| p[1]).min(),
-        ring.iter().map(|p| p[1]).max(),
-    ];
-    x0 < Some(x) && Some(x) < x1 && z0 < Some(z) && Some(z) < z1
+/// Whether the point is in the outline (even-odd).
+pub fn inside(ring: &[[i64; 2]], [x, z]: [i64; 2]) -> bool {
+    let crossed = |k: &usize| {
+        let ([ax, az], [bx, bz]) = (ring[*k], ring[(k + 1) % ring.len()]);
+        (az > z) != (bz > z) && ((x - ax) * (bz - az) < (z - az) * (bx - ax)) == (bz > az)
+    };
+    (0..ring.len()).filter(crossed).count() % 2 == 1
 }
 
 /// What is wrong with each place of `kind` set down at `site`, with every place of it.
@@ -170,7 +167,7 @@ fn judged(kind: &str, site: Site) -> (Vec<String>, Vec<PlaceAt>) {
 }
 
 /// Every case, each in its own world, a few at a time.
-fn all(cases: &[(&'static str, Site)]) -> Vec<(Vec<String>, Vec<PlaceAt>)> {
+pub fn all(cases: &[(&'static str, Site)]) -> Vec<(Vec<String>, Vec<PlaceAt>)> {
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(12));
     let mut out = Vec::new();
     for part in cases.chunks(threads) {
@@ -185,88 +182,30 @@ fn all(cases: &[(&'static str, Site)]) -> Vec<(Vec<String>, Vec<PlaceAt>)> {
     out
 }
 
+/// The named cases, each with every fault found.
+fn none_wrong(cases: &[(&'static str, Site)]) {
+    let found = all(cases);
+    let wrong: Vec<_> = found.iter().flat_map(|(w, _)| w.clone()).collect();
+    for ((kind, site), (_, places)) in cases.iter().zip(&found) {
+        assert!(!places.is_empty(), "{kind} {site:?} offers no place");
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+const fn indoors(building: &'static str, room: &'static str, at: [i64; 2], yaw: i64) -> Site {
+    Site {
+        room: Some((building, room)),
+        at,
+        yaw,
+    }
+}
+
+/// The rehearsal's table (#8646, step 31): 1.0 m inside the wall and 1.4 m to the side of the front door, turned as
+/// its pusher left it. Its west seat's stand point was beyond the wall.
 #[test]
-fn sweep() {
-    let facts = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
-    let mut cases = Vec::new();
-    for b in ["hall", "building"] {
-        let things = facts.get("things").and_then(Json::arr).unwrap();
-        let t = things
-            .iter()
-            .find(|t| t.get("id").and_then(Json::str) == Some(b))
-            .unwrap();
-        for o in t.get("openings").and_then(Json::arr).unwrap() {
-            let at = ints(o.get("at"));
-            for side in ["from", "to"] {
-                let r = o.get(side).and_then(Json::str).unwrap().to_owned();
-                if r == "outside" {
-                    continue;
-                }
-                let r: &'static str = Box::leak(r.into_boxed_str());
-                let (_, ring) = room(&facts, (b, r));
-                let (x0, x1) = (
-                    ring.iter().map(|p| p[0]).min().unwrap(),
-                    ring.iter().map(|p| p[0]).max().unwrap(),
-                );
-                let (z0, z1) = (
-                    ring.iter().map(|p| p[1]).min().unwrap(),
-                    ring.iter().map(|p| p[1]).max().unwrap(),
-                );
-                println!(
-                    "OPENING {b} {:?} {side} {r} at {at:?} width {:?} room x {x0}..{x1} z {z0}..{z1}",
-                    o.get("id"),
-                    o.get("width")
-                );
-                let clamp = |v: i64, a: i64, b: i64| v.max(a).min(b);
-                let face = [clamp(at[0], x0, x1), clamp(at[1], z0, z1)];
-                let n = if at[0] < x0 {
-                    [1, 0]
-                } else if at[0] > x1 {
-                    [-1, 0]
-                } else if at[1] < z0 {
-                    [0, 1]
-                } else {
-                    [0, -1]
-                };
-                for d in [1_000, 1_400] {
-                    for off in [-1_411, 0, 900] {
-                        for yaw in [0, 79_100, 200_000] {
-                            let p = [
-                                face[0] + n[0] * d + n[1] * off,
-                                face[1] + n[1] * d - n[0] * off,
-                            ];
-                            if !inside(&[[x0 + 850, z0 + 850], [x1 - 850, z1 - 850]], p) {
-                                continue;
-                            }
-                            for kind in ["card_table", "bench"] {
-                                cases.push((
-                                    kind,
-                                    Site {
-                                        room: Some((b, r)),
-                                        at: p,
-                                        yaw,
-                                    },
-                                ));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let (mut bad, mut places) = (0, 0);
-    for ((k, s), (wrong, ps)) in cases.iter().zip(all(&cases)) {
-        places += ps.len();
-        if !wrong.is_empty() {
-            bad += 1;
-            println!("BAD {k} {s:?}");
-            for w in wrong {
-                println!("   {w}");
-            }
-        }
-    }
-    println!(
-        "SWEEP {} cases, {places} places, {bad} cases bad",
-        cases.len()
-    );
+fn a_table_set_down_inside_a_door_is_joined_from_its_own_side() {
+    none_wrong(&[(
+        "card_table",
+        indoors("hall", "hall", [-1_411, 18_996], 79_100),
+    )]);
 }
