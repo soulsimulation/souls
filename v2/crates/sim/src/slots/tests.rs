@@ -452,6 +452,153 @@ fn i8726_a_thing_in_use_a_carried_thing_and_one_moved_while_being_taken() {
     assert_eq!(w.slots.holder(w.chair), Some(b), "still in it");
 }
 
+/// #8794: a place nobody can stand at to take it is not offered, not counted free and not chosen: the thing's other
+/// place is, though it is farther; named, it is refused at once with the way out, and so is a thing with no other free.
+/// It is offered again once somebody can stand there. A body in a place that loses its ground keeps it, over a restart
+/// too, and leaves it as it leaves any.
+#[test]
+fn i8794_a_place_nobody_can_stand_at_is_not_offered_and_its_sitter_keeps_it() {
+    let (sit, rise) = (mv("souls:sit"), mv("souls:rise"));
+    let mut w = world(chair());
+    let near = w.slots.place(w.chair).unwrap().clone();
+    let far = PlaceAt {
+        point: Vec3::new(near.point.x + 900_000, near.point.y, near.point.z),
+        place: Place {
+            slot: 2,
+            ..near.place.clone()
+        },
+        ..near.clone()
+    };
+    w.slots.add(far).expect("a second place");
+    let (thing, b) = (w.chair, w.bodies[0]);
+    let named = |w: &mut World, slot: Option<u64>| {
+        let geo = w.geo();
+        let ask = Request {
+            body: b,
+            thing,
+            slot,
+            mv: &sit,
+            stance: Stance::Sit,
+        };
+        let done = w.slots.commit(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &geo,
+            &w.floors,
+            &[ask],
+            0,
+        );
+        done.into_iter().next().expect("an answer").1
+    };
+    assert_eq!(w.slots.free(&w.c, b, thing), Some(1), "the nearest");
+    w.slots.changes();
+
+    assert!(w.slots.set_ground(thing, 1, false));
+    assert!(!w.slots.set_ground(thing, 1, false), "no change");
+    assert_eq!(w.slots.changes(), vec![thing], "who waits for it is told");
+    assert_eq!(w.slots.free(&w.c, b, thing), Some(2), "passed over");
+    assert!(w.slots.free_places(thing, 1).is_empty() && w.slots.full(thing, 1));
+    assert_eq!(w.slots.free_places(thing, 2), vec![0], "the other stays");
+    let refused = |r: Result<u64, replica::effects::Refusal>| {
+        let why = r.expect_err("nobody can stand there");
+        assert_eq!(why.name, crate::slots::PLACE_NO_GROUND, "{}", why.detail);
+        assert!(
+            why.detail.contains("slot 1") && why.detail.contains("next: move the thing away"),
+            "{}",
+            why.detail
+        );
+    };
+    refused(named(&mut w, Some(1)));
+    w.slots.set_ground(thing, 2, false);
+    refused(named(&mut w, None));
+    assert!(w.slots.in_use(&w.c).is_empty(), "nobody took one");
+
+    w.slots.set_ground(thing, 1, true);
+    assert_eq!(w.slots.free(&w.c, b, thing), Some(1), "offered again");
+    named(&mut w, None).expect("a sit");
+    w.run(i64::MAX);
+    w.slots.set_ground(thing, 1, false);
+    assert_eq!(w.slots.holder_in(thing, 1), Some(b), "its sitter keeps it");
+    assert!(
+        w.slots
+            .ground_refused(w.bodies[1], thing, Some(1))
+            .is_none(),
+        "held: it is taken, whatever its ground"
+    );
+    let geo = w.geo();
+    let n = w
+        .slots
+        .rise(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &geo,
+            b,
+            &rise,
+            2_000_000,
+        )
+        .expect("it leaves");
+    let contact = w.moves.record(n).expect("in progress").contact_at();
+    w.run(contact + 1);
+    assert_eq!(w.slots.holder(thing), None);
+
+    // Opened again with the body in it: handed back, its place kept or not by the log.
+    for was in [Some(Vec3::ZERO), None] {
+        let mut w = world(chair());
+        w.slots.set_ground(w.chair, 1, false);
+        let (thing, b) = (w.chair, w.bodies[0]);
+        w.slots
+            .restore(&mut w.c, b, (thing, Some(1)), was, None, Stance::Sit, 0)
+            .expect("its own place");
+        assert_eq!(w.slots.holder_in(thing, 1), Some(b));
+    }
+}
+
+/// #8794: ground cut again gives the places on it, by square and by floor, and none far from it; a place moved away is
+/// no longer found where it was.
+#[test]
+fn i8794_changed_ground_gives_the_places_on_it() {
+    use crate::walk::town::Recut;
+    let mut w = world(chair());
+    let at = w.slots.place(w.chair).unwrap().clone();
+    let (key, floor) = ((w.chair, 1), at.floor);
+    let squares = |of: &[(i32, i32)]| Recut {
+        squares: of.iter().copied().collect(),
+        ..Recut::default()
+    };
+    let on = |w: &World, cut: &Recut| {
+        w.slots
+            .on_ground(floor, cut)
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    // Taken from near the origin: within reach of the four squares round it.
+    for sq in [(0, 0), (-1, 0), (0, -1), (-1, -1)] {
+        assert_eq!(on(&w, &squares(&[sq])), vec![key], "{sq:?}");
+    }
+    assert!(on(&w, &squares(&[(1, 0), (5, 5)])).is_empty());
+    let read = Recut {
+        floors: std::collections::BTreeSet::from([floor]),
+        ..Recut::default()
+    };
+    assert_eq!(on(&w, &read), vec![key], "its floor read again");
+    let whole = Recut {
+        whole: true,
+        ..Recut::default()
+    };
+    assert_eq!(on(&w, &whole), vec![key]);
+    let moved = PlaceAt {
+        point: Vec3::new(88_000_000, at.point.y, 88_000_000),
+        ..at
+    };
+    assert!(w.slots.follow(w.chair, vec![moved]));
+    assert!(on(&w, &squares(&[(0, 0)])).is_empty(), "left");
+    assert_eq!(on(&w, &squares(&[(5, 5)])), vec![key], "where it is now");
+}
+
 /// #8385: a seat that runs with its cabin keeps its run and its places: only an edit registers a ride again.
 #[test]
 fn i8385_a_seat_that_runs_with_its_cabin_is_not_followed() {
@@ -4335,6 +4482,12 @@ fn i7265_a_body_seated_in_a_thing_moves_over_to_another_of_its_places() {
         w.sit(&[0], &sit)[0].1.clone().expect("sat");
         w.run(i64::MAX);
         assert_eq!(w.slots.holder_in(w.chair, 1), Some(b), "seated in slot 1");
+        // #8794: nobody could stand at the other place; one who never stands up needs no ground.
+        w.slots.set_ground(w.chair, 2, false);
+        let other = w.bodies[1];
+        assert!(w.slots.ground_refused(b, w.chair, Some(2)).is_none());
+        assert!(w.slots.ground_refused(other, w.chair, Some(2)).is_some());
+        assert!(w.slots.full(w.chair, 2) && !w.slots.all_held(w.chair, 2));
         let geo = w.geo();
         let over = Request {
             body: b,

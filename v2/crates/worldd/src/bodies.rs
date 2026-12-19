@@ -2162,6 +2162,11 @@ impl Bodies {
                 self.slots
                     .free(&self.runner.controller, body, node)
                     .and_then(|slot| self.slots.place_in(node, slot))
+                    // None free: where one can stand by it (#8794), before where nobody can.
+                    .or_else(|| {
+                        let mut of = self.slots.places_of(node);
+                        of.find(|p| !self.slots.no_ground(node, p.place.slot))
+                    })
                     .or_else(|| self.slots.place(node))
             })
             .flatten();
@@ -2357,10 +2362,15 @@ impl Bodies {
                 };
                 match bind(&slots, free, 0, true) {
                     Bound::Slot { rank, .. } => Ok((rank, list[rank].clone())),
-                    Bound::Ended(n) => Err(Refusal {
-                        name: n,
-                        detail: format!("none of the {} free", slots.len()),
-                    }),
+                    Bound::Ended(n) => {
+                        // #8794: one nobody can stand at is said so, not taken for held.
+                        let mut named = list.iter().filter_map(|k| k.target());
+                        let ground = named.find_map(|t| self.slots.ground_refused(a.body, t, None));
+                        Err(ground.unwrap_or_else(|| Refusal {
+                            name: n,
+                            detail: format!("none of the {} free", slots.len()),
+                        }))
+                    }
                     Bound::Recheck { .. } => Err(refusal("place-taken", a.body)),
                 }
             }

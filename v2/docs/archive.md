@@ -147,6 +147,21 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    `souls:moved`, `souls:changed` and `souls:removed`; an undo `souls:undone` and a redo `souls:redone`. With the actor
    `[2, creator]` they are the rows God Mode's edit log reads (`apps/web/src/v2-engine/edit-log.ts`), only the days
    and split hours whose counts (rule 10) count one of them.
+   A thing that changes holder has a row under itself (#8801, `part_rows`), read from the change, since a set-down's
+   record names no event and a crew's events are at the crew: `souls:taken` (into its actor's hand), `souls:given`
+   (into another's), `souls:lifted` (by a crew), `souls:set-down`, `souls:put` (into a place of a thing) or
+   `souls:made` (by a Soul or a creator). A crew's carry has one row for each carrier, at one time. A take's row
+   stands in place of its `souls:effect` row. No row says where a thing came from.
+   Nothing is said of a thing that is private, or in a private thing or a closed container, as the world stood at that
+   moment (#8837, `Unseen`). It is one rule for every row: those of named events, a creator's edits and an act's events
+   among them, and those of a change of holder. A row is left out when the node it names is out of sight, or
+   when all that its event changed is (a thing placed in a closed container, whose row would name the container). What
+   the container itself does is told. The entry that moves a thing is judged where it puts it, and one that removes a
+   thing where it was. The counts (rule 10) are made of the same rows, so they leave out the same.
+   Where a thing was is read from the log; which kinds are closed containers is not. The log pins a kind by its hash,
+   not its entry's words, so an index made again (a fork's at each open) goes by the world's kinds as they are now: a
+   kind that has stopped being a closed container has its old hidden moves told, and one that has become one has its
+   old open moves left out.
 10. **The coarse levels** count those events by kind: per ten minutes for a day (144 slots) and per day for a year of
     365 world days. A day's timeline is drawn from its counts; scrubbing reads them while the handle moves and seeks
     on release (V9).

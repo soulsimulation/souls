@@ -577,6 +577,14 @@ speed_bars() {
     echo "::warning::a speed bar was missed (see above)"'
 }
 
+search_score() {
+  # How well the pinned client's `find` answers the search test set, on its three worlds (#8846): printed, with no bar. It
+  # fails when a world is not the one its answers were read from. After client_steps, which links the exporter's packages.
+  step search-score bash -c 'cargo build --release -p gatewayd -p worldd -p directoryd --locked --quiet &&
+    t=$(cd "${CARGO_TARGET_DIR:-target}" && pwd) && cd .. &&
+    V2_BIN=$t/release V2_REPLICA_PKG=$PWD/v2/target/wasm-load/pkg node tools/client-eval/search/run.mjs'
+}
+
 # The pre-push check. Changed means against the merge base with V2_QUICK_BASE (default origin/main), plus uncommitted
 # and untracked files. A change to the workspace's Cargo.toml, Cargo.lock, clippy.toml or toolchain lints everything.
 # It lints the changed crates only: a crate whose dependents break is CI's catch, not this one's.
@@ -637,5 +645,6 @@ if on facts-tools && [[ -n $full ]]; then for c in templates import-world import
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served
+  [[ -z $full ]] || search_score
   [[ -z $full ]] || speed_bars
 fi

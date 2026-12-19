@@ -681,7 +681,7 @@ fn w3c_actual_fork_base_physical_inputs_restart_store_only_and_rolling_seek() {
         assert_eq!(store.get(&key).unwrap().unwrap().bytes, bytes);
     }
     assert_eq!(
-        m20_store_sum(&store),
+        m20_store_sum_but_the_ten_cups(&store),
         "eb5d948a717977871ec00985ece534d6a4e2de2a28b220b285a02736a5669be7",
         "M20: the bytes the whole-world bundler wrote"
     );
@@ -1185,8 +1185,14 @@ fn w3c_existing_text_store_redactions_refresh_publication_and_store_only_rebuild
     );
     assert_eq!(w3c_append(&mut fork, &raw), 1);
     let store = Memory::default();
-    let mut a =
-        Archiver::open_based_with_redactions(&store, PREFIX, &base, text.redactions()).unwrap();
+    let mut a = Archiver::open_based_with_redactions(
+        &store,
+        PREFIX,
+        &base,
+        text.redactions(),
+        Default::default(),
+    )
+    .unwrap();
     a.push(0, fork.head.clone()).unwrap();
     a.push(1, raw).unwrap();
     a.flush().unwrap();
@@ -1224,19 +1230,27 @@ fn w3c_existing_text_store_redactions_refresh_publication_and_store_only_rebuild
     for bundle in &fresh {
         w3c_vectors(&fork.header, bundle);
     }
-    for (key, bytes) in archive::rebuild_views_with_redactions(&fetched, text.redactions()).unwrap()
+    for (key, bytes) in
+        archive::rebuild_views_with_redactions(&fetched, text.redactions(), Default::default())
+            .unwrap()
     {
         assert_eq!(
             store.get(&format!("{PREFIX}{key}")).unwrap().unwrap().bytes,
             bytes
         );
     }
-    let reopened =
-        Archiver::open_based_with_redactions(&store, PREFIX, &base, text.redactions()).unwrap();
+    let reopened = Archiver::open_based_with_redactions(
+        &store,
+        PREFIX,
+        &base,
+        text.redactions(),
+        Default::default(),
+    )
+    .unwrap();
     drop(reopened);
     assert_eq!(stored_bundles(&store, PREFIX, &fetched).unwrap(), fresh);
     assert_eq!(
-        m20_store_sum(&store),
+        m20_store_sum_but_the_ten_cups(&store),
         "346addcdf39c2d564f7d170fa83b8c564a0d2d8c4c310acb879442b2ae008579",
         "M20: the bytes the whole-world bundler wrote"
     );
@@ -1588,9 +1602,55 @@ fn b15_an_idle_fresh_world_publishes_its_open_window() {
 /// Every object the archive wrote, its keys and bytes, as one SHA-256: what M20 (#5554) pins, so the based bundler
 /// writes the same bytes after it stopped copying the whole world per record and per effect.
 fn m20_store_sum(store: &Memory) -> String {
+    store_sum(store, |_, bytes| Some(bytes))
+}
+
+/// [`m20_store_sum`] of a fork's store but for what its head set down (#8801). A fork takes its parent's bodies away,
+/// and the world sets down the cup each of the ten held: the public event index has those ten rows, and nothing else
+/// in the store is other than it was before it had them.
+fn m20_store_sum_but_the_ten_cups(store: &Memory) -> String {
+    use replica::effects::Actor;
+    use replica::history::events::{Counts, EventIndex};
+    const SET_DOWN: &str = "souls:set-down";
+    let (mut cups, mut counted) = (std::collections::BTreeSet::new(), Vec::new());
+    let sum = store_sum(store, |key, bytes| {
+        if key.contains("history/everyone/events/") {
+            let mut index = EventIndex::read(&bytes).unwrap();
+            index.rows.retain(|r| {
+                let cup = r.kind.as_str() == SET_DOWN;
+                if cup {
+                    assert_eq!(r.actor, Actor::World);
+                    assert!(cups.insert(r.node), "each cup once");
+                }
+                !cup
+            });
+            (!index.rows.is_empty()).then(|| index.to_bytes().unwrap())
+        } else if key.contains("history/everyone/counts/") {
+            let mut level = Counts::read(&bytes).unwrap();
+            level.counts.retain(|(_, kind), n| {
+                let cup = kind.as_str() == SET_DOWN;
+                if cup {
+                    counted.push(*n);
+                }
+                !cup
+            });
+            (!level.counts.is_empty()).then(|| level.to_bytes().unwrap())
+        } else {
+            Some(bytes)
+        }
+    });
+    assert_eq!(cups.len(), 10, "the cup each body held");
+    assert_eq!(counted, [10, 10], "in the day's counts and the year's");
+    sum
+}
+
+/// The sum of every object, each as `of` gives it; one it gives nothing for is left out.
+fn store_sum(store: &Memory, mut of: impl FnMut(&str, Vec<u8>) -> Option<Vec<u8>>) -> String {
     let mut all = Vec::new();
     for key in store.keys() {
-        let bytes = store.get(&key).unwrap().unwrap().bytes;
+        let Some(bytes) = of(&key, store.get(&key).unwrap().unwrap().bytes) else {
+            continue;
+        };
         all.extend(key.as_bytes());
         all.extend((bytes.len() as u64).to_le_bytes());
         all.extend(bytes);
@@ -1805,7 +1865,10 @@ fn m20_a_fork_history_bundles_byte_identical_to_the_whole_world_bundler() {
         again.extend(b.bytes());
     }
     assert_eq!(
-        (m20_store_sum(&store), to_hex(&replica::ids::sha256(&again))),
+        (
+            m20_store_sum_but_the_ten_cups(&store),
+            to_hex(&replica::ids::sha256(&again))
+        ),
         (
             "6c315cf3e476aa9764010da10bb745d3b4e6f9dbbb8c27b9e603d3af103f3969".to_owned(),
             "60ece502a22c46faa18d0b32ba154768bb9fbedfec74410032964b0c717098c9".to_owned()
