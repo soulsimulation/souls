@@ -502,7 +502,8 @@ fn a_thing_put_into_a_closed_container_in_the_middle_of_a_walk_ends_it_without_a
 /// leaves the owner out hides it from the owner too.
 #[test]
 fn the_owner_of_a_closed_container_walks_to_what_is_in_it_and_nobody_else_does() {
-    use replica::effects::{Change, End};
+    use replica::effects::Change;
+    use replica::world_model::End;
     let (mut b, live, _) = bench();
     let n = |name: &str| live.nodes[name];
     let (walker, holder, inside) = (n("walker"), n("holder"), n("inside"));
