@@ -308,11 +308,10 @@ step front-check node --test tools/ops/front-check.test.mjs
 step install-apart bash -c 'bash tools/ops/install.sh check && node --test tools/ops/installed-imports.test.mjs tools/ops/place-created-world.test.mjs tools/ops/host-agent/host.test.mjs'
 # The operators' own tools (#8840): the cut-over's, a world's gift, limits and seeded state, the watch's look token.
 step ops-tools node --test tools/ops/cutover/eden-residents.test.mjs tools/ops/cutover/reseed-world.test.mjs \
-  tools/ops/cutover/souls-state.test.mjs tools/ops/cutover/state.test.mjs tools/ops/fountain-rim-seats.test.mjs \
-  tools/ops/give-world.test.mjs tools/ops/health/usage-counts.test.mjs tools/ops/memory-bounds.test.mjs \
-  tools/ops/seed-captured-state.test.mjs tools/ops/store-new-env.test.mjs tools/ops/tennis-court-gate.test.mjs \
-  tools/ops/test-soul.test.mjs tools/ops/watch/look-token.test.mjs tools/ops/world-limits.test.mjs \
-  tools/origin/upgrade-refusal.test.mjs
+  tools/ops/cutover/souls-state.test.mjs tools/ops/cutover/state.test.mjs tools/ops/give-world.test.mjs \
+  tools/ops/health/usage-counts.test.mjs tools/ops/memory-bounds.test.mjs tools/ops/seed-captured-state.test.mjs \
+  tools/ops/store-new-env.test.mjs tools/ops/test-soul.test.mjs tools/ops/watch/look-token.test.mjs \
+  tools/ops/world-limits.test.mjs tools/origin/upgrade-refusal.test.mjs
 # What a world costs (O11, #2721): the scripted hour, the sum check, a stopped world, the not-metered rule, the page.
 step cost node --test tools/ops/cost/cost.test.mjs
 # The cut-over's count of what a rollback leaves in the new system (X7, #2836).
@@ -503,8 +502,9 @@ step showcase-plans bash -c 'npm install --no-save --no-package-lock --no-audit 
 # A thing used together keeps its ground clear on Eden (#8374): nothing solid on a see-saw's or a chess table's
 # footprint or where its members stand. Eden exported here, on the packages the step above linked.
 step together-clear node --test tools/import-eden/export/together-clear.test.mjs
-# The exporter's things and slots against the entries the engine numbers them by, on the same linked packages (#8840).
-step export-with node --test tools/import-eden/export/with.test.ts
+# The exporter's things and slots against the entries the engine numbers them by, and the two operators' tools that read
+# Eden's things, on the same linked packages (#8840).
+step export-with node --test tools/import-eden/export/with.test.ts tools/ops/fountain-rim-seats.test.mjs tools/ops/tennis-court-gate.test.mjs
 # The standing sweep's plan step (#8468): a showcase plan's place, move and remove applied to a template's facts.
 step standing-sweep-plans node --test tools/standing-sweep/plans.test.mjs
 }
