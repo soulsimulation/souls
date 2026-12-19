@@ -72,7 +72,7 @@ const SEAT_ON_PART_M = 0.15;
 export type EntitySnapshot = { contract: string; worldId: string; seq: number; counter?: number; seed?: string; constants: WorldModel['constants']; state: WorldModel['state']; ground: Ground; defs: StoredDef[]; entities: Entity[]; tiles: Record<string, string>; assetBytes?: Record<string, number>; builds?: PublicSite[]; buildsRev?: number; now?: number };
 /** #8364 `handed`: the things this diff takes into a hand or sets down from one, drawn there and gone at once (no drop or
  *  rise): the hand has them the moment the layer has not, and the other way round (#8850: on the frame itself, `hands`). */
-type DiffMsg = { type: 'edge'; kind: 'world-diff'; seq: number; handed?: string[]; diff: { upserts: Entity[]; removes: string[]; defs: StoredDef[]; tiles: string[]; world?: Partial<WorldModel['state']> }; ground?: Ground; defs?: StoredDef[] };
+type DiffMsg = { type: 'edge'; kind: 'world-diff'; seq: number; handed?: string[]; inPlace?: string[]; diff: { upserts: Entity[]; removes: string[]; defs: StoredDef[]; tiles: string[]; world?: Partial<WorldModel['state']> }; ground?: Ground; defs?: StoredDef[] };
 
 const SECTOR_TILES = 4;              // 4×4 tiles (256 m) per terrain mesh
 const TERRAIN_STEP = 2;              // metres between terrain vertices in the picture
@@ -782,7 +782,7 @@ export class WorldEntityLayer {
       this.sites.apply(d);
       if(contextChanged&&(d as DiffMsg&{by?:string}).by!=='engine')this.onContextChanged?.();
       for (const def of [...(d.defs ?? []), ...d.diff.defs]) { this.model.defs.set('sha:' + def.hash, def); this.model.defs.set(def.ref, def); if (def.ref.startsWith('core-')) this.model.defs.set('core/' + def.ref.slice(5), def); }
-      const handed = new Set(d.handed ?? []);
+      const handed = new Set(d.handed ?? []), inPlace = new Set(d.inPlace ?? []); // #8653: `inPlace` things appear where they are, with no drop
       for (const id of d.diff.removes) { this.touched.add(id); this.model.delete(id); this.undraw(id, held.has(id) ? SITE_REFINEMENT.removalDelaySeconds : 0, handed.has(id)); }
       const existingParents = new Set(d.diff.upserts.map(e => e.in.parent).filter(id => this.model!.entities.has(id)));
       for (const e of d.diff.upserts) this.touched.add(e.id);
@@ -797,7 +797,7 @@ export class WorldEntityLayer {
       if (d.diff.world) { const before = JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null); this.model.state = { ...this.model.state, ...d.diff.world } as WorldModel['state']; if (JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null) !== before) { this.rebuildTerrain(); this.buildHorizon(); } }   // #8148: a creator's palette, live
       if (d.ground) this.sites.refreshAll(true); else this.sites.refitDiff(d);
       this.arriving = [];
-      try { for (const e of d.diff.upserts) this.draw(e, !handed.has(e.id), false, existingParents.has(e.in.parent)); } finally { this.stagger(this.arriving); this.arriving = null; }
+      try { for (const e of d.diff.upserts) this.draw(e, !handed.has(e.id) && !inPlace.has(e.id), false, existingParents.has(e.in.parent)); } finally { this.stagger(this.arriving); this.arriving = null; }
       // children ride with a moved parent: refresh their targets without easing
       const upserted = new Set(d.diff.upserts.map(e => e.id));
       for (const e of d.diff.upserts) for (const cid of this.model.subtree(e.id).slice(1)) { const c = this.model.entities.get(cid); if (c && !upserted.has(cid)) this.draw(c, false); }

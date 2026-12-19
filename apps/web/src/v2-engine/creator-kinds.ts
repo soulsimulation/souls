@@ -340,6 +340,9 @@ export class CreatorKinds {
     return d;
   }
 
+  /** The layer's id of a node: its own origin when the world's scene draws it, else the one this class gives it. */
+  private entityOf(id: string): string { const n = this.nodes.get(id); return n?.origin && layerDraws(n) ? n.origin : entityId(id); }
+
   /** Whether a node the stream still holds has this origin (a thing removed and placed again under it: the layer's still). */
   private holds(o: string): boolean { for (const n of this.nodes.values()) if (n.origin === o) return true; return false; }
 
@@ -371,7 +374,7 @@ export class CreatorKinds {
   next(layer: LayerLike | null | undefined, at: number, after?: number, only?: ReadonlySet<string>): WorldDiff | null {
     const m = layer?.model, seq = layer?.seq;
     if (!m || typeof seq !== 'number') return null;
-    const defs: StoredDef[] = [], upserts: unknown[] = [], removes: string[] = [], handed: string[] = [], inHandNow = new Set<string>();
+    const defs: StoredDef[] = [], upserts: unknown[] = [], removes: string[] = [], handed: string[] = [], inPlace: string[] = [], inHandNow = new Set<string>();
     const hand = (eid: string) => { handed.push(eid); };
     // a def goes with each diff while the layer does not hold it (a resync takes the world's own defs again)
     const held = (m as { defs?: { has(k: string): boolean } }).defs, need = (d: StoredDef) => !held?.has(d.ref) && !defs.includes(d);
@@ -423,6 +426,9 @@ export class CreatorKinds {
       if (this.sent.get(eid) === key && m.entities.has(eid) && !(d && need(d.def))) continue;
       if (d && need(d.def)) defs.push(d.def);
       if (this.inHands.delete(eid) && !m.entities.has(eid)) hand(eid);
+      // #8653: a thing made in a place of a thing already there (a roll laid on a table) appears in that place: the drop
+      // from the sky is for what is put down on the ground
+      else if (n.slot != null && n.parent && !m.entities.has(eid) && m.entities.has(this.entityOf(n.parent))) inPlace.push(eid);
       // K5: a part carried laid flat is drawn so (the layer's `r: [yaw, x, z]`), and stood up again once set down so
       const r = turnOf(to, this.tilted.has(eid));
       if (to.tilt) this.tilted.add(eid); else this.tilted.delete(eid);
@@ -440,7 +446,7 @@ export class CreatorKinds {
       if (m.entities.has(eid)) { removes.push(eid); if (inHandNow.has(eid)) { hand(eid); this.inHands.add(eid); } }
     }
     if (!upserts.length && !removes.length) return null;
-    return { type: 'edge', kind: 'world-diff', seq: Math.max(seq, after ?? seq) + 1, at, by: 'engine', ...(handed.length ? { handed } : {}), diff: { upserts, removes, defs, tiles: [] } };
+    return { type: 'edge', kind: 'world-diff', seq: Math.max(seq, after ?? seq) + 1, at, by: 'engine', ...(handed.length ? { handed } : {}), ...(inPlace.length ? { inPlace } : {}), diff: { upserts, removes, defs, tiles: [] } };
   }
 }
 
