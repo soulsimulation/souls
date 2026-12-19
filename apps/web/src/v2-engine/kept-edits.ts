@@ -69,6 +69,15 @@ export function keptWords(e: KeptEdit, nodes: ReadonlyMap<string, BuildNode> | n
 export const IN_CLOSED = 'inside a closed container';
 export const inClosed = (e: KeptEdit) => e.things.some((t) => t.closed);
 
+/** What an empty list says; `told`: whether the world told its kept edits. One that does not (an older world, or one that
+ *  cannot be asked now) leaves the closed containers out. */
+export const emptyWords = (told: boolean) => told ? 'No edits in the last week. Each place, move, change, undo and redo shows here.'
+  : 'No edits to show from the last week. Each place, move, change, undo and redo shows here, but not those inside a closed container: Undo may take back one of them.';
+/** What the list says of closed containers, so that a gap has its reason. */
+export const closedWords = (told: boolean) => told
+  ? 'Edits inside a closed container are listed only to you, and only while they can be undone: until the world restarts, or you make a new edit after undoing them.'
+  : 'Edits inside a closed container are not listed here now: Undo may take back one the list does not show.';
+
 /** One line of the list, as the world told it: the edit made, undone or redone at that time. */
 export type Told = { kept: KeptEdit; as: KeptState };
 /** "Placed the coffee mug in the chest", "Undid: placed the coffee mug in the chest". */

@@ -2,7 +2,7 @@
 // their place and named by an undo and a redo.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { keptWords, readKept, toldWords, turnedBy, turnedNote, withKept, type KeptEdit } from './kept-edits.ts';
+import { closedWords, emptyWords, keptWords, readKept, toldWords, turnedBy, turnedNote, withKept, type KeptEdit } from './kept-edits.ts';
 import type { Edit } from './edit-log.ts';
 import type { BuildNode } from './creator-build.ts';
 
@@ -60,4 +60,13 @@ test('an undo is named by the newest edit undone before its receipt, never by on
   assert.equal(turnedBy(own, 'undo', 70), null);
   assert.equal(turnedNote(own[1]!, 'undo', null), 'Undid: placed the coffee mug in the chest (inside a closed container).');
   assert.equal(turnedNote(own[2]!, 'redo', null), 'Redid: placed the coffee mug in the chest.');
+});
+
+test('a world that does not tell its kept edits: the list never claims to show every edit, and says Undo may take back another', () => {
+  for (const words of [emptyWords(false), closedWords(false)]) {
+    assert.match(words, /closed container/);
+    assert.match(words, /Undo may take back one/);
+  }
+  assert.doesNotMatch(emptyWords(true), /not those/);
+  assert.match(closedWords(true), /listed only to you/);
 });

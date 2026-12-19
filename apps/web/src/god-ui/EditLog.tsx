@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { decode as cbor } from 'cborg';
 import { editPage, editWords, fetchGet, type Edit, type EditRow } from '../v2-engine/edit-log.ts';
 import { buildNodes } from '../v2-engine/creator-build.ts';
-import { IN_CLOSED, inClosed, toldWords, withKept, type KeptEdit } from '../v2-engine/kept-edits.ts';
+import { closedWords, emptyWords, IN_CLOSED, inClosed, toldWords, withKept, type KeptEdit } from '../v2-engine/kept-edits.ts';
 import { v2HistoryBase } from '../v2-engine/history.ts';
 import { ago } from './GodModal.tsx';
 
@@ -62,7 +62,7 @@ function EditList({ base, grant, kept }: { base: string; grant: string | null; k
   const shown = edits && own && me ? withKept(edits, own, me, before) : edits as ReturnType<typeof withKept> | null;
   return <section className="gm-more gm-edits" data-edit-log={shown?.length ?? ''} aria-label="Edits, newest first">
     <h3 className="gm-h">Edits</h3>
-    {shown && !shown.length && <p className="gm-empty" data-edit-log-empty="1">No edits in the last week. Each place, move, change, undo and redo shows here.</p>}
+    {shown && !shown.length && <p className="gm-empty" data-edit-log-empty="1">{emptyWords(!!own)}</p>}
     {!!shown?.length && <ol className="gm-edit-list">
       {shown.map((e) => <li key={`${e.at} ${e.creator}`} data-edit-at={e.at}>
         <span className="gm-edit-what">{e.told ? toldWords(e.told, nodes) : editWords(e, nodes)}
@@ -71,7 +71,7 @@ function EditList({ base, grant, kept }: { base: string; grant: string | null; k
           <span className="gm-when" title={new Date(e.at / 1000).toLocaleString()}>{ago(e.at / 1000, nowMs)}</span></span>
       </li>)}
     </ol>}
-    {own && <p className="gm-empty" data-edit-log-own="1">Edits inside a closed container are listed only to you, and only while they can be undone: until the world restarts, or you make a new edit after undoing them.</p>}
+    {shown && (own || !!shown.length) && <p className="gm-empty" data-edit-log-own="1">{closedWords(!!own)}</p>}
     {error && <p className="gm-error" role="status">{error}</p>}
     {before !== null && <button type="button" className="gm-textbtn gm-edits-earlier" data-edit-log-earlier="1" disabled={busy} onClick={() => void more()}>{busy ? 'Reading…' : 'Earlier'}</button>}
   </section>;
