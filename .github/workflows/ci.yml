@@ -437,6 +437,7 @@ jobs:
               # the tools' own tests (tool-tests.mjs toolTests, #8840)
               mapfile -t files < <(node .github/scripts/tool-tests.mjs list | grep .)
               BRAIN_MODE=fake node --test --test-concurrency=4 "${files[@]}"
+              python3 -B tools/cdn/install_key_test.py
               ;;
             kinds)
               # The kinds' case files: the entry format and its gates (check, look, prove), and form-rules' own tests over
