@@ -5550,6 +5550,18 @@ fn an_oversize_rows_edit_is_refused_by_name_and_the_world_keeps_answering() {
         (2, "edit.too-large"),
         "three writes of a 7 MB field in one batch"
     );
+    // #8380: a row the field already holds changes nothing: done, with no entry. The log still gains the intent as
+    // it was sent; what it gains is printed.
+    std::thread::sleep(Duration::from_secs(2));
+    let log = std::fs::metadata(w.dir.join("log")).unwrap().len();
+    let got = edit(vec![rows(vec![row(0, 7 << 20)])]);
+    assert_eq!(got.kind, 1, "rows that change nothing are done: {got:?}");
+    assert!(got.entries.is_empty(), "with nothing changed: {got:?}");
+    std::thread::sleep(Duration::from_secs(2));
+    let grew = std::fs::metadata(w.dir.join("log")).unwrap().len() - log;
+    println!(
+        "i8380 served: rows that change nothing of a 7 MB field: answer {got:?}, log +{grew} bytes"
+    );
     let got = edit(vec![wall(&w, -30 * M, 30 * M)]);
     assert_eq!(got.kind, 1, "the world still answers and edits: {got:?}");
 }
