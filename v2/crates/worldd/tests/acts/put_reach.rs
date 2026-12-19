@@ -1,0 +1,179 @@
+//! #8744: a thing the world chose for a put that moves it into a place alone (a bicycle wheeled into a bike rack, a
+//! made-up raft moored at a berth), too far from where it is put: the same acts are refused `out-of-reach` as before,
+//! and the words now say how far, the reach, and the stand point, where the Soul can walk now.
+use super::*;
+
+/// A berth whose stand point is on its north side, and the raft bodies stand on that it moors.
+const BERTH: &str = r#"{ "format": "souls-entry/1", "kind": "test:berth", "owner": "thing",
+  "points": { "quay": { "role": "stand", "at_mm": [0, 0, -900], "yaw_mdeg": 0 } },
+  "slots": { "mooring": { "admits": "thing", "most": 1, "at_mm": [0, 0, 0], "stand": "quay" } },
+  "geometry": { "bounds_mm": [2600, 200, 1800] },
+  "forms": { "moor": { "who": "anyone", "starts": "act",
+    "takes": { "raft": { "type": "thing", "select": { "of": "things", "kind": "test:raft", "in": "here",
+        "anchor": "me", "order": "nearest", "rank": 1 } },
+      "at": { "type": "slot", "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest",
+        "rank": 1 } } },
+    "needs": [{ "need": "slot_free", "slot": { "arg": "at" } }],
+    "steps": [{ "step": "walk_to", "point": { "arg": "at" } }, { "step": "put", "slot": { "arg": "at" } }],
+    "effects": [{ "change": "reparent", "what": { "arg": "raft" }, "into": { "arg": "at" }, "event": "moored" }] } },
+  "motion": { "how": "fixed" } }"#;
+const RAFT: &str = r#"{ "format": "souls-entry/1", "kind": "test:raft", "owner": "thing",
+  "geometry": { "bounds_mm": [2400, 250, 1600] }, "motion": { "how": "wheeled" }, "loose": { "ever": true } }"#;
+
+/// One put: the act, its argument, the entry it is asked of and of the thing it moves, the stand point's z (mm, from
+/// the place) and the reach (the thing's half size and 1.5 m).
+struct Put {
+    verb: &'static str,
+    arg: &'static str,
+    place: &'static str,
+    thing: &'static str,
+    stand: i64,
+    reach: i64,
+}
+const PUTS: [Put; 2] = [
+    Put {
+        verb: "eden:park",
+        arg: "bike",
+        place: "eden:bike_rack",
+        thing: "eden:bicycle",
+        stand: 1_200,
+        reach: 2_400,
+    },
+    Put {
+        verb: "test:moor",
+        arg: "raft",
+        place: "test:berth",
+        thing: "test:raft",
+        stand: -900,
+        reach: 2_700,
+    },
+];
+
+fn with_these() -> Json {
+    let Json::Obj(mut all) = entries() else {
+        unreachable!("the entries")
+    };
+    for (kind, text) in [
+        (
+            "eden:bike_rack",
+            include_str!("../../../../../content/kinds/vehicles/bike_rack.json"),
+        ),
+        (
+            "eden:bicycle",
+            include_str!("../../../../../content/kinds/vehicles/bicycle.json"),
+        ),
+        ("test:berth", BERTH),
+        ("test:raft", RAFT),
+    ] {
+        all.push((kind.into(), parse(text).unwrap()));
+    }
+    Json::Obj(all)
+}
+
+fn place() -> Id {
+    id(120)
+}
+fn thing() -> Id {
+    id(121)
+}
+/// Clear ground west of the fixtures, µm.
+fn spot(dz: i64) -> Vec3 {
+    Vec3::new(-54_000_000, 0, 40_000_000 + dz)
+}
+fn walkers() -> Result<Bodies, replica::effects::Refusal> {
+    let (town, ground) = town();
+    bodies_on(town, ground, [(ground, spot(4_000_000)), (ground, at2())])
+}
+
+/// The put asked with nothing named, its thing `off` µm beyond the stand point (in the first walker's hand when none):
+/// the world, the Soul's client and the answer with its words.
+fn asked(put: &Put, off: Option<i64>, tag: &str) -> (Run, Client, Result<(), String>, String) {
+    let g = ground();
+    let z = put.stand * 1_000;
+    let (on, mut moved) = match off {
+        Some(off) => create(thing(), PLANK, g, spot(z + off)),
+        None => create(thing(), PLANK, w1(), Vec3::ZERO),
+    };
+    if let (None, Change::Create { pose, .. }) = (off, &mut moved) {
+        pose.frame.slot = Some(1);
+        pose.support = Support::Slot;
+    }
+    let mut all = built();
+    for (_, c) in &mut all {
+        if let Change::Create { node, pose, .. } = c
+            && *node == w1()
+        {
+            pose.position = spot(4_000_000);
+        }
+    }
+    all.extend([
+        borrowing(create(place(), RACK, g, spot(0)), put.place, &[]),
+        borrowing((on, moved), put.thing, &[]),
+    ]);
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| walkers()));
+    cfg.engine = Some((tree_rules(), Vec::new()));
+    let (run, mut a, _) = serve_world(
+        tag,
+        world_of(zone_place(), all),
+        with_these(),
+        cfg,
+        Mem::with(Vec::new()),
+    );
+    let got = a.act(put.verb, Some(place()), BTreeMap::new()).map(|_| ());
+    let words = a.detail().unwrap_or_default();
+    println!("#8744 {} {off:?}: {got:?}: {words}", put.verb);
+    (run, a, got, words)
+}
+
+#[test]
+fn i8744_a_thing_too_far_to_put_says_how_far_and_where_to_stand() {
+    for (k, put) in PUTS.iter().enumerate() {
+        let (run, mut a, got, words) = asked(put, Some(9_000_000), &format!("i8744-far{k}"));
+        assert_eq!(got, Err("out-of-reach".to_owned()));
+        let (x, z) = (-54_000, 40_000 + put.stand);
+        assert_eq!(
+            words,
+            format!(
+                "{}: 9000 mm to {} from where it is put, reach {} mm; next: bring it nearer, then stand at ({x}, {z}) \
+                 mm and ask again",
+                put.arg,
+                replica::world_model::show(thing()),
+                put.reach
+            )
+        );
+        a.act(
+            "test:walk",
+            Some(ground()),
+            point(Vec3::new(x * 1_000, 0, z * 1_000)),
+        )
+        .expect("the stand point named is one the Soul can walk to");
+        run.stop();
+    }
+}
+
+/// Words only: at exactly the reach the put is done and a micrometre past it refused, as before; one in the hand is
+/// never measured.
+#[test]
+fn i8744_what_is_refused_out_of_reach_is_as_before() {
+    for (k, put) in PUTS.iter().enumerate() {
+        let reach = put.reach * 1_000;
+        for (n, off) in [Some(reach), None].into_iter().enumerate() {
+            let (run, _, got, words) = asked(put, off, &format!("i8744-in{k}{n}"));
+            assert!(
+                got.as_ref().err().is_none_or(|e| e != "out-of-reach"),
+                "{} {off:?}: {words}",
+                put.verb
+            );
+            got.expect("put in its place");
+            run.stop();
+        }
+        let (run, _, got, words) = asked(put, Some(reach + 1), &format!("i8744-past{k}"));
+        assert_eq!(got, Err("out-of-reach".to_owned()));
+        assert!(
+            words.contains(&format!("{} mm to ", put.reach + 1)),
+            "{words}"
+        );
+        run.stop();
+    }
+}
