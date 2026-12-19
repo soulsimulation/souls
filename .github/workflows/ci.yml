@@ -480,6 +480,13 @@ jobs:
                 echo "::error::a decoder test skipped: SOULS_REPLICA_PKG must hold the built replica package (#5744)"; exit 1
               fi
               ;;
+            floaters)
+              # #8771: the Little Martians model tools, an npm package of their own: installed from its lock file with no
+              # install scripts, then the model build on a made-up archive, the preview's bundle and the policy table.
+              npm ci --prefix tools/floaters --ignore-scripts --no-audit --no-fund
+              node --test tools/floaters/floaters.test.mjs
+              node tools/floaters/policy-table.mjs
+              ;;
             pickup)
               # K36b (#6094): the served client is the `soul` release v2/client/release.json names. Fetched and checked
               # by hash (gh, with GH_TOKEN), its kit's protocol the world's; then the compatibility tests against

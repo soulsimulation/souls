@@ -1,6 +1,6 @@
-//! #8714: an undo of a land edit cuts the ground once (the guard's cut is the walkers' maps'), and what it installs
-//! equals a town built whole; on another basis than the guard's it is cut again, and equals the whole too. The same
-//! land edits show an edit's own cut is kept (#3743): a hill's and a pond's.
+//! #8714: an undo of a land edit cuts the ground once (the guard's cut is the walkers' maps' and the checker's own
+//! town's), and what it installs equals a town built whole, so the edit after it is cut once too; on another basis than
+//! the guard's it is cut again, and equals the whole too. The same land edits show an edit's own cut is kept (#3743).
 
 use super::*;
 use crate::buildsafe::{Committed, MapBasis, Taken};
@@ -201,7 +201,7 @@ impl W {
         .expect("planned");
         let kept = planned.take_map().expect("the guard's ground");
         let as_planned = encode(&kept.part().to_value()).unwrap();
-        let mut maps = PreparedMaps::prepare_classes(
+        let maps = PreparedMaps::prepare_classes(
             &copy,
             &planned,
             Some(kept),
@@ -218,18 +218,14 @@ impl W {
         let was = Before::of(self.live.tree(), reads);
         let c = sim::edit::commit(&mut self.live, &mut self.ids, &planned, &[], 7).expect("done");
         self.history.record(&was, &self.live, &c.part, None);
-        let map = maps.checker.take();
-        self.install(maps, c.part, map);
+        self.install(maps, c.part);
         (cuts, [as_planned, as_prepared])
     }
 
-    /// The committed part on the walkers' town, and handed to the checker's with the ground kept for it, if any.
-    fn install(
-        &mut self,
-        maps: PreparedMaps,
-        part: Arc<Part>,
-        map: Option<sim::walk::town::Rebuilt>,
-    ) {
+    /// The committed part on the walkers' town, and handed to the checker's with the ground kept for it, as `answers`
+    /// hands an edit's and an undo's.
+    fn install(&mut self, mut maps: PreparedMaps, part: Arc<Part>) {
+        let map = maps.checker.take();
         self.walkers.install(maps.live, &part).expect("installed");
         self.checker.add(Taken {
             seed: None,
@@ -238,8 +234,8 @@ impl W {
     }
 
     /// The newest edit's undo (or the newest undo's redo) checked on the checker's town against `source`, committed
-    /// and installed as the world does. → the cuts its check made.
-    fn undo(&mut self, redo: bool, source: &MapBasis) -> u64 {
+    /// and installed as the world does. → the cuts its check made, and those the checker's town made to take it.
+    fn undo(&mut self, redo: bool, source: &MapBasis) -> [u64; 2] {
         let copy = self.live.frozen();
         // The checker's town catches up with the edits committed since, before the undo is looked at.
         self.checker.on(&copy, Some(self.ground), false);
@@ -260,6 +256,7 @@ impl W {
                 sizes: &sizes.collect(),
                 source: Some(source),
                 movers: &[],
+                stages: &measures::EditStages::start(),
             },
             &mut self.checker,
         )
@@ -271,13 +268,20 @@ impl W {
         } else {
             self.history.undo(live, &self.world, actor, 9, &mut rule)
         };
-        // As `answers` hands an undo on: with no ground for the checker's town, which cuts its own.
-        self.install(
-            checked.maps.expect("maps"),
-            done.expect("undone").part,
-            None,
-        );
-        cuts
+        self.install(checked.maps.expect("maps"), done.expect("undone").part);
+        let before = safety::cuts();
+        self.checker
+            .on(&self.live.frozen(), Some(self.ground), false);
+        [cuts, safety::cuts() - before]
+    }
+
+    /// Whether the checker's town stands on the walkers' very basis, with every edit installed.
+    fn shared(&mut self) -> bool {
+        let town = self
+            .checker
+            .on(&self.live.frozen(), Some(self.ground), false);
+        let basis = town.expect("the checker's town").basis();
+        basis.same(&self.walkers.basis())
     }
 
     /// The walkers' town equals one built whole from the same tree: in every class each surface's pieces, and the
@@ -347,7 +351,7 @@ fn an_undo_of_a_land_edit_cuts_the_ground_once_and_equals_the_whole() {
         // Its undo.
         let source = w.source();
         let cuts = w.undo(false, &source);
-        println!("{what} undone: {cuts} cuts");
+        println!("{what} undone: {cuts:?} cuts (its check, the checker's town)");
         let tiles = |t: &replica::tree::Tree| {
             t.node(t.handle(w.ground).unwrap()).unwrap().fields()[&F_TILES].clone()
         };
@@ -356,31 +360,35 @@ fn an_undo_of_a_land_edit_cuts_the_ground_once_and_equals_the_whole() {
             "{what} undone: flat again"
         );
         w.equals_the_whole(&format!("{what} undone"));
-        assert_eq!(cuts, 1, "{what} undone: the guard's cut is the maps'");
+        assert_eq!(
+            cuts,
+            [1, 0],
+            "{what} undone: the guard's cut is the maps' and the checker's town's"
+        );
+        assert!(w.shared(), "{what} undone: one basis for both towns");
+        // So a pond right after the undo is cut once too, as after any edit.
+        let (cuts, [planned, prepared]) = w.land(SPOT, -900, Some(-200));
+        println!("a pond right after {what} undone: {cuts} cuts");
+        assert!(planned == prepared, "the part prepared as it was planned");
+        assert_eq!(cuts, 1, "a pond right after {what} undone");
+        w.equals_the_whole(&format!("a pond after {what} undone"));
     }
 }
 
-/// The guard's ground is used only on the very basis it was cut on: on a basis that is merely equal (the checker's
-/// town cut the undo before this redo itself, as it does when it is handed no ground) the maps' ground is cut again.
+/// The guard's ground is used only on the very basis it was cut on: on a basis that is merely equal (the checker's town
+/// built whole again, as after a check that panicked) the maps' ground is cut again.
 #[test]
 fn an_undo_on_another_basis_than_its_guards_is_cut_again_and_equals_the_whole() {
     let mut w = W::new();
     w.land(SPOT, 1_500, None);
+    assert!(w.shared(), "one basis after an edit");
+    w.checker.reset();
+    assert!(!w.shared(), "a town built whole has a basis of its own");
     let source = w.source();
-    w.undo(false, &source);
-    let source = w.source();
-    assert!(
-        !w.checker
-            .on(&w.live.frozen(), Some(w.ground), false)
-            .expect("the checker's town")
-            .basis()
-            .same(&source.basis),
-        "the checker's town cut the undo's ground itself"
-    );
-    let cuts = w.undo(true, &source);
+    let [cuts, _] = w.undo(false, &source);
     assert_eq!(
         cuts, 2,
-        "the redo's ground is cut on the walkers' own basis"
+        "the undo's ground is cut on the walkers' own basis"
     );
-    w.equals_the_whole("a hill redone");
+    w.equals_the_whole("a hill undone");
 }

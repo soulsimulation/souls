@@ -19,7 +19,7 @@
  * WebP q80 ≤ 2048 px → Draco), plus one necessary step: prune(), so the accessors of the stripped
  * morph targets are dropped instead of being written out unreferenced.
  *
- * Usage: node build-assets.mjs [--archive <path>] [--force]
+ * Usage: node build-assets.mjs [--archive <path>] [--out <dir>] [--force]
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -36,8 +36,9 @@ import { CHARACTERS, KIN, LICENSE } from './sources.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..', '..');
-const OUT = path.join(REPO, 'worlds', 'littlemartians', 'characters');
 const argv = process.argv.slice(2);
+// --out <dir> writes somewhere else than the world's own folder (floaters.test.mjs).
+const OUT = argv.includes('--out') ? path.resolve(argv[argv.indexOf('--out') + 1]) : path.join(REPO, 'worlds', 'littlemartians', 'characters');
 // The Little Martians 3d-models archive (not in the repo): --archive <dir>, or LM_3D.
 const ARCHIVE = argv.includes('--archive') ? argv[argv.indexOf('--archive') + 1] : process.env.LM_3D;
 const FORCE = argv.includes('--force');

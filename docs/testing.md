@@ -269,6 +269,9 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
 - **The decoder tests run in the `decoder` leg.** It builds the replica WASM package, sets `SOULS_REPLICA_PKG` and runs
   the two tests that skip without it (`canonical-appearance.test.mjs`, `creator-build.test.ts`), failing if either skips;
   only a change to `v2/crates/replica/`, `v2/Cargo.lock` or those tests' files picks it, and the daily full run (#5744).
+- **The Little Martians model tools run in the `floaters` leg** (#8771). `tools/floaters` is an npm package outside the
+  pnpm workspace: the leg installs it from its lock file with install scripts off, rebuilds the models from a made-up
+  archive, bundles the preview page and runs the policy table. Only a change in that folder picks it, and the daily run.
 - **The release bundle is built in the `release-bundle` job** (#6367): the release job's own install
   (`v2/tools/ops/release/prepare.sh`) and `release.sh bundle` with stand-ins for the cargo programs
   (`bundle-check.sh`), so an import the release's install set lacks fails its own PR. A change to what the bundle reads
