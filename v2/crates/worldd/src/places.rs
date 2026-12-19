@@ -252,7 +252,8 @@ pub fn stand_clear(
     // A stand point in a doorway's clearance is one the spot tables never give a walker (N9): a walk to it ends
     // a ring out, beyond the sit's reach, so it is moved out of the doorway as a blocked one is moved clear.
     let passage = |p: Vec3| sim::walk::town::in_passage(buildings, &[], ground, floor, p);
-    let clear = if view.stand_near(floor, stand, 1, None).is_none() || view.sealed(floor, stand) {
+    let blocked = view.stand_near(floor, stand, 1, None).is_none() || view.sealed(floor, stand);
+    let clear = if blocked {
         clear_near(view, floor, stand)
     } else if passage(stand) {
         out_of_passage(view, floor, stand, point, &passage)
@@ -262,7 +263,10 @@ pub fn stand_clear(
     // By a doorway, the point stays on the thing's own side of it (#8754).
     let side = OwnSide::new(view, buildings, ground, place, floor_y);
     let by_doorway = side.reaches(stand)
-        && (passage(stand) || side.across(stand) || clear.is_some_and(|c| side.across(c)));
+        && ((blocked && clear.is_none())
+            || passage(stand)
+            || side.across(stand)
+            || clear.is_some_and(|c| side.across(c)));
     let clear = match clear {
         Some(c) if !side.across(c) => Some(c),
         c if by_doorway => side.clear(view, stand, &passage).or(c),
@@ -296,6 +300,9 @@ struct Doorway<'a> {
     middle: Vec3,
     through: [i64; 2],
     width: i64,
+    /// Whether both its ends are on the place's floor: a door between two rooms of it, a gate on the ground. Only then
+    /// is a point of that floor past it; beyond any other lies another floor, where no stand point of this one is.
+    between: bool,
     /// Its building's boxes, read once and only when asked.
     solids: std::cell::OnceCell<Vec<Solid>>,
 }
@@ -364,6 +371,7 @@ impl<'a> OwnSide<'a> {
                         middle,
                         through,
                         width: l.width,
+                        between: l.ends.iter().flatten().filter(|e| e.floor == floor).count() == 2,
                         solids: std::cell::OnceCell::new(),
                     });
                 }
@@ -392,7 +400,7 @@ impl<'a> OwnSide<'a> {
     /// Whether `p` lies past a doorway from the thing: the straight way between them goes through the doorway, or
     /// through the wall it is in within a form's reach of it. Round the end of that wall is no way past it.
     fn across(&self, p: Vec3) -> bool {
-        self.doorways.iter().any(|d| {
+        self.doorways.iter().filter(|d| d.between).any(|d| {
             let from = if d.past(self.at) != 0 {
                 self.at
             } else {
