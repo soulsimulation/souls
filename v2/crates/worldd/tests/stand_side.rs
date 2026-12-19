@@ -5,7 +5,7 @@
 //!
 //! N2's test world (`testworld::generate`) with one thing more, the library's card table or bench
 //! (`content/kinds`), set down by a door: both sides of a door, outside doors and doors between rooms of one floor,
-//! turned several ways. Each place, as a start registers it and as a set-down has it follow the thing
+//! turned several ways, registered on one thread and again on eight. Each place, as a start registers it and as a set-down has it follow the thing
 //! (`worldd::places::stand_clear`), has a stand point where a body stands, out of every doorway, joined to the rest of
 //! the world, and in the room its thing is in (read from the facts' own outlines), and a body on the other side of the
 //! door finds its walk's end there.
@@ -23,13 +23,13 @@ const BENCH: &str =
 /// Where a thing is set down: the building and its room (none: the open ground), its place in the building's frame
 /// (or the ground's), mm, and its turn, millidegrees.
 #[derive(Clone, Copy, Debug)]
-pub struct Site {
-    pub room: Option<(&'static str, &'static str)>,
-    pub at: [i64; 2],
-    pub yaw: i64,
+struct Site {
+    room: Option<(&'static str, &'static str)>,
+    at: [i64; 2],
+    yaw: i64,
 }
 
-pub fn ints(v: Option<&Json>) -> Vec<i64> {
+fn ints(v: Option<&Json>) -> Vec<i64> {
     let Some(Json::Arr(a)) = v else {
         return Vec::new();
     };
@@ -42,7 +42,7 @@ pub fn ints(v: Option<&Json>) -> Vec<i64> {
 }
 
 /// The room's floor middle, its floor's height and its outline, in its building's frame, mm.
-pub fn room(facts: &Json, (building, room): (&str, &str)) -> ([i64; 3], Vec<[i64; 2]>) {
+fn room(facts: &Json, (building, room): (&str, &str)) -> ([i64; 3], Vec<[i64; 2]>) {
     let named = |a: &Json, id: &str| a.get("id").and_then(Json::str) == Some(id);
     let things = facts.get("things").and_then(Json::arr).unwrap();
     let b = things.iter().find(|t| named(t, building)).unwrap();
@@ -58,7 +58,7 @@ pub fn room(facts: &Json, (building, room): (&str, &str)) -> ([i64; 3], Vec<[i64
 }
 
 /// Whether the point is in the outline (even-odd).
-pub fn inside(ring: &[[i64; 2]], [x, z]: [i64; 2]) -> bool {
+fn inside(ring: &[[i64; 2]], [x, z]: [i64; 2]) -> bool {
     let crossed = |k: &usize| {
         let ([ax, az], [bx, bz]) = (ring[*k], ring[(k + 1) % ring.len()]);
         (az > z) != (bz > z) && ((x - ax) * (bz - az) < (z - az) * (bx - ax)) == (bz > az)
@@ -167,7 +167,7 @@ fn judged(kind: &str, site: Site) -> (Vec<String>, Vec<PlaceAt>) {
 }
 
 /// Every case, each in its own world, a few at a time.
-pub fn all(cases: &[(&'static str, Site)]) -> Vec<(Vec<String>, Vec<PlaceAt>)> {
+fn all(cases: &[(&'static str, Site)]) -> Vec<(Vec<String>, Vec<PlaceAt>)> {
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(6));
     let mut out = Vec::new();
     for part in cases.chunks(threads) {
@@ -210,20 +210,27 @@ fn a_table_set_down_inside_a_door_is_joined_from_its_own_side() {
     )]);
 }
 
-/// The same holds for a bench, at the same door and at the narrow one.
+/// The same holds for a bench: in the doorway itself, in the corner by an outside door, and by a door between two rooms.
 #[test]
-fn a_bench_set_down_inside_a_door_is_sat_on_from_its_own_side() {
+fn a_bench_set_down_by_a_door_is_sat_on_from_its_own_side() {
     none_wrong(&[
-        ("bench", indoors("hall", "hall", [-1_411, 19_000], 0)),
-        ("bench", indoors("hall", "hall", [0, 19_000], 0)),
-        ("bench", indoors("hall", "hall", [14_000, 10_000], 90_000)),
+        ("bench", indoors("hall", "hall", [0, 20_000], 79_100)),
+        (
+            "bench",
+            indoors("building", "r0a", [-6_411, -4_900], 200_000),
+        ),
+        (
+            "bench",
+            indoors("building", "r0a", [-3_100, -2_100], 135_000),
+        ),
+        ("bench", indoors("building", "r0c", [1_900, 3_900], 135_000)),
     ]);
 }
 
 /// A door between two rooms of one floor, in a building turned 33 degrees: from either side of it, no stand point is
 /// in the room beyond.
 #[test]
-fn a_thing_by_a_door_between_two_rooms_is_used_from_its_own_room() {
+fn a_table_by_a_door_between_two_rooms_is_joined_from_its_own_room() {
     none_wrong(&[
         (
             "card_table",
@@ -231,25 +238,50 @@ fn a_thing_by_a_door_between_two_rooms_is_used_from_its_own_room() {
         ),
         (
             "card_table",
-            indoors("building", "r0a", [-3_500, -2_100], 135_000),
+            indoors("building", "r0b", [-500, -1_589], 135_000),
         ),
-        ("card_table", indoors("building", "r0b", [-500, -1_589], 0)),
         (
             "card_table",
             indoors("building", "r0b", [-500, -3_900], 200_000),
         ),
         (
-            "bench",
-            indoors("building", "r0a", [-3_100, -2_100], 135_000),
+            "card_table",
+            indoors("building", "r0c", [1_500, 3_900], 79_100),
+        ),
+        (
+            "card_table",
+            indoors("building", "r0d", [4_100, -1_589], 200_000),
         ),
     ]);
 }
 
-/// In a corner, by the outside door: a stand point beyond the wall is not brought back into the doorway's clearance.
+/// By an outside door, on either side of it: no stand point in its clearance, on a floor level with the ground beyond,
+/// in the doorway itself, and in a corner with another door near.
 #[test]
-fn a_table_in_the_corner_by_a_door_keeps_the_doorway_clear() {
-    none_wrong(&[(
-        "card_table",
-        indoors("building", "r0a", [-6_411, -4_500], 135_000),
-    )]);
+fn a_table_by_an_outside_door_leaves_its_doorway_clear() {
+    let outdoors = |at, yaw| Site {
+        room: None,
+        at,
+        yaw,
+    };
+    none_wrong(&[
+        (
+            "card_table",
+            indoors("building", "r0a", [-5_000, -5_900], 200_000),
+        ),
+        (
+            "card_table",
+            indoors("building", "r0a", [-6_411, -4_500], 135_000),
+        ),
+        (
+            "card_table",
+            indoors("building", "r0a", [-4_100, -4_900], 135_000),
+        ),
+        (
+            "card_table",
+            indoors("building", "r0d", [6_900, 900], 79_100),
+        ),
+        ("card_table", outdoors([1_411, 40_800], 200_000)),
+        ("card_table", outdoors([16_200, 73_411], 200_000)),
+    ]);
 }
