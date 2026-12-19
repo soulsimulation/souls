@@ -79,6 +79,34 @@ async function meet(seats) {
   if (!await viewer.until((v) => Object.values(ids).every((id) => v.nodes.has(pageKey(id))), 30_000)) throw new Error(`the stream lacks a thing: ${viewer.errors.join(' ')}`);
 }
 
+const THINGS = ['chair', 'lamp', 'bowl', 'table', 'crates'];
+/** What the history says of each thing: its count, kinds and lines, without the answer's age. */
+async function histories(seat) {
+  const out = {};
+  for (const k of THINGS) { const { found, kinds, lines } = await seat.cli('history', '--thing', ids[k]); out[k] = { found, kinds, lines }; }
+  return out;
+}
+/** #8801: the world server restarted on its own folder (run.sh's SIGUSR1), and each thing's history the same after it. */
+async function restarted(seat) {
+  part = 'who did it, after a restart';
+  // the open day's index is written every few seconds: asked until the answers have stood still for longer than that
+  let before = await histories(seat), since = Date.now();
+  for (const until = since + 30_000; Date.now() < until && Date.now() - since < 8_000; await sleep(500)) {
+    const now = await histories(seat);
+    if (JSON.stringify(now) !== JSON.stringify(before)) { before = now; since = Date.now(); }
+  }
+  const line = new Promise((ok, no) => {
+    let text = '';
+    world.child.stdout.on('data', (d) => { text += d; const m = /^(restarted worldd|restart-failed .*)$/m.exec(text); if (m) (m[1].startsWith('restarted') ? ok : no)(m[1]); });
+    world.child.once('exit', () => no('the world ended'));
+  });
+  process.kill(world.pid, 'SIGUSR1');
+  await line.catch((why) => { throw new Error(String(why)); });
+  const after = await histories(seat), changed = THINGS.filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
+  rows.push({ part, who: 'page', command: 'each thing\'s history before and after', at_s: (Date.now() - t0) / 1000, outcome: changed.length ? `changed: ${changed.join(', ')}` : 'the same', before: JSON.parse(plain(JSON.stringify(before))), after: JSON.parse(plain(JSON.stringify(after))) });
+  console.error(`history after a restart: ${rows.at(-1).outcome}`);
+}
+
 async function residents() {
   const [a, b] = await both(...['ada', 'bo'].map((l) => pairSeat({ world, dir: join(dir, 'seats'), label: l, owner: `p-${l}`, name: l[0].toUpperCase() + l.slice(1) })));
   await meet([a, b]);
@@ -154,8 +182,9 @@ async function residents() {
   await stand('the room taken away');
 
   part = 'who did it';
-  for (const k of ['chair', 'lamp', 'bowl', 'table', 'crates']) await bo(`history --thing @${k}`);
+  for (const k of THINGS) await bo(`history --thing @${k}`);
   await ada('history --thing @chair');
+  await restarted(b);
 }
 
 async function creator() {
@@ -224,6 +253,7 @@ async function creator() {
   part = 'who did it';
   for (const k of ['chair', 'lamp', 'table', 'crates', 'bowl']) { await ada(`history --thing @${k}`); await make('history', '--thing', `@${k}`); }
   await make('trace', '60');
+  await restarted(s);
 }
 
 /** The steps as a table: what was asked, by whom, how long it took and the world's own words. */
