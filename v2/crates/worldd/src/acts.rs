@@ -2193,6 +2193,13 @@ impl Geometry for Sight<'_> {
         let (gap, reach) = reach_measured(entry, b, world_at(self.tree, node)?, more);
         Some((i64::try_from(gap).ok()?, i64::try_from(reach).ok()?))
     }
+
+    /// How far a thing in a closed container that keeps it from `body`'s Soul is would tell where it is (#8799).
+    fn reach_told(&self, body: Id, node: Id) -> Option<(i64, i64)> {
+        (!hidden_from(self.tree, self.kinds, node, soul_of(self.tree, body)))
+            .then(|| self.reach_gap(body, node))
+            .flatten()
+    }
 }
 
 /// The pure reach measures, shared with the run gate's world (0.135 E19).
@@ -4374,6 +4381,14 @@ fn kept_from(tree: &Tree, kinds: &Json, thing: Id, soul: Id) -> bool {
     crate::closed::Closed::of(kinds.obj().unwrap_or(&[])).keeps_places_from(tree, thing, soul)
 }
 
+/// Whether `id` is itself in a closed container that keeps it from `soul` (#8799): how far it is, and where one stands at
+/// it, is never told to that Soul. A closed container in the open is no such thing, only what it holds.
+fn hidden_from(tree: &Tree, kinds: &Json, id: Id, soul: Id) -> bool {
+    tree.handle(id)
+        .and_then(|h| tree.node(h)?.parent())
+        .is_some_and(|up| kept_from(tree, kinds, up, soul))
+}
+
 /// The name of slot `slot` (1, 2, ... in its entry's order) of `thing`, by its entry.
 fn slot_name(tree: &Tree, kinds: &Json, thing: Id, slot: u64) -> Option<String> {
     let n = tree.node(tree.handle(thing)?)?;
@@ -5953,20 +5968,29 @@ impl Acts {
                     // The first place the put is sure from (#8799), its stand point walked to; with none, the first the put
                     // may reach from some spot beside: the walk goes to such a spot where one is found, else as any walk
                     // to the thing does, and the put judges it; with none, the first there is, to say how far it is.
+                    // Whether there is one of the second is noted as the first is looked for, so the places are looked through
+                    // at most twice.
+                    let by = |on: Id| may_reach_beside(tree, &self.kinds, &needs, on, more);
+                    let some_beside = std::cell::Cell::new(false);
                     let mut found = if needs.is_empty() {
                         pick(&refuses)
                     } else {
-                        pick(&|on, s| refuses(on, s) || reached(on, s).is_err())
+                        pick(&|on, s| {
+                            if refuses(on, s) {
+                                return true;
+                            }
+                            let no = reached(on, s).is_err();
+                            if no && !some_beside.get() {
+                                some_beside.set(by(on));
+                            }
+                            no
+                        })
                     };
                     let mut beside = needs.is_empty();
                     if !beside && matches!(found, Ok(Err(_))) {
-                        found = pick(&|on, s| {
-                            refuses(on, s) || !may_reach_beside(tree, &self.kinds, &needs, on, more)
-                        });
-                        beside = matches!(found, Ok(Ok(_)));
-                        if matches!(found, Ok(Err(_))) {
-                            found = pick(&refuses);
-                        }
+                        let looked = some_beside.get();
+                        found = pick(&|on, s| refuses(on, s) || looked && !by(on));
+                        beside = looked && matches!(found, Ok(Ok(_)));
                     }
                     match found {
                         Ok(Ok((on, s))) => {
@@ -6187,8 +6211,13 @@ impl Acts {
                 if first.is_some() {
                     continue;
                 }
+                // Asked of a thing in a closed container that keeps it from the Soul, neither how far its place is from
+                // the thing nor where one stands at it is told (#8799).
+                let soul = soul_of(tree, body);
+                let hidden = |id: Id| hidden_from(tree, &self.kinds, id, soul);
                 let words = match measured {
                     None => key,
+                    Some(_) if hidden(*node) || hidden(thing) => key,
                     Some(_) if in_anothers_hand(tree, bodies.as_deref(), thing, body) => {
                         held_too_far_to_put(&key, thing)
                     }

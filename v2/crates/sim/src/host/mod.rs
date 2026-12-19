@@ -127,9 +127,14 @@ pub trait Geometry {
     fn within_reach(&self, body: Id, node: Id) -> Option<bool> {
         self.reach_gap(body, node).map(|(gap, reach)| gap <= reach)
     }
-    /// How far `node` is from `body` and how far its hand reaches to it, µm ([`Host::reach_gap`]); `None` by default.
+    /// How far `node` is from `body` and how far its hand reaches to it, µm: what a hand's reach is judged by, never told
+    /// as it is ([`Geometry::reach_told`]); `None` by default.
     fn reach_gap(&self, _body: Id, _node: Id) -> Option<(i64, i64)> {
         None
+    }
+    /// [`Geometry::reach_gap`] as far as `body`'s Soul may be told it ([`Host::reach_told`]): all of it by default.
+    fn reach_told(&self, body: Id, node: Id) -> Option<(i64, i64)> {
+        self.reach_gap(body, node)
     }
     /// Where one surface step would put `body` ([`Host::step_position`]).
     fn step_position(&self, _body: Id, _input: ControllerInput, _dt: Micros) -> Option<Vec3> {
@@ -400,9 +405,9 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
         self.geometry.within_reach(self.body, node)
     }
 
-    fn reach_gap(&self, node: Id) -> Option<(i64, i64)> {
+    fn reach_told(&self, node: Id) -> Option<(i64, i64)> {
         self.count();
-        self.geometry.reach_gap(self.body, node)
+        self.geometry.reach_told(self.body, node)
     }
 
     fn reach_more(&self) -> i64 {

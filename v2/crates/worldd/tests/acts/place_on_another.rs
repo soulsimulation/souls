@@ -175,8 +175,7 @@ fn stands() -> [Vec3; 2] {
     [spot(-100_000, 2_200_000), spot(900_000, 2_200_000)]
 }
 
-fn walkers() -> Result<Bodies, replica::effects::Refusal> {
-    let (town, ground) = town();
+fn walkers((town, ground): (Town, Id)) -> Result<Bodies, replica::effects::Refusal> {
     let [a, b] = stands();
     let mut all = bodies_on(town, ground, [(ground, a), (ground, b)])?;
     // The hooks' third place, a body's, as a served world registers it.
@@ -259,9 +258,13 @@ impl Laid {
     }
 
     fn from(made: Replica, store: Mem) -> Laid {
+        Laid::in_town(made, store, town)
+    }
+
+    fn in_town(made: Replica, store: Mem, town: fn() -> (Town, Id)) -> Laid {
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.lockstep = true;
-        cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| walkers()));
+        cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| walkers(town())));
         cfg.engine = Some((tree_rules(), Vec::new()));
         let rules = Rules {
             kinds: with_these().into(),
@@ -920,8 +923,8 @@ fn i8799_a_place_the_put_cannot_reach_from_is_passed_over_before_the_walk() {
 }
 
 /// #8799, a measurement run by hand: what an ask costs the world in a hall of 1,029 trays, two places each, all within 20 m
-/// of the Soul and none near enough to the table that sorts onto them, so every place is read in each of the three
-/// looks. Against an ask refused before any place is read, in the same world.
+/// of the Soul and none near enough to the table that sorts onto them, so every place is read in both looks.
+/// Against an ask refused before any place is read, in the same world.
 #[test]
 #[ignore = "a measurement, run by hand with nothing else running"]
 #[allow(clippy::disallowed_methods)] // It measures real time, which no rule of the world reads.
@@ -976,4 +979,69 @@ fn i8799_a_put_begun_beside_another_thing_and_out_of_reach_says_how_far() {
     let r = w.now();
     assert_eq!(parent(&r, tag).0, Some(w1()), "the tag stays in the hand");
     w.run.stop();
+}
+
+/// #8799: a thing in a closed locker nobody owns, with no way to stand near it, is refused `out-of-reach` and no word of
+/// how far it is: from a few places that would tell where it is. The same thing in the open there is told, with no next
+/// step, since bringing it nearer is what was refused.
+#[test]
+fn i8799_a_take_out_of_reach_never_tells_how_far_a_hidden_thing_is() {
+    let tag = id(153);
+    let take = |more: Vec<(Id, Change)>| {
+        let made = laid_out(false, &[], more);
+        // A block 5 m wide and deep round the place, 8 m from the walkers: nowhere within reach of it to stand.
+        let mut w = Laid::in_town(made, Mem::with(Vec::new()), || {
+            put_reach::walled(-6_000, [2_500, 2_500])
+        });
+        let got = w.one(1, 1_200, w1(), "test:take", tag, none());
+        let at = parent(&w.now(), tag).0;
+        w.run.stop();
+        println!("#8799 a take with no way near: {got:?}");
+        (got.expect_err("out of reach"), at)
+    };
+    let shut = spot(0, -6_000_000);
+    let ((name, words), at) = take(vec![
+        create(id(150), LOCKER, ground(), shut),
+        inside(tag, TAG, id(150), 1),
+    ]);
+    assert_eq!((name.as_str(), words.as_str()), ("out-of-reach", ""));
+    assert_eq!(at, Some(id(150)), "it stays in the locker");
+    let ((name, words), _) = take(vec![create(tag, TAG, ground(), shut)]);
+    assert_eq!(name, "out-of-reach");
+    let shown = replica::world_model::show(tag);
+    let said = format!(" mm to {shown} from where the body stands, reach ");
+    assert!(words.contains(&said) && !words.contains("next:"), "{words}");
+}
+
+/// #8799: a put into a tray that is itself in a closed locker, of a tag 5 m off that the caller names: refused before
+/// anybody walks, and neither how far the tray is from the tag nor where one stands at it is told. The same tray in
+/// the open is told.
+#[test]
+fn i8799_a_put_out_of_reach_never_tells_where_a_hidden_place_is() {
+    let (tray, tag) = (id(160), id(153));
+    let put = |more: Vec<(Id, Change)>| {
+        let mut w = Laid::from(laid_out(false, &[], more), Mem::with(Vec::new()));
+        let item = BTreeMap::from([(
+            1,
+            Value::Array(vec![Value::Array(vec![
+                Value::Bytes(b"item".to_vec()),
+                tag.to_value(),
+            ])]),
+        )]);
+        let got = w.one(1, 800, w1(), "test:stow", tray, item);
+        w.run.stop();
+        println!("#8799 a put into a hidden tray: {got:?}");
+        got.expect_err("out of reach")
+    };
+    let loose = || create(tag, TAG, ground(), spot(5_000_000, -3_000_000));
+    let at = spot(0, -3_000_000);
+    let (name, words) = put(vec![
+        loose(),
+        create(id(150), LOCKER, ground(), at),
+        inside(tray, TRAY, id(150), 1),
+    ]);
+    assert_eq!((name.as_str(), words.as_str()), ("out-of-reach", "item"));
+    let (name, words) = put(vec![loose(), create(tray, TRAY, ground(), at)]);
+    assert_eq!(name, "out-of-reach");
+    assert!(words.contains(" mm to "), "{words}");
 }

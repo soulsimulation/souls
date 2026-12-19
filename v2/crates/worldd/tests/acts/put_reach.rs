@@ -91,12 +91,12 @@ fn walker_at() -> Vec3 {
 /// whose middle is `wall` mm north or south of the place, when there is one.
 fn walkers(wall: Option<i64>, from: (Vec3, Vec3)) -> Result<Bodies, replica::effects::Refusal> {
     let (town, ground) = match wall {
-        Some(z) => walled(z),
+        Some(z) => walled(z, [1_000, 20]),
         None => town(),
     };
     bodies_on(town, ground, [(ground, from.0), (ground, from.1)])
 }
-fn walled(z: i64) -> (Town, Id) {
+pub(super) fn walled(z: i64, [half_x, half_z]: [i64; 2]) -> (Town, Id) {
     let mut facts = parse(&testworld::generate(1, 0).unwrap().text).unwrap();
     let Json::Obj(top) = &mut facts else {
         panic!("facts")
@@ -110,7 +110,7 @@ fn walled(z: i64) -> (Town, Id) {
     );
     let thing = format!(
         r#"{{"id": "wall", "def": "core-wall@1", "ref": "core-wall@1", "parent": null, "pose": {at}, "world": {at},
-            "scale_ppm": 1000000, "name": "wall", "solids": [[0, 0, 1000, 20, 0, 0, 2400, 0, 0]]}}"#
+            "scale_ppm": 1000000, "name": "wall", "solids": [[0, 0, {half_x}, {half_z}, 0, 0, 2400, 0, 0]]}}"#
     );
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
