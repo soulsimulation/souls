@@ -2,7 +2,6 @@
 
 /** A person starts these; each with the reason. */
 export const BY_HAND = {
-  'tools/world-launcher/travel.e2e.mjs': 'starts a launcher and two worlds of the old engine, to look at a person\'s trip between them',
   'tools/world-launcher/deploy/retention.test.sh': 'holds the clean-up of the old release host, which has GNU tools; run before that script is changed',
 };
 
@@ -100,4 +99,5 @@ export const GOING = [
   'tools/release-diagnostics/report.test.mjs',
   'tools/rename/inventory.test.mjs',
   'tools/template-upgrade/upgrade.test.mjs',
+  'tools/world-launcher/travel.e2e.mjs',
 ];
