@@ -369,9 +369,16 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
       if (typeof kind !== 'string') return refuse(i, 'bad_input', { what: 'malformed_subject' });
       const plain = (k: unknown) => (typeof k === 'string' ? k.split('@')[0] : null);
       const hands = work[actor].hands ?? {};
+      // #8854: a thing that still holds some of an amount this form moves out of what is held is kept: what did not fit
+      // is never removed with it.
+      const moved = (has(entry.forms, act.form) ? entry.forms![act.form].effects ?? [] : []).filter((x) => x && x.change === 'transfer' && has(x.from, 'held') && plain((x.from as { held?: unknown }).held) === plain(kind)).map((x) => x.field);
+      const holds = (id: string) => moved.some((f) => {
+        const k = work[id].kind, d = typeof f === 'string' && k && has(kinds, k) && has(kinds[k].state, f) ? kinds[k].state![f] : undefined;
+        return d?.type === 'int' && ((has(work[id].fields, f as string) ? work[id].fields![f as string] : d.default) as number) > (d.min ?? 0);
+      });
       for (const hand of sorted(hands)) {
         const id = hands[hand];
-        if (typeof id === 'string' && has(work, id) && plain(work[id].kind) === plain(kind)) out.push({ change: 'remove', node: id });
+        if (typeof id === 'string' && has(work, id) && plain(work[id].kind) === plain(kind) && !holds(id)) out.push({ change: 'remove', node: id });
       }
     } else if (e.change === 'remove') {
       const node = subject(e.what);

@@ -1,6 +1,6 @@
 {
  "format": "souls-effect-cases/1",
- "about": "eden:card_table's turn (#6485): a turn link of most 1 passed to the next player in joining order with `from: {\"next\": \"player\"}`, wrapping to the first; a player who left is not in the order. A player who leaves holding the turn passes it on (`leave` unlinks it with `to: {\"next\": \"player\"}`); the last one leaving holding it only takes it down, and the round is over. The engine runs the same rule on the story circle's shared cases (turns.json, v2/crates/sim/src/forms/links_tests.rs, from the replica's form-rules snapshot). A round (#8132): `deal` puts the pile back in the pack and the phase to playing, clears the last winner and takes the turn; `play_card` (a move drawn holding cards) moves one card from the hand to the pile and puts the player's card on top (`top`, most 1, taken over); after four cards `play_card` is refused and the player whose card is on top takes the pile: `winner` is linked and the phase is over, with nobody holding the turn, so the next deal is open. A hand (#8219): `sit_in` deals a new table hand (eden:table_hand, five cards from the pack) into the Soul's free hand (refused with a reason when both hands are full), and `leave` gives back whatever table hand the Soul holds; holding none, the leave takes nothing, and a hand of cards the table did not make (eden:card_hand) is never taken. A player whose card is on top who leaves before taking the pile (#8297) passes `top` on to the next player, as the turn is passed, so the round can still be won and a new one dealt. Every card is in one place (#8854): pack, pile and hands add up to 52 after every step; a leaver's cards go back to the pack. Every card is in one place (#8854): pack, pile and hands add up to 52 after every step; a leaver's cards go back to the pack. Every card is in one place (#8854): pack, pile and hands add up to 52 after every step; a leaver's cards go back to the pack.",
+ "about": "eden:card_table's turn (#6485): a turn link of most 1 passed to the next player in joining order with `from: {\"next\": \"player\"}`, wrapping to the first; a player who left is not in the order. A player who leaves holding the turn passes it on (`leave` unlinks it with `to: {\"next\": \"player\"}`); the last one leaving holding it only takes it down, and the round is over. The engine runs the same rule on the story circle's shared cases (turns.json, v2/crates/sim/src/forms/links_tests.rs, from the replica's form-rules snapshot). A round (#8132): `deal` puts the pile back in the pack and the phase to playing, clears the last winner and takes the turn; `play_card` (a move drawn holding cards) moves one card from the hand to the pile and puts the player's card on top (`top`, most 1, taken over); after four cards `play_card` is refused and the player whose card is on top takes the pile: `winner` is linked and the phase is over, with nobody holding the turn, so the next deal is open. A hand (#8219): `sit_in` deals a new table hand (eden:table_hand, five cards from the pack) into the Soul's free hand (refused with a reason when both hands are full), and `leave` gives back whatever table hand the Soul holds; holding none, the leave takes nothing, and a hand of cards the table did not make (eden:card_hand) is never taken. A player whose card is on top who leaves before taking the pile (#8297) passes `top` on to the next player, as the turn is passed, so the round can still be won and a new one dealt. Every card is in one place (#8854): pack, pile and hands add up to 52 after every step; a leaver's cards go back to the pack, and what does not fit stays in its hand.",
  "cases": [
   {
    "name": "a1_four_play_one_card_each_in_joining_order_and_the_turn_comes_back_to_the_first",
@@ -7105,8 +7105,8 @@
    }
   },
   {
-   "name": "d2_a_hand_that_does_not_fit_fills_the_pack_to_its_most_and_the_leave_is_taken",
-   "about": "#8854: a hand from another table comes back to a pack with room for two: the pack is filled to 52, never over, and the leave is accepted.",
+   "name": "d2_what_does_not_fit_in_the_pack_stays_in_the_leavers_hand",
+   "about": "#8854: a player with a hand of five leaves a table whose pack has room for two: the pack is filled to 52, never over, the hand keeps its other three, and the leave is accepted.",
    "state": {
     "actor": "b1",
     "nodes": {
@@ -7185,10 +7185,6 @@
         "n": 28,
         "to": 52,
         "by": 2
-       },
-       {
-        "change": "remove",
-        "node": "h1"
        }
       ],
       "events": [
@@ -7227,9 +7223,7 @@
        {
         "event": "eden:gave_the_hand_back",
         "node": "t1",
-        "changes": [
-         4
-        ]
+        "changes": []
        }
       ]
      }
@@ -7246,6 +7240,12 @@
      },
      "fields": {
       "cards": 52
+     }
+    },
+    "h1": {
+     "kind": "eden:table_hand",
+     "fields": {
+      "cards": 3
      }
     }
    }
@@ -8021,6 +8021,640 @@
      }
     },
     "d44.0": {
+     "kind": "eden:table_hand",
+     "fields": {
+      "cards": 5
+     }
+    }
+   }
+  },
+  {
+   "name": "d5_a_pile_that_does_not_fit_is_dealt_after_leaving_and_sitting_in_again",
+   "about": "#8854: a table in a world that took the new entry while hands dealt under the old one were still held: its pack is full and four of those cards are on the pile. The deal is refused with a step that works: leave (the hand stays, as the pack has no room), sit in again, deal.",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:card_table",
+      "links": {
+       "player": [
+        "b1"
+       ],
+       "winner": [
+        "b1"
+       ]
+      },
+      "slots": {
+       "north": [
+        "b1"
+       ]
+      },
+      "fields": {
+       "cards": 52,
+       "pile": 4,
+       "phase": "over"
+      }
+     },
+     "h1": {
+      "kind": "eden:table_hand",
+      "fields": {
+       "cards": 3
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "h1",
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "deal"
+     },
+     "receipt": "d50",
+     "expect": {
+      "verdict": "no",
+      "reason": "no_room",
+      "need": 1,
+      "detail": {
+       "node": "t1",
+       "field": "cards",
+       "room": 0,
+       "amount": 4
+      },
+      "fix": null,
+      "read": [
+       [
+        "t1/link/2",
+        0
+       ],
+       [
+        "t1/field/30",
+        4
+       ],
+       [
+        "t1/field/28",
+        52
+       ]
+      ],
+      "says": "pack_full"
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "leave"
+     },
+     "receipt": "d51",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "room"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:passed_the_turn",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:passed_the_pile",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:left_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:stood_up",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:put_the_cards_back",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:gave_the_hand_back",
+        "node": "t1",
+        "changes": []
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "south"
+      }
+     },
+     "receipt": "d52",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "t1",
+         "slot": "south"
+        }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 47
+       },
+       {
+        "change": "create",
+        "node": "d52.0",
+        "kind": "eden:table_hand",
+        "to": {
+         "node": "b1",
+         "hand": "right"
+        },
+        "fields": {
+         "cards": 5
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sat_down",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:dealt_a_hand",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:was_dealt_a_hand",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "deal"
+     },
+     "receipt": "d53",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "pile",
+        "n": 30,
+        "to": 0,
+        "by": -4
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 51,
+        "by": 4
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "phase",
+        "n": 29,
+        "to": "playing"
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "winner",
+        "n": 4,
+        "end": "b1"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b1"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:shuffled",
+        "node": "t1",
+        "changes": [
+         0,
+         1
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       },
+       {
+        "event": "eden:dealt",
+        "node": "t1",
+        "changes": [
+         4
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:card_table",
+     "links": {
+      "player": [
+       "b1"
+      ],
+      "winner": [],
+      "turn": [
+       "b1"
+      ]
+     },
+     "slots": {
+      "north": [],
+      "south": [
+       "b1"
+      ]
+     },
+     "fields": {
+      "cards": 51,
+      "pile": 0,
+      "phase": "playing"
+     }
+    },
+    "h1": {
+     "kind": "eden:table_hand",
+     "fields": {
+      "cards": 3
+     }
+    },
+    "d52.0": {
+     "kind": "eden:table_hand",
+     "fields": {
+      "cards": 5
+     }
+    }
+   }
+  },
+  {
+   "name": "d6_a_short_pack_is_filled_by_a_player_who_leaves",
+   "about": "#8854: the pack is down to two: nobody can sit in, until a player leaves and its five cards go back.",
+   "state": {
+    "actor": "b2",
+    "nodes": {
+     "room": {
+      "loose": [
+       "t1",
+       "b2"
+      ]
+     },
+     "t1": {
+      "kind": "eden:card_table",
+      "links": {
+       "player": [
+        "b1"
+       ]
+      },
+      "slots": {
+       "north": [
+        "b1"
+       ]
+      },
+      "fields": {
+       "cards": 2
+      }
+     },
+     "h1": {
+      "kind": "eden:table_hand",
+      "fields": {
+       "cards": 5
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "h1",
+       "right": null
+      }
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "south"
+      }
+     },
+     "receipt": "d60",
+     "expect": {
+      "verdict": "no",
+      "reason": "field_differs",
+      "need": 2,
+      "detail": {
+       "field": "cards",
+       "found": 2,
+       "wanted": {
+        "at_least": 5
+       }
+      },
+      "fix": {
+       "form": "give_back"
+      },
+      "read": [
+       [
+        "t1/slot/south",
+        0
+       ],
+       [
+        "b2/hand/left",
+        null
+       ],
+       [
+        "b2/hand/right",
+        null
+       ],
+       [
+        "t1/field/28",
+        2
+       ]
+      ],
+      "says": "pack_short"
+     }
+    },
+    {
+     "actor": "b1",
+     "act": {
+      "this": "t1",
+      "form": "leave"
+     },
+     "receipt": "d61",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "room"
+        }
+       },
+       {
+        "change": "set",
+        "node": "h1",
+        "field": "cards",
+        "n": 28,
+        "to": 0,
+        "by": -5
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 7,
+        "by": 5
+       },
+       {
+        "change": "remove",
+        "node": "h1"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:passed_the_turn",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:passed_the_pile",
+        "node": "t1",
+        "changes": []
+       },
+       {
+        "event": "eden:left_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:stood_up",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:put_the_cards_back",
+        "node": "t1",
+        "changes": [
+         2,
+         3
+        ]
+       },
+       {
+        "event": "eden:gave_the_hand_back",
+        "node": "t1",
+        "changes": [
+         4
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "actor": "b2",
+     "act": {
+      "this": "t1",
+      "form": "sit_in",
+      "args": {
+       "seat": "south"
+      }
+     },
+     "receipt": "d62",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "player",
+        "n": 1,
+        "end": "b2"
+       },
+       {
+        "change": "reparent",
+        "node": "b2",
+        "to": {
+         "node": "t1",
+         "slot": "south"
+        }
+       },
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "cards",
+        "n": 28,
+        "to": 2
+       },
+       {
+        "change": "create",
+        "node": "d62.0",
+        "kind": "eden:table_hand",
+        "to": {
+         "node": "b2",
+         "hand": "left"
+        },
+        "fields": {
+         "cards": 5
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:joined_the_game",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:sat_down",
+        "node": "t1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:dealt_a_hand",
+        "node": "t1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:was_dealt_a_hand",
+        "node": "t1",
+        "changes": [
+         3
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:card_table",
+     "links": {
+      "player": [
+       "b2"
+      ]
+     },
+     "slots": {
+      "north": [],
+      "south": [
+       "b2"
+      ]
+     },
+     "fields": {
+      "cards": 2
+     }
+    },
+    "d62.0": {
      "kind": "eden:table_hand",
      "fields": {
       "cards": 5

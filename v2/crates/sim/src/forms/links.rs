@@ -19,7 +19,7 @@ use replica::encode::Name;
 use replica::ids::{Id, Minter};
 use replica::world_model::{Audience, End, plain};
 
-use super::amounts::{Cx, Limits, View, out_of_hands};
+use super::amounts::{Cx, Limits, View, out_of_hands, still_holds};
 use crate::slots::Entry;
 
 type R<T> = Result<T, Refusal>;
@@ -282,7 +282,8 @@ pub struct LeftLinks {
 /// gone: each unlink of the actor's own (its Soul's `soul`, its body's `body`), in order, a link it passes on going to
 /// the role's next holder ([`pass`]), and (#8297) each thing of a kind the leave removes from the actor's hands that
 /// its body holds, but one a form's run has in use (`in_use`), as the form's own removal leaves it, and (#8854) the amount
-/// the leave gives back to the node out of those first (`amounts`: each kind's amount fields). No other effect of
+/// the leave gives back to the node out of those first (`amounts`: each kind's amount fields); one that still holds
+/// some of it, as the node had no room, is kept. No other effect of
 /// the leave is written: the world takes the member out and never moves its body nor acts for it.
 ///
 /// The entries go on the end of `written`, the world's entries of this write so far, and each sees every one before
@@ -340,7 +341,7 @@ pub fn leave_links(
                 in_use,
             )
             .unwrap_or_default(),
-            Bound::RemoveHeld { kind } if no_pass.is_none() => view
+            Bound::RemoveHeld { kind, moved } if no_pass.is_none() => view
                 .held_by(body)
                 .into_iter()
                 .filter(|t| {
@@ -348,6 +349,7 @@ pub fn leave_links(
                         .is_some_and(|k| plain(k.as_str()) == plain(kind.as_str()))
                 })
                 .filter(|t| !in_use.iter().any(|r| view.within(*r, *t)))
+                .filter(|t| !still_holds(&view, amounts, *t, moved))
                 .map(|thing| {
                     (
                         thing,

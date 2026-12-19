@@ -174,7 +174,7 @@
         }
       },
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "yes", "read": [["t1/link/2", 0]]}
+      "expect": {"verdict": "yes", "read": [["t1/link/2", 0], ["t1/field/30", 0], ["t1/field/28", 52]]}
     },
     {
       "name": "deal_while_a_turn_is_held",
@@ -382,6 +382,36 @@
       },
       "asker": {"sees": ["public"]},
       "expect": {"verdict": "no", "reason": "field_differs", "need": 2, "detail": {"field": "cards", "found": 3, "wanted": {"at_least": 5}}, "fix": {"form": "give_back"}, "read": [["t1/slot/south", 0], ["b1/hand/left", null], ["b1/hand/right", null], ["t1/field/28", 3]], "says": "pack_short"}
+    },
+    {
+      "name": "deal_a_pile_the_pack_has_no_room_for",
+      "act": {"this": "t1", "form": "deal"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "fields": {"phase": "over", "pile": 4, "cards": 52}, "links": {"player": ["b1", "b2"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
+          "b1": {"hands": {"left": null, "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 3}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "no", "reason": "no_room", "need": 1, "detail": {"node": "t1", "field": "cards", "room": 0, "amount": 4}, "fix": null, "read": [["t1/link/2", 0], ["t1/field/30", 4], ["t1/field/28", 52]], "says": "pack_full"}
+    },
+    {
+      "name": "deal_with_a_full_pack_and_no_pile",
+      "act": {"this": "t1", "form": "deal"},
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "t1": {"kind": "eden:card_table", "fields": {"phase": "over", "pile": 0, "cards": 52}, "links": {"player": ["b1", "b2"]}, "slots": {"north": ["b1"], "east": ["b2"]}},
+          "b1": {"hands": {"left": null, "right": "h1"}, "links": {"soul": ["s1"]}},
+          "b2": {"hands": {"left": null, "right": null}, "links": {"soul": ["s2"]}},
+          "h1": {"kind": "eden:table_hand", "fields": {"cards": 3}}
+        }
+      },
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict": "yes", "read": [["t1/link/2", 0], ["t1/field/30", 0], ["t1/field/28", 52]]}
     }
   ]
 }

@@ -570,6 +570,18 @@ fn fields_of<'l>(view: &View, limits: &'l Limits, node: Id) -> Option<&'l BTreeM
     of_kind(limits, view.kind(node)?.as_str())
 }
 
+/// #8854: whether `thing` still holds some of a field in `moved`, above that field's least: a form that moves those out
+/// of what is held never removes such a thing, so what did not fit is not lost.
+pub(super) fn still_holds(view: &View, limits: &Limits, thing: Id, moved: &[Name]) -> bool {
+    fields_of(view, limits, thing).is_some_and(|fields| {
+        fields.iter().any(|(n, l)| {
+            l.int
+                && moved.contains(&l.name)
+                && view.amount(thing, *n).unwrap_or(l.default) > l.min.unwrap_or(0)
+        })
+    })
+}
+
 /// #8854: the sets that move `amount` of field `field` to `node` out of what `body` holds of kind `kind`, but what is
 /// `busy` (another run has it in use, or it holds such a thing). Every thing held of that kind with such a field counts
 /// as one amount, drawn in order of their ids. The sets balance, and land in one part with the form's other effects, so
@@ -634,7 +646,10 @@ pub(super) fn out_of_hands(
     if asked > room && !leave {
         return refuse(
             "no-room",
-            format!("{} has room for {room}, {asked} asked", show(node)),
+            format!(
+                "{} has room for {room}, {asked} asked; next: make room in it, or give it to one that has room",
+                show(node)
+            ),
         );
     }
     let moved = asked.min(room);
@@ -1185,7 +1200,8 @@ impl Cx<'_> {
             ),
             // #8219: what the body holds of the kind, every one, each removed with what it holds; none held writes
             // nothing and is never refused. One another run of the body's holds (reserved) stays in its hand.
-            Bound::RemoveHeld { kind } => Ok(self
+            // One that still holds some of what the form moves out of it is kept (#8854).
+            Bound::RemoveHeld { kind, moved } => Ok(self
                 .view
                 .held_by(self.body)
                 .into_iter()
@@ -1195,6 +1211,7 @@ impl Cx<'_> {
                         .is_some_and(|k| plain(k.as_str()) == plain(kind.as_str()))
                 })
                 .filter(|t| !self.reserved.iter().any(|r| self.view.within(*r, *t)))
+                .filter(|t| !still_holds(&self.view, self.limits, *t, moved))
                 .map(|thing| {
                     (
                         thing,

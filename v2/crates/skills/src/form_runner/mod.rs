@@ -950,7 +950,9 @@ pub enum Effect {
     /// Every thing of kind `kind` the body holds removed (`"what": {"held": <kind>}`, #8219): what the actor holds of a
     /// kind, if it holds any. Holding none changes nothing and is never refused, as an `unlink` of the actor's own link
     /// that it does not hold: a leave that takes a held thing away stays always accepted.
-    RemoveHeld { kind: Name },
+    /// A thing that still holds some of a field in `moved` is kept (#8854): the fields this form moves out of what the
+    /// body holds of the kind ([`Effect::TransferHeld`]), so what did not fit is never removed with it.
+    RemoveHeld { kind: Name, moved: Vec<Name> },
     /// A `take` step's transfer (B4's, at its contact): `what` into a free hand of the body.
     Take { what: Of },
     /// A `put` step's transfer (B4's, at its contact): `what`, held by the body, into slot `slot` of the node, or of
@@ -1056,6 +1058,20 @@ fn leaves_one_role(entry: &Value, effects: &[Value]) -> bool {
                 .is_some_and(|l| entry.get("roles").and_then(|r| r.get(l)).is_some())
     });
     out.count() == 1
+}
+
+/// The fields a form of `effects` moves out of what the actor holds of `kind` (#8854).
+fn moved_out_of_held(effects: &[Value], kind: &Value) -> Result<Vec<Name>, Refusal> {
+    let plain = |k: &Value| k.str().and_then(|s| s.split('@').next().map(str::to_owned));
+    effects
+        .iter()
+        .filter(|e| e.get("change").and_then(Value::str) == Some("transfer"))
+        .filter(|e| {
+            let held = e.get("from").and_then(|f| f.get("held"));
+            held.is_some_and(|h| plain(h) == plain(kind))
+        })
+        .map(|e| a_name(text(e.get("field"), "transfer.field")?))
+        .collect()
 }
 
 /// The number of field `field` in the kind's `state`.
@@ -1496,6 +1512,7 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
             ("remove", _) => match e.get("what").and_then(|w| w.get("held")) {
                 Some(k) => Effect::RemoveHeld {
                     kind: a_name(text(Some(k), "remove.what.held")?)?,
+                    moved: moved_out_of_held(effects, k)?,
                 },
                 None => Effect::Remove {
                     what: of(e.get("what"), args)?,

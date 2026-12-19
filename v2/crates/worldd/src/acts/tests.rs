@@ -4164,6 +4164,11 @@ struct TableHeld {
 }
 
 fn table_held(cloak_ticket: bool) -> TableHeld {
+    table_of(37, cloak_ticket)
+}
+
+/// [`table_held`], with `pack` cards in the table's pack.
+fn table_of(pack: u64, cloak_ticket: bool) -> TableHeld {
     use replica::encode::Value;
     use replica::ids::{FIXTURE_SCOPE_A, Hash, Purpose};
     use replica::world_model::{FIXTURE_SCOPE_SOULS, parse_kinds, parse_world};
@@ -4189,7 +4194,7 @@ fn table_held(cloak_ticket: bool) -> TableHeld {
     };
     let world = format!(
         "{{1: [51, 52, 53], 2: {{}}, 3: [{{1: 1, 2: \"t28:ground\"}}, {{1: 2, 2: \"t28:walker\", 3: 1}}, \
-         {{1: 3, 2: \"t28:walker\", 3: 1}}, {{1: 4, 2: \"t28:walker\", 3: 1}}, {{1: 100, 2: \"eden:card_table\", 3: 1, 6: {{28: 37, 30: 1}}}}, \
+         {{1: 3, 2: \"t28:walker\", 3: 1}}, {{1: 4, 2: \"t28:walker\", 3: 1}}, {{1: 100, 2: \"eden:card_table\", 3: 1, 6: {{28: {pack}, 30: 1}}}}, \
          {{1: 101, 2: \"test:cloakroom\", 3: 1}}, {{1: 10, 2: \"eden:table_hand\", 3: 2, 4: {hand}, 6: {{28: 4}}}}, \
          {{1: 11, 2: \"test:plank\", 3: 2, 4: 2}}, {{1: 12, 2: \"eden:table_hand\", 3: 3, 4: 1}}{ticket}], \
          4: [{}, {}, {}, {}, {}, {}]}}",
@@ -4468,6 +4473,43 @@ fn i8297_a_retired_player_leaves_the_table_as_its_own_leave() {
         .acts
         .retire_leaves(&w.tree, w.souls[0], w.bodies[0], 1_000);
     left_the_table_as_its_own_leave(&w, &changes_of(&out), &["guest51"]);
+}
+
+/// #8854: a pack with room for two of the four cards a retired or away player holds takes the two; the hand keeps the
+/// rest and is not removed, and the player is out of the table all the same.
+#[test]
+fn i8854_what_does_not_fit_stays_in_the_hand_of_a_player_who_is_gone() {
+    use replica::effects::Change;
+    use replica::encode::Value;
+    let hand = Id::new(replica::ids::FIXTURE_SCOPE_A, 10).unwrap();
+    for away in [false, true] {
+        let mut w = table_of(50, false);
+        let (soul, body) = (w.souls[0], w.bodies[0]);
+        let changes = changes_of(&if away {
+            w.acts.away_leaves(&w.tree, soul, body, 0, 1_000)
+        } else {
+            w.acts.retire_leaves(&w.tree, soul, body, 1_000)
+        });
+        let counts: Vec<(Id, Value)> = changes
+            .iter()
+            .filter_map(|c| match c {
+                Change::Set { node, to, .. } => Some((*node, to.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            counts,
+            vec![(hand, Value::Uint(2)), (w.table, Value::Uint(52))],
+            "away {away}"
+        );
+        assert!(
+            !changes.contains(&Change::Remove { node: hand }),
+            "the hand is kept, away {away}: {changes:?}"
+        );
+        assert!(changes.contains(&Change::Unlink {
+            link: w.links["player51"]
+        }));
+    }
 }
 
 /// #8297 on a thing that is not a game: a guest of a cloakroom whose Soul retires, or goes away, gives its ticket back as
