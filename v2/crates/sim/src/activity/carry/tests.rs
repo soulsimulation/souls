@@ -3562,7 +3562,12 @@ mod set_down_on_another_floor {
     fn a_load_stopped_on_one_floor_rests_on_what_is_on_the_next() {
         let im = import_eden::load(TWO_FLOORS).unwrap();
         let square = |x: i64, z: i64, h: i64| -> Quad {
-            [[x - h, z - h], [x + h, z - h], [x + h, z + h], [x - h, z + h]]
+            [
+                [x - h, z - h],
+                [x + h, z - h],
+                [x + h, z + h],
+                [x - h, z + h],
+            ]
         };
         for (at, up) in [
             ([3_000_000, UP, 3_000_000], TOP),
