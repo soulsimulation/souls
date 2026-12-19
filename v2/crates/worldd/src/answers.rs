@@ -4647,6 +4647,19 @@ impl Clock {
                 }
                 checked = Err(reason.into());
             }
+            // #8800: a carrier may have taken something up since the lift's check.
+            if let (Some(engine), Some(b)) = (&self.engine, &self.bodies)
+                && let Some(full) = members.iter().find_map(|m| {
+                    engine
+                        .hands_current(&b.runner.controller, self.replica.tree(), m)
+                        .err()
+                })
+            {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                }
+                checked = Err(full.into());
+            }
             // #8725: a body may have taken a place of what a crew lifts or takes since its check: refused by that name,
             // also where the guard above saw it, so the refusal says the way out.
             let crew: Vec<Id> = members
@@ -8152,8 +8165,12 @@ impl Clock {
     /// a direct sit can commit between a take's check and its write.
     fn still_free(&self, effects: &[Effect], by: &[Id]) -> R<()> {
         self.bodies.as_ref().map_or(Ok(()), |b| {
-            b.slots
-                .still_free(&b.runner.controller, self.replica.tree(), effects, by)
+            let (c, tree) = (&b.runner.controller, self.replica.tree());
+            b.slots.still_free(c, tree, effects, by)?;
+            // #8800: nor is anything put into a hand that a crew's load has taken since.
+            self.engine
+                .as_ref()
+                .map_or(Ok(()), |e| e.still_off_load(c, tree, effects))
         })
     }
 

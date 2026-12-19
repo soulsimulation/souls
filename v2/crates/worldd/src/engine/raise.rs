@@ -42,8 +42,8 @@ use sim::ground::scene::xform_to;
 use sim::slots::Slots;
 
 use super::{
-    Act, Engine, R, Verb, apart, class_radius, face_holds, param_id, param_point, refusal, regrip,
-    stands, way_is_ground,
+    Act, Engine, R, Verb, apart, class_radius, face_holds, hands_free, param_id, param_point,
+    refusal, regrip, stands, way_is_ground,
 };
 use crate::assembly::{Carrier, Ready, Step, out_of_reach};
 
@@ -368,7 +368,19 @@ impl Raising {
     }
 }
 
+impl Raising {
+    /// Its two carriers, each with the hands its hold of the part takes (#8800).
+    fn hands(&self) -> [(Id, usize); 2] {
+        [(self.lifter, 2), (self.footer, 2)]
+    }
+}
+
 impl Engine {
+    /// The part crew `activity` raises or lowers, and the hands that takes of each carrier (#8800).
+    pub(super) fn raise_hands(&self, activity: Id) -> Option<(Id, [(Id, usize); 2])> {
+        self.raising.get(&activity).map(|ra| (ra.part, ra.hands()))
+    }
+
     /// The act `part:raise` (parameter 1 the part, lying on the crew's ground) or `part:lower` (the part the crew
     /// holds standing, or parameter 1; parameter 3 a direction on the plan to lay it toward, its own front when none),
     /// on `tree`. See the module's notes.
@@ -556,6 +568,9 @@ impl Engine {
         // Each reaches its hold from where it stands, or is named.
         out_of_reach(&ra.carriers(lf, ff)?, ra.geo.node(ra.r)?)?;
         check_sides(&[lifter, footer].map(|b| (b, super::body_class(c, b))))?;
+        // #8800: both hands of each, to raise or to lower; a crew that holds the part already is asked for none, so
+        // what it holds standing can always be laid down.
+        hands_free(c, tree, &self.rules, part, ra.hands().into_iter())?;
         // The lifter's walk beside the part, over ground its body stands on, all the way.
         let end = ra
             .geo

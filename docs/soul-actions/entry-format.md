@@ -206,7 +206,9 @@ the two hands taken from the grip's optional `hand_offsets_mm`, or otherwise 0.1
 holds along the load's length, from the carry's back toward its front. `hand_offsets_mm` is exactly two three-integer
 vectors in the entry's own frame, added to the grip's `at_mm`; the vectors sum to zero on each axis. For example,
 `[[-100, 0, 0], [100, 0, 0]]` puts the hands across a crossbar while keeping the named grip at its center. Each vector
-must convert to signed micrometres without overflow. A malformed pair or a pair on a point whose role is not `grip`
+must convert to signed micrometres without overflow. Two zero vectors put both hands at the grip's own point: the grip
+takes one hand, any other takes two, and each carrier of a lift or a take needs that many free (`hands-full` otherwise,
+[#8800](https://github.com/soulsimulation/soulsimulation/issues/8800)). A malformed pair or a pair on a point whose role is not `grip`
 is refused. The canonical point value stores the pair at key 7, so changing it changes the entry hash; omission
 preserves the old point bytes and fallback contacts. These authored offsets govern lying carry grips; the existing
 standing and raise contacts keep their own geometry. Both hands of an authored pair must be within each carrier's reach
