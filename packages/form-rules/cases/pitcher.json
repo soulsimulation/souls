@@ -71,6 +71,13 @@
       "state": { "actor": "b1", "nodes": { "room": { "children": ["b1", "s1", "p2"] }, "p1": { "kind": "eden:pitcher", "fields": { "water": 1000 }, "at_mm": [0, 0, 0] }, "s1": { "kind": "eden:stool", "at_mm": [300, 0, 0] }, "p2": { "kind": "eden:pitcher", "at_mm": [900, 0, 0] }, "b1": { "hands": { "left": "p1", "right": null }, "at_mm": [0, 0, 0] } } },
       "asker": { "sees": ["public"] },
       "expect": { "verdict": "yes" }
+    },
+    {
+      "name": "pour_into_left_out_passes_a_nearer_thing_that_counts_its_water",
+      "act": { "this": "p1", "form": "pour", "args": { "amount": 250 } },
+      "state": { "actor": "b1", "nodes": { "room": { "children": ["b1", "f1", "c1"] }, "p1": { "kind": "eden:pitcher", "fields": { "water": 1000 }, "at_mm": [0, 0, 0] }, "f1": { "kind": "eden:filter_carafe", "at_mm": [300, 0, 0] }, "c1": { "kind": "eden:cup", "at_mm": [900, 0, 0] }, "b1": { "hands": { "left": "p1", "right": null }, "at_mm": [0, 0, 0] } } },
+      "asker": { "sees": ["public"] },
+      "expect": { "verdict": "yes" }
     }
   ]
 }
