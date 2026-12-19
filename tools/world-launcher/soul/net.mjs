@@ -73,7 +73,12 @@ class TunnelAgent extends HttpsAgent {
       if (status !== 200) { fail(tunnelRefused(status)); return; }
       if (head.length > end + 4) raw.unshift(head.subarray(end + 4));
       settled = true; raw.removeListener("error", fail); raw.removeListener("end", hungUp); raw.removeListener("close", hungUp);
-      done(null, tlsConnect({ ...options, socket: raw, servername: options.servername || (isIP(host) ? undefined : host) }));
+      const world = tlsConnect({ ...options, socket: raw, servername: options.servername || (isIP(host) ? undefined : host) });
+      if (!NATIVE_PROXY) { done(null, world); return; }
+      // Node 22.24 and 24.24 fail a request whose new socket already holds bytes, here the world's answer to the TLS hello
+      // (nodejs/node#68144). Every runtime with that check has proxyEnv: there the request waits for TLS, as in Node's own tunnel.
+      world.once("error", done);
+      world.once("secureConnect", () => { world.removeListener("error", done); done(null, world); });
     };
     raw.on("data", onData);
     return undefined;
