@@ -79,13 +79,20 @@ export function placePathOf(nodes, id) {
   return out;
 }
 
+/** The most rows the client's `find` gives at once (`--limit` is 1 to 50: soul's `findLimit`). */
+export const FIND_MOST = 50;
+
 /** Where "walk to <words>" goes in a Soul's own copy: the first thing found for the words (not a body); a building is
- *  gone into, to its first room (a walk to a building's id ends at its door, outside). */
+ *  gone into, to its first room (a walk to a building's id ends at its door, outside). The room lookup asks no more
+ *  than the client gives (#8722: `--limit 80` was refused `find.limit`, so no room was ever found); a refused lookup
+ *  stops the step with its reason, never reads as "no room". */
 export async function placeIn(v2, words) {
   const found = ((await v2.cli('find', ...words.split(/\s+/))).found ?? []).filter((r) => !r.kind?.startsWith('souls:body'));
   const there = found[0] ?? null;
   if (!there?.name) return there;
-  const rooms = ((await v2.cli('find', 'room', '--limit', '80')).found ?? []).filter((r) => r.kind?.endsWith(':room') && String(r.in ?? '').split(', ').includes(there.name));
+  const asked = await v2.cli('find', 'room', '--limit', String(FIND_MOST));
+  if (asked?.ok === false) throw new Error(`placeIn: find room refused ${asked.code ?? ''}: ${asked.detail ?? asked.error ?? ''}`.trim());
+  const rooms = (asked.found ?? []).filter((r) => r.kind?.endsWith(':room') && String(r.in ?? '').split(', ').includes(there.name));
   return rooms[0] ?? there;
 }
 

@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { addedLines, checkLedger, checkPaths, checkScrub, ledgerEntries, readAllowlist, scrubLine } from './guards.mjs';
+import { fileURLToPath } from 'node:url';
+import { addedLines, checkLedger, checkPaths, checkScrub, groupKills, ledgerEntries, readAllowlist, scrubLine } from './guards.mjs';
 
 test('path guard flags databases, state files, env files and unlisted media', () => {
   const allow = readAllowlist('# comment\napps/web/pwa/icon-192.png\n');
@@ -71,6 +73,40 @@ test('ledger guard reads the real ledger', () => {
   assert.ok(entries.length >= 4);
   assert.deepEqual(Object.keys(entries[0]), ['id', 'family', 'n', 'asset']);
   assert.equal(entries[0].id, 'pip');
+});
+
+// Text only: nothing here is run (#8748).
+const GROUP_KILLS = [
+  'let _ = Command::new("kill")\n    .args(["-9", &format!("-{}", self.child.id())])\n    .status();',
+  'let _ = Command::new("/bin/kill")\n    .args(["-KILL", &format!("-{}", self.child.id())])',
+  'Command::new("kill")\n    .args([\n        "-9",\n        &format!("-{pid}"),\n    ])',
+  'Command::new("kill").arg("-9").arg(format!("-{pid}"))',
+  'Command::new("kill").args(["-s", "KILL", &format!("-{pid}")])',
+  "execFileSync('kill', ['-9', `-${pid}`])", "spawnSync('/bin/kill', ['-TERM', '-' + pid])", "execFileSync('kill', ['-9', String(-pid)])",
+  'subprocess.run(["kill", "-9", f"-{pid}"])',
+  'kill -9 -$pid', 'kill -TERM "-$pgid" 2>/dev/null', 'kill -s KILL -"$pid"', '/bin/kill -KILL -${pid}', 'kill -0 -199991', 'kill -$SIG -$(cat pid)',
+];
+test('scrub guard: a group is never ended through `kill` without `--` (#8748)', () => {
+  for (const text of GROUP_KILLS) {
+    const lines = text.split('\n').map((t, i) => ({ file: 'v2/crates/x/tests/a.rs', line: 40 + i, text: t }));
+    const got = checkScrub(lines);
+    assert.equal(got.length, 1, text);
+    assert.match(got[0], /^v2\/crates\/x\/tests\/a\.rs:40: group kill without `--`/, text);
+  }
+  for (const text of [
+    'kill -9 -- -$pid', 'kill -TERM -- "-$pgid" 2>/dev/null', 'kill -- -$pid', 'kill -9 "$pid"', 'kill -0 "$pid" 2>/dev/null || die', 'kill -$SIG $pid',
+    'systemctl kill -s KILL souls.service', 'systemctl kill --kill-whom=main -s KILL a.service', 'pkill -KILL -f -- "--home /dev/shm/x-$pgid-"',
+    'Command::new("kill").args(["-STOP", &pid]).status();', 'Command::new("/bin/kill")\n    .args(["-TERM", &self.child.id().to_string()])',
+    'Command::new("kill").args(["-9", "--", &format!("-{pid}")])', "process.kill(-child.pid, 'SIGKILL')", "execFileSync('kill', ['-9', '--', `-${pid}`])",
+  ]) assert.deepEqual(groupKills(text), [], text);
+});
+
+test('no tracked source ends a group through `kill` without `--` (#8748)', () => {
+  const root = fileURLToPath(new URL('../../', import.meta.url));
+  const files = execFileSync('git', ['ls-files', '-z', '--', 'v2', 'tools', '.github', '.claude'], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 })
+    .split('\0').filter(f => /\.(rs|[cm]?[jt]s|tsx|sh|py|ya?ml|service|md)$/.test(f) && !f.startsWith('.github/scripts/guards.'));
+  assert.ok(files.includes('v2/crates/worldd/tests/host_faults.rs') && files.length > 1000, `${files.length} files read`);
+  assert.deepEqual(files.flatMap(f => groupKills(readFileSync(root + f, 'utf8')).map(n => `${f}:${n}`)), []);
 });
 
 test('ledger guard passes an unchanged ledger, an append, and a file the base does not have', () => {

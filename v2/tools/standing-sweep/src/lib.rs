@@ -10,6 +10,11 @@
 //!   things' footprints and lines of holds as serve gives them, on each class's own ground (`Town::prepare_classes`).
 //! - Each place of a slot of several (its `most`) is judged on its own; a slot a class takes in some places and not
 //!   others says how many.
+//! - **Usable is proved, never assumed** (#8644). A class takes a place only where it has a surface of the place's
+//!   floor, the rule lets it out, and a walk of the class there ends within reach: the world's own published place
+//!   classes (`worldd::place_classes`, the fact a client reads) do not name it. A class with no surface of the floor
+//!   is never counted as taking it (the world's hand-in passes over such a place, so the rule alone proves nothing
+//!   there), nor is a class the rule lets out but no walk of it reaches.
 //!
 //! No kind is named here: what a kind's slots are, its entry says.
 
@@ -22,6 +27,7 @@ use replica::ids::{Id, Scope};
 use replica::kinds::sizes::{Build, Size};
 use replica::rules::json::{self, Value as Json};
 use sim::controller::Stance;
+use sim::mover::{Floors, Surface};
 
 /// The classes judged, smallest first.
 pub const CLASSES: [Size; 5] = Size::ALL;
@@ -35,7 +41,11 @@ pub enum Verdict {
     Some(u32, u32),
     /// Let out of none: every hand in is refused `place-no-stand-point`.
     None,
-    /// The class has no surface of the slot's floor: the world judges no rise there, and lets it in.
+    /// Let out, but no walk of the class ends within reach of a place it is let out of: the world's published place
+    /// classes name the class (`worldd::place_classes`), and its walk there is refused `souls:no-way`.
+    NoWalk,
+    /// The class has no surface of the slot's floor: the world judges no rise there, and lets it in. Unusable, never
+    /// a pass: nothing a body of the class stands on is there.
     NoFloor,
 }
 
@@ -45,12 +55,27 @@ impl Verdict {
             Verdict::Takes => "takes".into(),
             Verdict::Some(k, of) => format!("{k} of {of}"),
             Verdict::None => "none".into(),
+            Verdict::NoWalk => "no walk".into(),
             Verdict::NoFloor => "no floor".into(),
         }
     }
-    /// Whether a body of this class can take the slot at all.
+    /// Whether a body of this class can take the slot at all: let out of at least one of its places and walked to.
+    /// Never for a class with no floor there (#8644).
     pub fn takes(self) -> bool {
-        !matches!(self, Verdict::None)
+        matches!(self, Verdict::Takes | Verdict::Some(..))
+    }
+
+    /// The verdict for one class at a slot of `most` places: `floor` whether the class has a surface of the slot's
+    /// floor, `out` how many of its places let the class out, `walks` whether a walk of the class ends within reach of
+    /// a place that lets it out (the world's place classes do not name it).
+    pub fn of(floor: bool, out: u32, most: u32, walks: bool) -> Verdict {
+        match (floor, out, walks) {
+            (false, ..) => Verdict::NoFloor,
+            (true, 0, _) => Verdict::None,
+            (true, _, false) => Verdict::NoWalk,
+            (true, k, true) if k >= most => Verdict::Takes,
+            (true, k, true) => Verdict::Some(k, most),
+        }
     }
 }
 
@@ -102,10 +127,7 @@ impl Report {
     /// The slots some classes take and others do not, or some take in only some of their places.
     pub fn some_take(&self) -> impl Iterator<Item = &Row> {
         self.rows.iter().filter(|r| {
-            r.classes.iter().any(|v| v.takes())
-                && r.classes
-                    .iter()
-                    .any(|v| matches!(v, Verdict::None | Verdict::Some(..)))
+            r.classes.iter().any(|v| v.takes()) && r.classes.iter().any(|v| *v != Verdict::Takes)
         })
     }
 
@@ -122,12 +144,13 @@ impl Report {
             let n =
                 |f: &dyn Fn(Verdict) -> bool| self.rows.iter().filter(|r| f(r.classes[k])).count();
             t += &format!(
-                "{}\n    {}: {{\"takes\": {}, \"some\": {}, \"none\": {}, \"noFloor\": {}}}",
+                "{}\n    {}: {{\"takes\": {}, \"some\": {}, \"none\": {}, \"noWalk\": {}, \"noFloor\": {}}}",
                 if k == 0 { "" } else { "," },
                 q(size.name()),
                 n(&|v| v == Verdict::Takes),
                 n(&|v| matches!(v, Verdict::Some(..))),
                 n(&|v| v == Verdict::None),
+                n(&|v| v == Verdict::NoWalk),
                 n(&|v| v == Verdict::NoFloor)
             );
         }
@@ -347,12 +370,57 @@ pub fn sweep(name: &str, text: &str, kinds: Vec<(String, Json)>) -> Result<Repor
     sweep_with(name, text, kinds, &[])
 }
 
+/// [`sweep`] with the classes `hidden` judged on no floor at all (#8644): the world's own rule asked where nothing of
+/// theirs is to stand on, as for a class with no surface of a place's floor. The sweep's missing-floor control: every
+/// place it judges must be unusable for those classes, never a pass.
+pub fn sweep_without_floors(
+    name: &str,
+    text: &str,
+    kinds: Vec<(String, Json)>,
+    hidden: &[Size],
+) -> Result<Report, String> {
+    sweep_on(name, text, kinds, &[], hidden)
+}
+
+/// The world's floors as a class's body stands on them, with every surface of the classes `hidden` taken away.
+struct Hidden<'t> {
+    town: &'t sim::walk::town::Town,
+    hidden: &'t [Size],
+    none: BTreeMap<Id, Surface>,
+}
+
+impl Floors for Hidden<'_> {
+    fn for_build(&self, build: Build) -> Option<&BTreeMap<Id, Surface>> {
+        if self.hidden.contains(&build.size) {
+            Some(&self.none)
+        } else {
+            self.town.surfaces_for(build.size)
+        }
+    }
+    fn wet(&self, node: Id, at: replica::pose::Vec3) -> bool {
+        Floors::wet(self.town, node, at)
+    }
+    fn sealed(&self, node: Id, at: replica::pose::Vec3, build: Build) -> bool {
+        Floors::sealed(self.town, node, at, build)
+    }
+}
+
 /// [`sweep`], with the seats and beds of the roots named `seats_in` (each one's rise per class, [`Report::seats`]).
 pub fn sweep_with(
     name: &str,
     text: &str,
+    kinds: Vec<(String, Json)>,
+    seats_in: &[String],
+) -> Result<Report, String> {
+    sweep_on(name, text, kinds, seats_in, &[])
+}
+
+fn sweep_on(
+    name: &str,
+    text: &str,
     mut kinds: Vec<(String, Json)>,
     seats_in: &[String],
+    hidden: &[Size],
 ) -> Result<Report, String> {
     let err = |e: &dyn std::fmt::Debug| format!("{name}: {e:?}");
     let placed = stand_placed(text, &kinds).map_err(|e| err(&e))?;
@@ -447,6 +515,15 @@ pub fn sweep_with(
         slots.set_grips(thing, slot, grips);
     }
 
+    // What the world publishes of each place for each class: whether a walk of it ends within reach of a place that
+    // lets it out (`worldd::place_classes`, the fact a client reads before it walks).
+    let place_classes = worldd::place_classes::PlaceClasses::of(&mut town, &kinds, &places);
+
+    let floors = Hidden {
+        town: &town,
+        hidden,
+        none: BTreeMap::new(),
+    };
     let body = Id::new(Scope([0x8b; 16]), 1).ok_or_else(|| format!("{name}: a body id"))?;
     let mut r = Report {
         name: name.to_owned(),
@@ -473,7 +550,7 @@ pub fn sweep_with(
             let mut floor = true;
             for spot in 0..p.most() {
                 match slots
-                    .lets_out(&town, p, spot, Stance::Stand, body, build)
+                    .lets_out(&floors, p, spot, Stance::Stand, body, build)
                     .map_err(|e| err(&e))?
                 {
                     None => floor = false,
@@ -481,12 +558,8 @@ pub fn sweep_with(
                     Some(false) => {}
                 }
             }
-            classes.push(match (floor, out) {
-                (false, _) => Verdict::NoFloor,
-                (true, 0) => Verdict::None,
-                (true, k) if k == p.most() => Verdict::Takes,
-                (true, k) => Verdict::Some(k, p.most()),
-            });
+            let walks = !place_classes.cannot(p.thing, p.place.slot, size);
+            classes.push(Verdict::of(floor, out, p.most(), walks));
         }
         r.rows.push(Row {
             thing,
@@ -528,7 +601,7 @@ pub fn sweep_with(
             };
             by.push(
                 slots
-                    .lets_out(&town, p, 0, stance, body, build)
+                    .lets_out(&floors, p, 0, stance, body, build)
                     .map_err(|e| err(&e))?,
             );
         }
