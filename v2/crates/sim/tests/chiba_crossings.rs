@@ -24,7 +24,7 @@ use sim::links::Kind;
 use sim::links::swept::met;
 use sim::routes::Map;
 use sim::walk::node_of;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const SPEED: i64 = 1_400_000; // µm a second
 const TICK: i64 = 50_000; // µs
@@ -374,14 +374,16 @@ fn chiba_trace(room: bool) {
 /// within its clearance, and how many the reading with room refuses (a solid in the way that does not carry the
 /// line). Each refused one is printed with what is in its way. Holds that no crossing the ends refuse is offered
 /// with room. Then, for the town as it was read (with the open ground), the crossings refused for room. Returns
-/// the crossings refused for room, of buildings read by themselves, counted by the building's kind and definition.
-fn sweep(t: &sim::walk::town::Town, what: &str) -> BTreeMap<String, usize> {
+/// the crossings refused for room, of buildings read by themselves: each as its building's label and its line's two
+/// ends in the building's frame, mm.
+fn sweep(t: &sim::walk::town::Town, what: &str) -> BTreeSet<String> {
     use common::trace::{BODY, CENTRE};
     use sim::ground::HUMAN_RADIUS;
     use sim::links::Building;
     let mut by: BTreeMap<String, [usize; 5]> = BTreeMap::new();
     let mut things: BTreeMap<String, [usize; 2]> = BTreeMap::new();
     let mut under: BTreeMap<String, usize> = BTreeMap::new();
+    let mut refused = BTreeSet::new();
     for b in &t.buildings {
         let Some(h) = t.tree.handle(b.thing) else {
             continue;
@@ -443,6 +445,14 @@ fn sweep(t: &sim::walk::town::Town, what: &str) -> BTreeMap<String, usize> {
             assert_eq!(now.blocked, Some("link-no-room"));
             e[4] += 1;
             of[1] += 1;
+            let crossing = format!(
+                "{}: {:?} to {:?}",
+                label(&t.tree, h),
+                l.line.first().map(|p| mm(*p)),
+                l.line.last().map(|p| mm(*p))
+            );
+            println!("REFUSED-ROW     ({what:?}, {crossing:?}),");
+            assert!(refused.insert(crossing), "two crossings of one name");
             println!(
                 "  {what}: a {:?} of {} with no room for a body: {:?}",
                 l.kind,
@@ -471,11 +481,9 @@ fn sweep(t: &sim::walk::town::Town, what: &str) -> BTreeMap<String, usize> {
     if under.is_empty() {
         println!("{what}: no line offered with room rises through a solid that carries it");
     }
-    let mut refused = BTreeMap::new();
     for (thing, [lines, way]) in things {
         if way > 0 {
             println!("{what}: {thing}: {way} of {lines} crossings refused for room");
-            refused.insert(thing, way);
         }
     }
     let (mut offered, mut shut) = (0, 0);
@@ -529,44 +537,25 @@ fn risen_through(line: &[Vec3], solids: &[Solid]) -> Vec<(usize, i64)> {
     out.into_iter().collect()
 }
 
-/// **The crossings the room check refuses in our worlds** (#8412), by world and by the building's kind and
-/// definition: how many, and what stands in the way. Each is a real crossing a body is walked through a solid on
-/// while `links::WHOLE_BODY` is off, and each waits for its place to be fixed. The list only shrinks: the sweeps
-/// below hold the check's answer equal to it, so a crossing newly refused fails them, and one whose place is fixed
-/// fails them until it is taken off here. When the list is empty, `links::WHOLE_BODY` can go on.
-const REFUSED: &[(&str, &str, usize, &str)] = &[
-    (
-        "the Mars campus",
-        "eden:mars_fidelity_chiba mars-fidelity-chiba@1",
-        5,
-        "every approach from the lower level to the first upper level: the south and north partitions, the \
-         projector table and the box beside it stand on the lines (#8413)",
-    ),
-    (
-        "Eden",
-        "eden:cottage core-cottage@3",
-        11,
-        "the flight's top corner lies on the end wall's face, half the body in the wall",
-    ),
-    (
-        "Eden",
-        "eden:lighthouse core-lighthouse@3",
-        3,
-        "each flight's arrival passes through the first block of the next flight up",
-    ),
-    (
-        "Eden",
-        "eden:tower core-tower@3",
-        18,
-        "each flight's arrival passes through the first block of the next flight up",
-    ),
+/// **The crossings the room check refuses in our worlds** (#8412), each by its world, its building (kind,
+/// definition and where it stands, mm) and its line's two ends in the building's frame, mm. Each is a real crossing
+/// a body is walked through a solid on while `links::WHOLE_BODY` is off, and each waits for its place to be fixed.
+/// The list only shrinks: the sweeps below hold the check's answer equal to it, so a crossing newly refused fails
+/// them, and one whose place is fixed fails them until it is taken off here. When the list is empty,
+/// `links::WHOLE_BODY` can go on. What stands in the way:
+///
+/// - Chiba (the Mars campus): the south and north partitions, the projector table and the box beside it stand on
+///   every approach from the lower level to the first upper level (#8413).
+/// - Eden's cottages: the flight's top corner lies on the end wall's face, half the body in the wall.
+/// - Eden's towers and lighthouse: each flight's arrival passes through the first block of the next flight up.
+const REFUSED: &[(&str, &str)] = &[
 ];
 
-/// [`REFUSED`]'s crossings of `world`, as [`sweep`] counts them.
-fn listed(world: &str) -> BTreeMap<String, usize> {
+/// [`REFUSED`]'s crossings of `world`, as [`sweep`] names them.
+fn listed(world: &str) -> BTreeSet<String> {
     (REFUSED.iter())
-        .filter(|(w, ..)| *w == world)
-        .map(|(_, building, n, _)| (building.to_string(), *n))
+        .filter(|(w, _)| *w == world)
+        .map(|(_, crossing)| crossing.to_string())
         .collect()
 }
 

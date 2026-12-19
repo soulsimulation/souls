@@ -323,6 +323,7 @@ impl Basis {
     /// either gives the same ground with the same piece numbers.
     pub fn same(&self, other: &Basis) -> bool {
         self.size == other.size
+            && self.room == other.room
             && Arc::ptr_eq(&self.layout, &other.layout)
             && Arc::ptr_eq(&self.floors, &other.floors)
             && Arc::ptr_eq(&self.flags, &other.flags)
