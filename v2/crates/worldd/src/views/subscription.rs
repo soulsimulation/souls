@@ -37,7 +37,10 @@
 //!    reach) is heard by those of its hearers within the circle's reach of the speaker's floor node, so a member on
 //!    another floor or farther hears it no more. Shouts and whispers keep their reach. The record itself stays public:
 //!    its entry is in the log whoever heard it. The speaker's own copy always comes back to it, even off any floor, and
-//!    counts the others who heard it (`4: count`, [`replica::speech::HEARD_BY`]). An offer goes to the
+//!    counts the others who heard it (`4: count`, [`replica::speech::HEARD_BY`]). #8719: a public line said to a
+//!    named Soul (the addressee its entry records, `replica::speech::addressee`) also reaches that Soul when it is
+//!    within the say's reach, member or not, and nobody else besides; the speaker's own copy then says whether it did
+//!    (`5: 1|0`, [`replica::speech::HEARD_TO`]). A private turn takes no addressee. An offer goes to the
 //!    bodies asked, its answer to the asker, and its lapse to the bodies it names too
 //!    (`replica::activity::addressed`); an activity's join, start, leave, end and carry set-down
 //!    (`replica::activity::TO_MEMBERS`, 0.135) to its members wherever they stand: those it held as the entry was
@@ -63,7 +66,7 @@ use replica::effects::{Body, Change, Effect, Part, Refusal, read_id};
 use replica::encode::{Value, encode};
 use replica::ids::Id;
 use replica::pose::Vec3;
-use replica::speech::{HEARD_BY, HEARD_WORDS, SAID, Said};
+use replica::speech::{HEARD_BY, HEARD_TO, HEARD_WORDS, SAID, Said, addressee};
 use replica::tree::Tree;
 use replica::views::{Grant, Level, ORDER, SAMPLE_US, Scope as ViewScope, Subscription, grant};
 use replica::world_model::{Audience, End};
@@ -82,7 +85,16 @@ type Readers = Option<Arc<BTreeSet<Id>>>;
 type ByBody = BTreeMap<Id, Vec<(u32, Arc<[u8]>, bool, Readers)>>;
 /// An utterance of a tick: its entry encoded once, its hearers, who may read it, its words' reference (none for
 /// an offer, addressed like speech: C2) and its speaker (none for an offer or an activity's news).
-type Utterance = (Arc<[u8]>, BTreeSet<Id>, Readers, Option<Id>, Option<Id>);
+/// An entry to address: its bytes, its hearers, who may read it, its words' reference, its speaker, and the body its
+/// line was said to (#8719).
+type Utterance = (
+    Arc<[u8]>,
+    BTreeSet<Id>,
+    Readers,
+    Option<Id>,
+    Option<Id>,
+    Option<Id>,
+);
 
 /// The budget a client starts with, bytes a world second.
 pub const START_BUDGET: u64 = 8_000;
@@ -309,11 +321,13 @@ impl Sub {
         bytes: &[u8],
         words: Option<Vec<u8>>,
         heard_by: Option<u64>,
+        heard_to: Option<bool>,
     ) -> R<()> {
         self.stats.addressed_in += 1;
         let mut v = vec![(1, Value::Uint(9)), (2, Value::Bytes(bytes.to_vec()))];
         v.extend(words.map(|w| (HEARD_WORDS, Value::Bytes(w))));
         v.extend(heard_by.map(|n| (HEARD_BY, Value::Uint(n))));
+        v.extend(heard_to.map(|h| (HEARD_TO, Value::Uint(u64::from(h)))));
         self.push_urgent(Kind::Addressed, map(v))
     }
 
@@ -813,6 +827,19 @@ impl Hub {
         near
     }
 
+    /// Whether `body` is within `reach_mm` of `speaker` over the floor they share (#8719), as `within_reach`
+    /// measures it: a body with no place, or gone, is not.
+    fn reaches(&self, speaker: Id, body: Id, reach_mm: u64) -> bool {
+        let reach = i128::from(reach_mm) * 1_000;
+        match (self.places.on_floor(speaker), self.places.on_floor(body)) {
+            (Some((n, p)), Some((m, q))) => {
+                let (dx, dz) = (i128::from(q[0] - p[0]), i128::from(q[1] - p[1]));
+                n == m && dx * dx + dz * dz <= reach * reach
+            }
+            _ => false,
+        }
+    }
+
     /// Who hears a public `say` by `speaker` (#5880): when it is a member of an activity
     /// that holds another member, those activities' members within [`CIRCLE_REACH_MM`] and nobody else, however near;
     /// `None` when it is in no such activity (one alone in an offer it made, or in none), which hails as before.
@@ -1043,14 +1070,17 @@ impl Hub {
                     // by one in no circle (a hail) reaches the hearers recorded, or those within its reach when none
                     // are. A turn into an activity (recorded hearers, the say's reach) reaches its members within
                     // the circle's reach. Shouts and whispers are as before. The speaker's own copy of a say always
-                    // comes back to it.
+                    // comes back to it. #8719: a public line said to a named Soul (the addressee its entry records)
+                    // reaches that Soul too when it is within the say's reach, member or not; nobody else is added.
                     let say = s.reach_mm == SAY_REACH_MM;
+                    let to = addressee(ev);
                     let hearers = if say && s.audience == Audience::Everyone {
                         let mut h = match self.circle_of(speaker) {
                             Some(circle) => circle,
                             None if s.hearers.is_empty() => self.within_reach(speaker, s.reach_mm),
                             None => s.hearers,
                         };
+                        h.extend(to.filter(|&t| self.reaches(speaker, t, s.reach_mm)));
                         h.insert(speaker);
                         h
                     } else if s.hearers.is_empty() {
@@ -1069,14 +1099,21 @@ impl Hub {
                     };
                     if !hearers.is_empty() {
                         let b = bytes_of(e.to_value())?;
-                        said.push((b, hearers, readers.clone(), Some(s.words), Some(speaker)));
+                        said.push((
+                            b,
+                            hearers,
+                            readers.clone(),
+                            Some(s.words),
+                            Some(speaker),
+                            to,
+                        ));
                     }
                 } else if let Some(to) = replica::activity::addressed(ev.name.as_str(), &ev.fields)
                     && !to.is_empty()
                 {
                     // An offer to each body asked, its decline to the asker, its lapse to the asker and those it names (E8,
                     // C2): addressed like speech.
-                    said.push((bytes_of(e.to_value())?, to, readers.clone(), None, None));
+                    said.push((bytes_of(e.to_value())?, to, readers.clone(), None, None, None));
                 }
             }
             if !members.is_empty() {
@@ -1084,6 +1121,7 @@ impl Hub {
                     bytes_of(e.to_value())?,
                     members,
                     readers.clone(),
+                    None,
                     None,
                     None,
                 ));
@@ -1099,9 +1137,11 @@ impl Hub {
             self.second = Some(second);
             self.nodes = self.node_seconds(second)?;
         }
-        for (bytes, hearers, readers, words, speaker) in &said {
-            // The speaker's own copy counts the others who heard it (#5880).
+        for (bytes, hearers, readers, words, speaker, to) in &said {
+            // The speaker's own copy counts the others who heard it (#5880), and says whether the Soul its line was
+            // said to heard it (#8719).
             let others = speaker.map(|sp| hearers.len() as u64 - u64::from(hearers.contains(&sp)));
+            let heard_to = to.map(|t| hearers.contains(&t));
             for s in self.subs.iter_mut().flatten() {
                 let hears = s.sees(readers)
                     && s.scopes
@@ -1125,7 +1165,12 @@ impl Hub {
                         .words
                         .as_ref()
                         .and_then(|t| t.read((*words)?, &reader).ok());
-                    s.address_said(bytes, text, others.filter(|_| own))?;
+                    s.address_said(
+                        bytes,
+                        text,
+                        others.filter(|_| own),
+                        heard_to.filter(|_| own),
+                    )?;
                 }
             }
         }

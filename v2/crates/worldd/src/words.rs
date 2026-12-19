@@ -17,10 +17,14 @@
 //!   speaker's body is not one ([`members`]), and its public record beside it ([`public_record`], #3775: who spoke,
 //!   when and among whom, never the words); a `describe` sets the body's public name ([`NAME`], parameter 1) and
 //!   one-line description ([`DESCRIPTION`], parameter 2) as references on its node, as a Soul does when it joins.
+//! - **The Soul a line is said to** (#8719): a `say` or a `shout` whose parameter 2 is a body's id ([`TO`]) was said
+//!   aloud to that Soul; its entry names that body (`replica::speech::TO`). A parameter 2 that is no id is refused
+//!   [`TO_NOT_A_BODY`]. A whisper names its listener as its target and a turn into an activity is its members' alone:
+//!   neither takes one.
 //!
 //! Not here: who else hears ordinary talk (the view tier works it out, `views::subscription`: a member of an activity
 //! is heard by that activity's members within [`CIRCLE_REACH_MM`] and nobody else, one in none within a say's reach,
-//! #5880; a turn into an activity reaches the members it records within the same reach, while its public record
+//! #5880, and the Soul a line is said to besides when it is within the say's reach, #8719; a turn into an activity reaches the members it records within the same reach, while its public record
 //! still names every member), the voice resource, drawing the words (W4), removal (W7).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,6 +52,10 @@ pub const NAME: u64 = 30;
 pub const DESCRIPTION: u64 = 31;
 /// How far ordinary talk carries, mm (`sim::speech::LEAVE`).
 pub const SAY_REACH_MM: u64 = (sim::speech::LEAVE / 1_000) as u64;
+/// The parameter of a `say` or a `shout` naming the body of the Soul it is said to (#8719).
+pub const TO: u64 = 2;
+/// A `say` or a `shout` whose parameter [`TO`] is not a body's id.
+pub const TO_NOT_A_BODY: &str = "say.to-not-a-body";
 /// How far a whisper carries, mm.
 pub const WHISPER_REACH_MM: u64 = 1_000;
 /// How far a shout carries, mm: a raised voice's reach (`replica::speech::Radii::loud`), farther than talk's.
@@ -181,6 +189,21 @@ fn parameter(value: &Value, n: u64) -> Option<Id> {
     replica::effects::read_id(r.get(&REFERENCE)?).ok()
 }
 
+/// The body a logged `say`'s or `shout`'s parameter [`TO`] names (`{4: {2: id}}`), none when it names none; refused
+/// [`TO_NOT_A_BODY`] when it is there and is not an id.
+fn addressee(value: &Value) -> Result<Option<Id>, &'static str> {
+    let Value::Map(m) = value else { return Ok(None) };
+    let Some(Value::Map(p)) = m.get(&4) else {
+        return Ok(None);
+    };
+    match p.get(&TO) {
+        None => Ok(None),
+        Some(v) => replica::effects::read_id(v)
+            .map(Some)
+            .map_err(|_| TO_NOT_A_BODY),
+    }
+}
+
 /// A body's name and description fields ([`NAME`], [`DESCRIPTION`]) as references, from a logged describe's or
 /// join's parameters 1 and 2 (C3, #3367: what a birth's node is created with).
 pub fn naming(value: &Value) -> BTreeMap<u64, Value> {
@@ -222,9 +245,22 @@ pub fn entry(
         }
         _ => Err("intent.no-words"),
     };
+    // Said aloud to a named Soul (#8719): its entry names that Soul's body.
+    let aloud = |reach_mm| {
+        let to = addressee(value)?;
+        let mut e = said(Audience::Everyone, reach_mm, BTreeSet::new())?;
+        if let Some(to) = to {
+            e.events
+                .iter_mut()
+                .flatten()
+                .filter(|ev| ev.name.as_str() == SAID)
+                .for_each(|ev| replica::speech::address(ev, to));
+        }
+        Ok(e)
+    };
     Some(match form {
-        Form::Say => said(Audience::Everyone, SAY_REACH_MM, BTreeSet::new()),
-        Form::Shout => said(Audience::Everyone, SHOUT_REACH_MM, BTreeSet::new()),
+        Form::Say => aloud(SAY_REACH_MM),
+        Form::Shout => aloud(SHOUT_REACH_MM),
         Form::Whisper(to) => said(Audience::Of(to), WHISPER_REACH_MM, BTreeSet::from([to])),
         Form::Members(activity) => said(Audience::Of(activity), SAY_REACH_MM, members),
         Form::Describe => {

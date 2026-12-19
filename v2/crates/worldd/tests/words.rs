@@ -584,6 +584,48 @@ fn c26_a_shout_is_public_at_a_raised_voice() {
     }
 }
 
+/// #8719: a `say` or a `shout` whose parameter 2 is a body's id was said to that Soul: its entry names that body as
+/// the addressee (`replica::speech::TO`), a fact in the log a replay reads back. A say naming no one writes the record
+/// as before, with no addressee, and one whose parameter 2 is no id is refused by name and writes nothing.
+#[test]
+fn i8719_a_say_to_a_named_soul_records_its_addressee() {
+    let r = run("i8719");
+    let (b0, b1) = (r.pairs[0].0, r.pairs[1].0);
+    let to = |b: Id| (words::TO, b.to_value());
+    let asks = [
+        intent(b0, "eden:say", None, 1, &[(1, words("a moment, please")), to(b1)]),
+        intent(b0, "eden:shout", None, 2, &[(1, words("over here")), to(b1)]),
+        intent(b0, "eden:say", None, 3, &[(1, words("to no one"))]),
+    ];
+    for i in &asks {
+        let (k, a) = kind(&send(&r.world, i));
+        assert_eq!(k, 1, "{}: a receipt, not {a}", i.verb.as_str());
+    }
+    let bad = intent(
+        b0,
+        "eden:say",
+        None,
+        4,
+        &[(1, words("to a word")), (words::TO, Value::Text(n("eden:nobody")))],
+    );
+    let (k, a) = kind(&send(&r.world, &bad));
+    assert_eq!(k, 2, "a parameter 2 that is no id is refused, not {a}");
+    assert!(a.contains(words::TO_NOT_A_BODY), "{a}");
+    let (log, _) = r.end(|_, said| assert_eq!(said.len(), 3, "the refused say wrote nothing"));
+    let mut named = Vec::new();
+    for rec in recover(&log).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        for e in Part::read(&rec).unwrap().effects {
+            for ev in e.events.iter().flatten().filter(|ev| ev.name.as_str() == SAID) {
+                named.push(replica::speech::addressee(ev));
+            }
+        }
+    }
+    assert_eq!(named, [Some(b1), Some(b1), None], "say, shout, say to no one");
+}
+
 /// Every file of a stream's folder but its text files, by name: what a removal never changes.
 fn not_text(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     std::fs::read_dir(dir)
