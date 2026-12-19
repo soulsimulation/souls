@@ -80,9 +80,14 @@ fn thing() -> Id {
 fn spot(dz: i64) -> Vec3 {
     Vec3::new(-54_000_000, 0, 40_000_000 + dz)
 }
+/// The first walker, nearest the bike rack's first place, the one slot this world's rules give a rack.
+fn walker_at() -> Vec3 {
+    let p = spot(4_000_000);
+    Vec3::new(p.x - 800_000, p.y, p.z)
+}
 fn walkers() -> Result<Bodies, replica::effects::Refusal> {
     let (town, ground) = town();
-    bodies_on(town, ground, [(ground, spot(4_000_000)), (ground, at2())])
+    bodies_on(town, ground, [(ground, walker_at()), (ground, at2())])
 }
 
 /// The put asked with nothing named, its thing `off` µm beyond the stand point (in the first walker's hand when none):
@@ -103,7 +108,7 @@ fn asked(put: &Put, off: Option<i64>, tag: &str) -> (Run, Client, Result<(), Str
         if let Change::Create { node, pose, .. } = c
             && *node == w1()
         {
-            pose.position = spot(4_000_000);
+            pose.position = walker_at();
         }
     }
     all.extend([
@@ -112,16 +117,7 @@ fn asked(put: &Put, off: Option<i64>, tag: &str) -> (Run, Client, Result<(), Str
     ]);
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| walkers()));
-    // The bike rack's three places; the middle one, at the thing's own centre, is nearest the walker.
-    let mut rules = tree_rules();
-    rules
-        .kinds
-        .get_mut(&fullname(RACK))
-        .expect("the rack's rules")
-        .slots = (1..=3)
-        .map(|n| (n, BTreeSet::from(["thing".to_owned()])))
-        .collect();
-    cfg.engine = Some((rules, Vec::new()));
+    cfg.engine = Some((tree_rules(), Vec::new()));
     let (run, mut a, _) = serve_world(
         tag,
         world_of(zone_place(), all),
