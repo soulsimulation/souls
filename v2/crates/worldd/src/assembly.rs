@@ -4962,6 +4962,58 @@ mod tests {
         }
     }
 
+    /// #8717 part 1b, a place passed over is tried again when the thing its reason names is elsewhere or when a member
+    /// has joined since, and on no other pass: not while nothing has changed, and not when a member has left. One whose
+    /// reason names no thing waits for a member.
+    #[test]
+    fn a_place_passed_over_is_tried_again_when_its_thing_moves_or_a_member_joins() {
+        let world = |x| {
+            let at = Vec3::new(x, 0, 3_000_000);
+            PutWorld::resting(
+                sim::ground::scene::GROUND,
+                at,
+                [1_000_000, 0],
+                Rests::Floor,
+            )
+        };
+        let (mut w, moved) = (world(8_000_000), world(8_100_000));
+        let thing = w.holders[0];
+        assert_eq!(thing, moved.holders[0], "the same thing, elsewhere");
+        assert_ne!(rested(&w.tree, thing), rested(&moved.tree, thing));
+        let (plan, slot) = (w.ground, 7);
+        let [a, b] = w.bodies;
+        let reason = |thing| Stated {
+            refusal: refusal("part.out-of-reach", "no way in".to_owned()),
+            tested: Some(Tested::AtRest {
+                thing,
+                loose: false,
+            }),
+        };
+        let pass = |w: &mut PutWorld, thing| {
+            let said = w
+                .asm
+                .skip(&w.tree, (plan, slot), reason(thing), [a].into());
+            assert_eq!(w.asm.skipped(plan, slot).map(|s| &s.refusal), Some(&said));
+            assert_eq!(w.asm.skipped_fact(&said), reason(thing).tested);
+        };
+        for named in [Some(thing), None] {
+            pass(&mut w, named);
+            for joins in [[a].into(), std::collections::BTreeSet::new()] {
+                w.asm.retry_skipped(&w.tree, plan, &joins);
+                assert!(w.asm.skipped(plan, slot).is_some(), "nothing has changed");
+            }
+            w.asm.retry_skipped(&moved.tree, plan, &[a].into());
+            assert_eq!(
+                w.asm.skipped(plan, slot).is_some(),
+                named.is_none(),
+                "the thing has moved"
+            );
+            pass(&mut w, named);
+            w.asm.retry_skipped(&w.tree, plan, &[a, b].into());
+            assert!(w.asm.skipped(plan, slot).is_none(), "a member has joined");
+        }
+    }
+
     /// #8717 part 1b, the count: ten seconds from the first refusal for what is at rest; a crew that keeps coming
     /// nearer its place is never interrupted, however long it takes; coming back to where it has been, another refusal
     /// of the same cause, or a pass with no put asked does not start it again; a cause that is not counted ends it.
