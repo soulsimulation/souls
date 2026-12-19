@@ -231,8 +231,8 @@ fn creator_slots(
 /// start-up and a god edit's places do when installed (`edit_places::Projection::install`): one no body can stand on
 /// (under a table, inside the thing's own box) to the nearest clear place within a form's reach of it ([`clear_near`]),
 /// one in a doorway's clearance out of it ([`out_of_passage`]). By a doorway, one that finds no such place, or finds it
-/// in a passage or on the far side from its thing, goes to clear ground round its slot on the thing's own side ([`OwnSide`]). Whether
-/// it moved.
+/// in a passage or past the doorway from its slot, goes to clear ground round the slot on its own side ([`OwnSide`]);
+/// with none there, it is left as the first two gave it. Whether it moved.
 pub fn stand_clear(
     view: &sim::walk::town::View<'_>,
     buildings: &[sim::links::Building],
@@ -260,7 +260,7 @@ pub fn stand_clear(
     } else {
         None
     };
-    // By a doorway, the point stays on the thing's own side of it (#8754).
+    // By a doorway, the point stays on its slot's side of it (#8754).
     let side = OwnSide::new(view, buildings, ground, place, floor_y);
     let lost = |p: Vec3| passage(p) || side.across(p);
     let clear = if side.reaches(stand) && clear.map_or_else(|| blocked || lost(stand), lost) {
@@ -414,7 +414,7 @@ impl<'a> OwnSide<'a> {
         })
     }
 
-    /// The clear ground nearest the slot within a form's reach of it on the thing's own side, from which the straight
+    /// The clear ground nearest the slot within a form's reach of it on its own side, from which the straight
     /// step onto the slot crosses nothing but the thing ([`board_from`]), that a walk reaches; `None` when none is.
     fn clear(
         &self,
