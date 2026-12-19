@@ -367,7 +367,7 @@ fn selects_other_slot(take: &Json) -> bool {
 /// The free place of `thing`, whose entry is `entry`, that the left-out slot argument `take` is given
 /// ([`thing_slot_pick`]), by its slot's name: a place is full when it holds as many things as its `most` (else one),
 /// and places are ranked across x and z from `anchor`, in the zone's frame. One that `refuses` what is put there, by
-/// the put's own rule, is passed over. With none, what its places that the argument may choose are instead.
+/// its kinds, is passed over. With none, what its places that the argument may choose are instead.
 fn free_place_of(
     tree: &Tree,
     thing: Id,
@@ -452,9 +452,9 @@ fn put_there(f: &Json, key: &str, node: Id, all: &skills::form_runner::Args) -> 
     }
 }
 
-/// Whether slot `slot` of `on` would refuse `thing` when it is put there, by the rule the put's commit asks
-/// ([`replica::tree::Rules::refuses_in`], over the world's kinds as the walkers' town carries them): never for no
-/// thing, or in a world with no bodies.
+/// Whether the kinds slot `slot` of `on` admits leave `thing` out ([`replica::tree::Rules::refuses_in`], over the world's
+/// kinds as the walkers' town carries them): never for no thing, or in a world with no bodies. The write asks this rule
+/// only for a thing with solids, so a thing without would be put there.
 fn refused_there(
     tree: &Tree,
     bodies: Option<&Bodies>,
@@ -595,7 +595,7 @@ fn none_free_refusal(key: &str) -> Refusal {
     )
 }
 
-/// `child-not-admitted`, the name the put itself is refused by, before any walk: no place of `on` that argument `key` may
+/// `child-not-admitted`, the name the write refuses a thing with solids by, before any walk: no place of `on` that argument `key` may
 /// choose takes `thing`, free or not (#8745).
 fn none_takes_refusal(key: &str, thing: Id, on: Id) -> Refusal {
     let show = replica::world_model::show;
@@ -4123,8 +4123,8 @@ fn nearest_even(open: &[Open], at: usize, key: &str) -> R<(Id, u64)> {
 /// else, carried by a body or inside a closed container that keeps it from the Soul, the first with a free place
 /// ([`free_place_of`]) that does not refuse the thing put there (`refuses`); two that rank the same are settled as seats
 /// are ([`nearest_even`]). When none has one, why ([`NoPlace`], of the things it may tell of); a select this does not
-/// read is refused `arg-malformed`. Whether it takes the thing, and is still free, the put's commit asks again, as for a
-/// place the caller names.
+/// read is refused `arg-malformed`. Whether it is still free is asked again as the put is written, as for a place the
+/// caller names; whether it takes the thing, only for a thing with solids.
 #[allow(clippy::too_many_arguments)]
 fn other_place(
     tree: &Tree,
