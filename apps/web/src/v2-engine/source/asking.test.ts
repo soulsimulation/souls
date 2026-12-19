@@ -25,6 +25,7 @@ writeFileSync(fake, `
 const text = (b) => new TextDecoder().decode(b);
 export default async function init() {}
 export const readPointer = (b) => text(b);
+export const historyTimeline = undefined;
 export class StreamPlayer {
   static fromBaseline(h, b) { const p = new StreamPlayer(); p.v = b[b.length - 1]; return p; }
   constructor() { this.n = 0; this.v = 0; }
@@ -334,4 +335,29 @@ test('a machine whose clock is wrong by seconds, either way, or that is put righ
     assert.ok(Math.max(...r.played.filter((p) => p.t > 55_000).map((p) => p.t - p.written)) <= 300, `${name}: ${Math.max(...r.played.filter((p) => p.t > 55_000).map((p) => p.t - p.written))} ms`);
     assert.ok(r.asks.filter((a) => a.status === 404).length <= 20, `${name}: ${r.asks.filter((a) => a.status === 404).length} early asks in 80 s`);
   }
+});
+
+test('the past: a seek and a read ahead ask for the history\'s own files, and nothing is asked for after them', async () => {
+  const real = { fetch: globalThis.fetch, setTimeout: globalThis.setTimeout, setInterval: globalThis.setInterval, self: (globalThis as { self?: unknown }).self };
+  const asked: string[] = [], timers: number[] = [], DAY = 86_400_000_000;
+  try {
+    const answered = new Promise<void>((ok) => { Object.assign(globalThis, {
+      self: { onmessage: null, postMessage: () => ok() },
+      setTimeout: (_: () => void, ms = 0) => timers.push(ms), setInterval: (_: () => void, ms: number) => timers.push(ms),
+      fetch: async (u: URL) => {
+        asked.push(u.pathname.replace('/w/history/', ''));
+        if (u.pathname.endsWith('/index')) return new Response(encode(new Map([[3, [[0, new TextEncoder().encode('bundles/00000000/0'), new Uint8Array(32)]]]])) as BodyInit);
+        return new Response(null, { status: 404 });
+      },
+    }); });
+    await import(new URL('../history-worker.ts', import.meta.url).href);
+    const send = (data: unknown) => (globalThis as unknown as { self: { onmessage: (e: unknown) => void } }).self.onmessage({ data });
+    send({ base: 'https://stream.example.invalid/w/history/', seq: 1, at: 5_000_000, now: DAY / 2 });
+    await answered;
+    send({ base: 'https://stream.example.invalid/w/history/', seq: 2, at: 5_000_000, now: DAY / 2, ahead: true });
+    for (let k = 0; k < 20; k++) await new Promise<void>((r) => setImmediate(r));
+  } finally { Object.assign(globalThis, real); }
+  assert.ok(asked.length >= 3);
+  assert.deepEqual([...new Set(asked)].sort(), ['bundles/00000000/0', 'bundles/00000000/index', 'header'], 'no pointer and no part');
+  assert.deepEqual(timers, [], 'and it waits for nothing');
 });
