@@ -340,6 +340,18 @@ impl Engine {
         if carry.lowering() {
             return Err(refusal("carry-setting-down", show(activity)));
         }
+        // #8446: a load held by its side holds lies across its carriers' line. The turn below sweeps a load held
+        // along that line, so this one's turn is not proven.
+        if carry.held_across() {
+            return Err(refusal(
+                "carry-turn-unproven",
+                format!(
+                    "{} holds its load by its side holds, across the line between its carriers; next: walk it \
+                     where it goes as it is held, or set it down",
+                    show(activity)
+                ),
+            ));
+        }
         let want = match super::param_point(&a.params, 3, "carry-turn-heading")? {
             Some(v) if v.x != 0 || v.z != 0 => [v.x, v.z],
             _ => {

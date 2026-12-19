@@ -8,9 +8,11 @@
  *  the generation's parts carry their context packed, which a page of format 1 cannot read, so it reloads. */
 export const STREAM_FORMATS: readonly number[] = [1, 2];
 /** How long the notice shows before the reload, and the least time between two reloads for one format (a page whose
- *  new bundle is not served yet tries again a minute later, never in a loop). */
+ *  new bundle is not served yet tries again a minute later, never in a loop). #8808: each reload for one format that did
+ *  not help doubles that time, up to RELOAD_AGAIN_MAX_MS. */
 export const RELOAD_NOTICE_MS = 1_500;
 export const RELOAD_AGAIN_MS = 60_000;
+export const RELOAD_AGAIN_MAX_MS = 32 * RELOAD_AGAIN_MS;
 const KEY = 'souls.v2.format-reload';
 
 /** A baseline's format, from its first bytes (canonical CBOR, keys in order, so field 1 comes first: `a4 01 01 ...`),
@@ -29,14 +31,15 @@ export const unreadFormat = (b: Uint8Array): number | null => { const f = format
 
 type Store = Pick<Storage, 'getItem' | 'setItem'>;
 /** Reload the page for a stream format it cannot read, after the notice, unless it reloaded for the same format less
- *  than a minute ago (a session's own note). Without session storage it never reloads: no loop it cannot see. */
+ *  than a minute ago, or longer after each more (a session's own note). Without session storage it never reloads: no loop it cannot see. */
 export function reloadForFormat(format: number, o: { store?: Store; reload?: () => void; later?: (f: () => void, ms: number) => unknown; now?: number } = {}): boolean {
   const now = o.now ?? Date.now();
   try {
     const store = o.store ?? sessionStorage;
-    const last = JSON.parse(store.getItem(KEY) ?? 'null') as { format?: number; at?: number } | null;
-    if (last?.format === format && now - (last.at ?? 0) < RELOAD_AGAIN_MS) return false;
-    store.setItem(KEY, JSON.stringify({ format, at: now }));
+    const last = JSON.parse(store.getItem(KEY) ?? 'null') as { format?: number; at?: number; times?: number } | null;
+    const times = last?.format === format ? last.times ?? 1 : 0;
+    if (times && now - (last?.at ?? 0) < Math.min(RELOAD_AGAIN_MAX_MS, RELOAD_AGAIN_MS * 2 ** (times - 1))) return false;
+    store.setItem(KEY, JSON.stringify({ format, at: now, times: times + 1 }));
   } catch { return false; }
   (o.later ?? setTimeout)(o.reload ?? (() => location.reload()), RELOAD_NOTICE_MS);
   return true;

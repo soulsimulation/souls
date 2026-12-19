@@ -260,3 +260,16 @@ fn one_due_tick_with_nothing_due_clamps_a_backwards_reading() {
     assert_eq!(t.stats, stats);
     assert_eq!(beat.read(), heartbeat);
 }
+
+/// #8792: a world that is still loading has not begun, whatever the time; the first tick is waited for from the loop's
+/// beginning, not from the loading's. A loop with nothing to load has begun at once.
+#[test]
+fn i8792_a_loading_world_has_not_begun_and_its_first_tick_is_waited_for_from_its_loop() {
+    assert!(Heartbeat::new(R0).begun());
+    let beat = Heartbeat::loading(R0);
+    assert!(!beat.begun());
+    assert_eq!(beat.read(), (-1, R0));
+    beat.begin(R0 + 1_300_000);
+    assert!(beat.begun());
+    assert_eq!(beat.read(), (-1, R0 + 1_300_000));
+}

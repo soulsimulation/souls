@@ -294,6 +294,24 @@ fn puts_in_place(f: &Json, key: &str) -> bool {
         })
 }
 
+/// The slot of the thing that form `f` puts its thing argument `key` into, as bound in `all`: none when no effect puts
+/// it into a slot argument, or that is not a slot of the thing itself.
+fn put_slot<'a>(f: &Json, key: &str, all: &'a skills::form_runner::Args) -> Option<&'a str> {
+    let into = f
+        .get("effects")
+        .and_then(Json::arr)?
+        .iter()
+        .filter(|e| {
+            e.get("change").and_then(Json::str) == Some("reparent")
+                && e.get("what").and_then(|w| w.get("arg")).and_then(Json::str) == Some(key)
+        })
+        .find_map(|e| e.get("into")?.get("arg").and_then(Json::str))?;
+    match all.get(into)? {
+        skills::form_runner::Arg::Name(slot) => Some(slot),
+        _ => None,
+    }
+}
+
 /// Where form `f` puts its thing argument `key` into a place ([`puts_in_place`]), mm in the thing's frame: the stand
 /// point the place names (`stand`, where the body puts it from), else the place's own point (#7196 review). The place
 /// is the slot argument the effect puts it `into`, as bound in `all`. None when the form names no such place, or its
@@ -304,18 +322,12 @@ fn put_point(
     key: &str,
     all: &skills::form_runner::Args,
 ) -> Option<[i64; 3]> {
-    let into = f
-        .get("effects")
-        .and_then(Json::arr)?
-        .iter()
-        .filter(|e| {
-            e.get("change").and_then(Json::str) == Some("reparent")
-                && e.get("what").and_then(|w| w.get("arg")).and_then(Json::str) == Some(key)
-        })
-        .find_map(|e| e.get("into")?.get("arg").and_then(Json::str))?;
-    let skills::form_runner::Arg::Name(slot) = all.get(into)? else {
-        return None;
-    };
+    place_stand(entry, put_slot(f, key, all)?)
+}
+
+/// Where a body stands to use slot `slot` of `entry`, mm in the thing's frame: the stand point the place names
+/// (`stand`), else the place's own point.
+fn place_stand(entry: &Json, slot: &str) -> Option<[i64; 3]> {
     let place = entry.get("slots")?.get(slot)?;
     let mm = |v: Option<&Json>| -> Option<[i64; 3]> {
         let a = v?.arr()?;
@@ -331,13 +343,151 @@ fn put_point(
     }
 }
 
+/// Where slot argument `take` of a form is chosen from (its `select`'s `in`), when it is chosen from free slots.
+fn free_slots_in(take: &Json) -> Option<&str> {
+    let select = take.get("select")?;
+    (take.get("type").and_then(Json::str) == Some("slot")
+        && select.get("of").and_then(Json::str) == Some("free_slots"))
+    .then(|| select.get("in").and_then(Json::str))
+    .flatten()
+}
+
 /// Whether slot argument `take` of a form is a thing's place chosen from this thing's own free slots (`select` of
 /// `free_slots` `in` `this`): a stand of a rack a bicycle is parked in, a bay a crate is stowed in (#7196).
 fn selects_thing_slot(take: &Json) -> bool {
-    let select = take.get("select");
-    take.get("type").and_then(Json::str) == Some("slot")
-        && select.and_then(|s| s.get("of")).and_then(Json::str) == Some("free_slots")
-        && select.and_then(|s| s.get("in")).and_then(Json::str) == Some("this")
+    free_slots_in(take) == Some("this")
+}
+
+/// Whether slot argument `take` of a form is chosen from the free slots of another thing (`select` of `free_slots`
+/// `in` `here` or `parent`): a place of a board a held sheet is mounted in (#8745).
+fn selects_other_slot(take: &Json) -> bool {
+    matches!(free_slots_in(take), Some("here" | "parent"))
+}
+
+/// The free place of `thing`, whose entry is `entry`, that the left-out slot argument `take` is given
+/// ([`thing_slot_pick`]), by its slot's name: a place is full when it holds as many things as its `most` (else one),
+/// and places are ranked across x and z from `anchor`, in the zone's frame. One that `refuses` what is put there, by
+/// its kinds, is passed over. With none, what its places that the argument may choose are instead.
+fn free_place_of(
+    tree: &Tree,
+    thing: Id,
+    entry: &Json,
+    take: &Json,
+    anchor: Option<Vec3>,
+    refuses: &dyn Fn(u64) -> bool,
+) -> Result<String, NoPlace> {
+    let most = |slot: u64| {
+        let i = usize::try_from(slot).ok().and_then(|i| i.checked_sub(1));
+        let d = i.and_then(|i| entry.get("slots")?.obj()?.get(i));
+        match d.and_then(|(_, d)| d.get("most")) {
+            Some(Json::Int(m)) => usize::try_from(*m).unwrap_or(usize::MAX),
+            _ => 1,
+        }
+    };
+    let held = |slot: u64| {
+        tree.handle(thing)
+            .and_then(|h| tree.children(h))
+            .map_or(0, |c| {
+                c.iter()
+                    .filter_map(|c| tree.node(*c))
+                    .filter(|n| n.slot() == Some(slot))
+                    .count()
+            })
+    };
+    let full = |slot: u64| held(slot) >= most(slot);
+    let far = |p: [i64; 3]| {
+        let (at, me) = (carried_mm(tree, thing, p)?, anchor?);
+        let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+        Some(d(at.x, me.x) + d(at.z, me.z))
+    };
+    let shut = |slot: u64| full(slot) || refuses(slot);
+    thing_slot_pick(entry, take, &shut, &far).ok_or_else(|| {
+        let mut no = NoPlace::default();
+        for slot in thing_slots(entry, take) {
+            if refuses(slot) {
+                no.unfit = true;
+            } else {
+                no.taken = true;
+            }
+        }
+        no
+    })
+}
+
+/// Why no place is given: some that would take the thing are taken, some do not take it ([`NoPlace::unfit`]), or
+/// neither: there is none.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct NoPlace {
+    taken: bool,
+    unfit: bool,
+}
+
+/// The slots of `entry` that slot argument `take` may choose for a thing, by number: those that admit things and are
+/// among its choices ([`a_choice`]).
+fn thing_slots(entry: &Json, take: &Json) -> impl Iterator<Item = u64> {
+    let names = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
+    (1u64..).zip(names).filter_map(move |(slot, (_, d))| {
+        (d.get("admits").and_then(Json::str) == Some("thing") && a_choice(take, names, slot))
+            .then_some(slot)
+    })
+}
+
+/// The thing form `f` of `node` puts into its slot argument `key`, as bound in `all`: none when no effect puts one
+/// there, or its argument is not bound.
+fn put_there(f: &Json, key: &str, node: Id, all: &skills::form_runner::Args) -> Option<Id> {
+    let effects = f.get("effects").and_then(Json::arr)?;
+    let what = effects
+        .iter()
+        .filter(|e| {
+            e.get("change").and_then(Json::str) == Some("reparent")
+                && e.get("into").and_then(|i| i.get("arg")).and_then(Json::str) == Some(key)
+        })
+        .find_map(|e| e.get("what"))?;
+    if what.str() == Some("this") {
+        return Some(node);
+    }
+    match all.get(what.get("arg")?.str()?)? {
+        skills::form_runner::Arg::Node(thing) => Some(*thing),
+        _ => None,
+    }
+}
+
+/// Whether the kinds slot `slot` of `on` admits leave `thing` out ([`replica::tree::Rules::refuses_in`], over the world's
+/// kinds as the walkers' town carries them): never for no thing, or in a world with no bodies. The write asks this rule
+/// only for a thing with solids, so a thing without would be put there.
+fn refused_there(
+    tree: &Tree,
+    bodies: Option<&Bodies>,
+    thing: Option<Id>,
+    on: Id,
+    slot: u64,
+) -> bool {
+    bodies
+        .zip(thing)
+        .is_some_and(|(b, t)| b.town.doors.rules.refuses_in(tree, t, on, slot))
+}
+
+/// Where a left-out slot argument's places are ranked from, in the zone's frame: the act's node (`anchor` `this`),
+/// else the body, at `body_at`.
+fn slot_anchor(tree: &Tree, take: &Json, node: Id, body_at: Option<Vec3>) -> Option<Vec3> {
+    match take
+        .get("select")
+        .and_then(|s| s.get("anchor"))
+        .and_then(Json::str)
+    {
+        Some("this") => world_at(tree, node),
+        _ => body_at,
+    }
+}
+
+/// A point of `thing`, mm in its frame, in the zone's frame, µm.
+fn carried_mm(tree: &Tree, thing: Id, p: [i64; 3]) -> Option<Vec3> {
+    let micro = |v: i64| v.checked_mul(1000);
+    carried(
+        tree,
+        Some(thing),
+        Vec3::new(micro(p[0])?, micro(p[1])?, micro(p[2])?),
+    )
 }
 
 /// The slot of `entry` a left-out slot argument `take` ([`selects_thing_slot`]) is given (#7196): among the slots
@@ -360,15 +510,10 @@ fn thing_slot_pick(
         };
         Some([n(0)?, n(1)?, n(2)?])
     };
-    let mut free: Vec<(Option<i128>, u64, &str)> = names
-        .iter()
-        .enumerate()
-        .filter_map(|(i, (name, d))| {
-            let slot = u64::try_from(i).ok()? + 1;
-            (d.get("admits").and_then(Json::str) == Some("thing")
-                && a_choice(take, names, slot)
-                && !full(slot))
-            .then_some(())?;
+    let mut free: Vec<(Option<i128>, u64, &str)> = thing_slots(entry, take)
+        .filter(|slot| !full(*slot))
+        .filter_map(|slot| {
+            let (name, d) = names.get(usize::try_from(slot).ok()? - 1)?;
             // By the slot's own point, where the thing goes: a rack's stands share one stand point.
             Some((mm(d.get("at_mm")).and_then(far), slot, name.as_str()))
         })
@@ -447,6 +592,20 @@ fn none_free_refusal(key: &str) -> Refusal {
     refusal(
         sim::commit::bind::NONE_FREE,
         format!("{key}; next: wait until one is free, or ask for another place"),
+    )
+}
+
+/// `child-not-admitted`, the name the write refuses a thing with solids by, before any walk: no place of `on` that argument `key` may
+/// choose takes `thing`, free or not (#8745).
+fn none_takes_refusal(key: &str, thing: Id, on: Id) -> Refusal {
+    let show = replica::world_model::show;
+    refusal(
+        "child-not-admitted",
+        format!(
+            "{key}: no place of {} takes {}; next: put it somewhere else, or ask with a thing one of them takes",
+            show(on),
+            show(thing)
+        ),
     )
 }
 
@@ -693,6 +852,30 @@ struct Sight<'a> {
 }
 
 impl Sight<'_> {
+    /// #8744: the stand point `point` of `target`, `at` in the zone's frame, when `body` can walk to it now: a place to
+    /// stand ([`Sight::stand_within`]) no further from it than a walk ends from its goal ([`skills::route::AT_GOAL`]).
+    /// Else why not, as far as [`Sight::no_stand`] knows.
+    fn put_stand(
+        &self,
+        body: Id,
+        target: Id,
+        point: &Name,
+        at: Option<Vec3>,
+    ) -> Result<[i64; 2], Option<sim::moves::NoStand>> {
+        // The least reach whose search takes a walk's end in on every side.
+        let reach = 2 * skills::route::AT_GOAL;
+        match self.stand_within(body, target, point, reach) {
+            Some([x, z]) => {
+                let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+                let goal = i128::from(skills::route::AT_GOAL);
+                at.filter(|p| d(p.x, x) + d(p.z, z) <= goal * goal)
+                    .map(|_| [x, z])
+                    .ok_or(None)
+            }
+            None => Err(self.no_stand(body, target, point, reach)),
+        }
+    }
+
     fn with_view<T>(&self, body: Id, f: impl FnOnce(&View<'_>) -> T) -> Option<T> {
         let size = self.builds.get(&body)?.size;
         let mut split = self.split.as_ref()?.try_borrow_mut().ok()?;
@@ -3273,8 +3456,10 @@ pub const NONE_SELECTED: &str = "thing.none-selected";
 /// `kinds` offer no take (a sink) is said without the hand and the take. One measured from the thing itself
 /// (`anchor: this`, a cord's board) says which of the two to bring to the other. `far`: the words of an act refused
 /// `out-of-reach` before the selector is told (a far act never shows what a hiding place holds). A `has` field is said
-/// as `that holds <field>`.
-fn sought(key: &str, select: &Json, kinds: &Json, far: bool) -> String {
+/// as `that holds <field>`. A place of another thing (`of: free_slots`, #8745) is said as the things it is sought on,
+/// `with a place free to you`. `unfit`: the thing to put there when places were found that do not take it, and whether
+/// others that do are taken; the words then say which of the two it is.
+fn sought(key: &str, select: &Json, kinds: &Json, far: bool, unfit: Option<(Id, bool)>) -> String {
     let ids: Vec<&str> = match select.get("kind") {
         None => Vec::new(),
         Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
@@ -3305,10 +3490,28 @@ fn sought(key: &str, select: &Json, kinds: &Json, far: bool) -> String {
         ("one", "one")
     };
     let m = HERE_REACH_MM / 1000;
-    let (place, next) = match select.get("in").and_then(Json::str) {
+    let a_place = select.get("of").and_then(Json::str) == Some("free_slots");
+    let of_this = select.get("anchor").and_then(Json::str) == Some("this");
+    let empty = match unfit {
+        Some(_) => "empty a place that takes it",
+        None => "empty a place on one",
+    };
+    let (place, mut next) = match select.get("in").and_then(Json::str) {
+        Some("here") if a_place && of_this => (
+            format!("within {m} m of it"),
+            format!("{empty}, or bring one with a free place within {m} m of it"),
+        ),
+        Some("here") if a_place => (
+            format!("within {m} m"),
+            format!("{empty}, or stand within {m} m of one with a free place"),
+        ),
+        Some("parent") if a_place => (
+            "beside it".to_owned(),
+            format!("{empty}, or put one with a free place beside it"),
+        ),
         Some("held") => ("in hand".to_owned(), format!("take {one} first")),
         // Measured from the thing acted on, not the body: one of the two is brought to the other, never walked to.
-        Some("here") if select.get("anchor").and_then(Json::str) == Some("this") => (
+        Some("here") if of_this => (
             format!("within {m} m of it"),
             if any || ids.iter().any(|k| takes(k)) {
                 format!("bring {one} within {m} m of it")
@@ -3329,10 +3532,19 @@ fn sought(key: &str, select: &Json, kinds: &Json, far: bool) -> String {
         _ => ("near".to_owned(), format!("bring {one} near")),
     };
     // `has` (#8585): the field the thing must have, as `into: nothing that holds water in hand or within 20 m`.
-    let holds = select
+    let mut holds = select
         .get("has")
         .and_then(Json::str)
         .map_or_else(String::new, |f| format!(" that holds {f}"));
+    match unfit.map(|(t, taken)| (replica::world_model::show(t), taken)) {
+        _ if !a_place => {}
+        None => holds.push_str(" with a place free to you"),
+        Some((t, true)) => holds.push_str(&format!(" with a place free to you that takes {t}")),
+        Some((t, false)) => {
+            holds.push_str(&format!(" with a place open to you that takes {t}"));
+            next = "put it somewhere else, or ask with a thing one of them takes".to_owned();
+        }
+    }
     let what = ids.join(" or ");
     match (far, any) {
         (false, true) => format!("{key}: nothing{holds} {place}; next: {next}"),
@@ -3468,9 +3680,21 @@ pub(crate) fn within_reach(
     reach_between(entry, b, n, more)
 }
 
+/// How far a form's reach goes beyond a thing's edge, µm: [`NEAR_MM`] and `more`, how much further than a standard
+/// body this one reaches (#6521). A set-down's reach is this one too (#8798).
+pub(crate) fn reach_um(more: i64) -> i64 {
+    NEAR_MM * 1_000 + more.max(0)
+}
+
 /// Whether a body at `b` is within a form's reach of a thing of entry `entry` at `n` (both in the zone's frame): its
 /// half size and [`NEAR_MM`], and `more` (µm, how much further than a standard body it reaches), across x and z.
 fn reach_between(entry: &Json, b: Vec3, n: Vec3, more: i64) -> bool {
+    let (gap, reach) = reach_measured(entry, b, n, more);
+    gap <= reach
+}
+
+/// What [`reach_between`] compares, µm: how far across x and z `b` is from `n`, rounded up, and the reach.
+fn reach_measured(entry: &Json, b: Vec3, n: Vec3, more: i64) -> (i128, i128) {
     let half = entry
         .get("geometry")
         .and_then(|g| g.get("bounds_mm"))
@@ -3487,9 +3711,65 @@ fn reach_between(entry: &Json, b: Vec3, n: Vec3, more: i64) -> bool {
                 .unwrap_or(0)
                 / 2
         });
-    let reach = i128::from((half + NEAR_MM) * 1_000) + i128::from(more.max(0));
+    let reach = i128::from(half * 1_000) + i128::from(reach_um(more));
     let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
-    d(b.x, n.x) + d(b.z, n.z) <= reach * reach
+    let square = d(b.x, n.x) + d(b.z, n.z);
+    let down = square.isqrt();
+    (down + i128::from(down * down < square), reach)
+}
+
+/// Why a thing a form puts into a place is too far from where it is put, in the move check's words (#8744, as #8530):
+/// the gap measured and the reach it was compared with (µm), and the next step. The body puts it there from its stand
+/// point: `stand` says where that is when the body can walk there now, or why not.
+fn too_far_to_put(
+    key: &str,
+    thing: Id,
+    (gap, reach): (i128, i128),
+    stand: Result<[i64; 2], Option<sim::moves::NoStand>>,
+) -> String {
+    use sim::moves::NoStand;
+    let next = match stand {
+        Ok([x, z]) => format!(
+            "; next: bring it nearer, then stand at ({}, {}) mm and ask again",
+            x / 1000,
+            z / 1000
+        ),
+        Err(Some(NoStand::InSlot)) => "; next: rise, bring it nearer, then ask again".to_owned(),
+        Err(Some(NoStand::NoPlace)) => "; no place a body may stand is there".to_owned(),
+        Err(Some(NoStand::NotJoined)) => {
+            "; where it is put is not joined on foot to where the body stands".to_owned()
+        }
+        Err(None) => "; next: bring it nearer, then ask again".to_owned(),
+    };
+    format!(
+        "{key}: {} mm to {} from where it is put, reach {} mm{next}",
+        (gap + 999) / 1000,
+        replica::world_model::show(thing),
+        reach / 1000
+    )
+}
+
+/// Whether `thing` is in the hand of a body other than `body`.
+fn in_anothers_hand(tree: &Tree, bodies: Option<&Bodies>, thing: Id, body: Id) -> bool {
+    let at = tree.handle(thing).and_then(|h| tree.node(h)).and_then(|n| {
+        Some(replica::pose::Frame {
+            node: n.parent()?,
+            slot: n.slot(),
+        })
+    });
+    bodies.zip(at).is_some_and(|(b, at)| {
+        sim::slots::hands::holder_other_than(&b.runner.controller, at, body).is_some()
+    })
+}
+
+/// [`too_far_to_put`] for a thing in another body's hand, which the asker cannot bring nearer (#8744). The holder is not
+/// named: the asker may not perceive them.
+fn held_too_far_to_put(key: &str, thing: Id) -> String {
+    format!(
+        "{key}: somebody holds {}, too far from where it is put; next: wait until they put it down, or name another, \
+         then ask again",
+        replica::world_model::show(thing)
+    )
 }
 
 /// Binds a `thing` argument the caller left out by its `select` (E2's closed list, the entry format's `select`;
@@ -3728,6 +4008,11 @@ fn other_refused(
         return Some(refusal("slot-of-a-body", key));
     }
     let soul = body_of(body).unwrap_or(body);
+    // #8745: a thing's place in a closed container the Soul may not see in is answered as no place at all, before
+    // anything of the thing is said. A place the world holds for a body is that container's own matter, as before.
+    if b.slots.place_in(on, slot).is_none() && kept_from(tree, kinds, on, soul) {
+        return Some(refusal("slot-unknown", format!("{key}: slot {slot}")));
+    }
     if let Some(words) = replica::who_may::private_to(tree, on, soul) {
         return Some(refusal(
             "object.private",
@@ -3738,6 +4023,12 @@ fn other_refused(
         return Some(refusal("slot-unknown", format!("{key}: slot {slot}")));
     }
     None
+}
+
+/// Whether the places of `thing` are inside a closed container that keeps them from `soul`
+/// ([`crate::closed::Closed::keeps_places_from`]).
+fn kept_from(tree: &Tree, kinds: &Json, thing: Id, soul: Id) -> bool {
+    crate::closed::Closed::of(kinds.obj().unwrap_or(&[])).keeps_places_from(tree, thing, soul)
 }
 
 /// The name of slot `slot` (1, 2, ... in its entry's order) of `thing`, by its entry.
@@ -3787,11 +4078,7 @@ fn other_seat(
     };
     let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
     // Never a thing private to someone else (#3700): the body's Soul, or the body with none, as `private_to` asks.
-    let soul = tree
-        .links_at(body)
-        .iter()
-        .find(|e| plain(tree.ty(e)) == "souls:body-of")
-        .map_or(body, |e| e.other);
+    let soul = soul_of(tree, body);
     // Each thing with a free seat, in the selector's order: its anchor distance, the seat, and the seat's stand
     // point's squared distance from the body across x and z.
     let open: Vec<Open> = ranked
@@ -3815,19 +4102,119 @@ fn other_seat(
     let Some(at) = at else {
         return Some(Err(none_free_refusal(key)));
     };
+    Some(nearest_even(&open, at, key))
+}
+
+/// The place of `open` (in a selector's order) at `at`, or, of those whose things are equally far from the anchor,
+/// the one whose stand point is nearest the body; equally near too, the choice is not the world's: refused
+/// `arg-ambiguous`, naming argument `key`.
+fn nearest_even(open: &[Open], at: usize, key: &str) -> R<(Id, u64)> {
     let far = open[at].0;
     let mut even: Vec<&Open> = open
         .iter()
         .filter(|s| far.is_some() && s.0 == far)
         .collect();
     if even.len() < 2 {
-        return Some(Ok((open[at].1, open[at].2)));
+        return Ok((open[at].1, open[at].2));
     }
     even.sort_by_key(|s| s.3.unwrap_or(i128::MAX));
     if even[0].3 == even[1].3 {
-        return Some(Err(refusal("arg-ambiguous", key)));
+        return Err(refusal("arg-ambiguous", key));
     }
-    Some(Ok((even[0].1, even[0].2)))
+    Ok((even[0].1, even[0].2))
+}
+
+/// A thing's place the caller left out that the form selects from the free slots of another thing (`in` its node's
+/// `parent` or `here`, [`selects_other_slot`], #8745): of the things [`ranked_things`] ranks, none private to someone
+/// else, carried by a body or inside a closed container that keeps it from the Soul, the first with a free place
+/// ([`free_place_of`]) that does not refuse the thing put there (`refuses`); two that rank the same are settled as seats
+/// are ([`nearest_even`]). When none has one, why ([`NoPlace`], of the things it may tell of); a select this does not
+/// read is refused `arg-malformed`. Whether it is still free is asked again as the put is written, as for a place the
+/// caller names; whether it takes the thing, only for a thing with solids.
+#[allow(clippy::too_many_arguments)]
+fn other_place(
+    tree: &Tree,
+    kinds: &Json,
+    near: &OnceLock<Here>,
+    take: &Json,
+    node: Id,
+    body: Id,
+    body_at: Option<Vec3>,
+    is_body: &dyn Fn(Id) -> bool,
+    refuses: &dyn Fn(Id, u64) -> bool,
+    key: &str,
+) -> R<Result<(Id, u64), NoPlace>> {
+    let malformed = || refusal("arg-malformed", key);
+    let select = take.get("select").ok_or_else(malformed)?;
+    let (ranked, _) =
+        ranked_things(tree, kinds, near, select, node, body, body_at).map_err(|()| malformed())?;
+    let soul = soul_of(tree, body);
+    let anchor = slot_anchor(tree, take, node, body_at);
+    let closed = crate::closed::Closed::of(kinds.obj().unwrap_or(&[]));
+    // A carried thing offers no place until it is set down, as for a seat (#8726).
+    let carried_by_a_body = |t: Id| {
+        let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
+        std::iter::successors(Some(t), up).any(|id| {
+            is_body(id)
+                || tree
+                    .links_at(id)
+                    .iter()
+                    .any(|e| plain(tree.ty(e)) == "souls:body-of")
+        })
+    };
+    let mut open: Vec<Open> = Vec::new();
+    let mut no = NoPlace::default();
+    for (far, t) in ranked {
+        // Only those that rank the same as the first with a free place are read after it.
+        if open.first().is_some_and(|o| o.0.is_none() || o.0 != far) {
+            break;
+        }
+        if replica::who_may::private_to(tree, t, soul).is_some()
+            || carried_by_a_body(t)
+            || closed.keeps_places_from(tree, t, soul)
+        {
+            continue;
+        }
+        let Some(entry) = tree
+            .handle(t)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| entry_in(kinds, tree, &n))
+        else {
+            continue;
+        };
+        let name = match free_place_of(tree, t, &entry, take, anchor, &|s| refuses(t, s)) {
+            Ok(name) => name,
+            Err(why) => {
+                no.taken |= why.taken;
+                no.unfit |= why.unfit;
+                continue;
+            }
+        };
+        let names = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
+        let Some(i) = names.iter().position(|(n, _)| *n == name) else {
+            continue;
+        };
+        let near = place_stand(&entry, &name)
+            .and_then(|p| carried_mm(tree, t, p))
+            .zip(body_at)
+            .map(|(p, m)| {
+                let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+                d(p.x, m.x) + d(p.z, m.z)
+            });
+        open.push((far, t, i as u64 + 1, near));
+    }
+    if open.is_empty() {
+        return Ok(Err(no));
+    }
+    nearest_even(&open, 0, key).map(Ok)
+}
+
+/// Who a body acts for: its Soul, or the body itself with none.
+fn soul_of(tree: &Tree, body: Id) -> Id {
+    tree.links_at(body)
+        .iter()
+        .find(|e| plain(tree.ty(e)) == "souls:body-of")
+        .map_or(body, |e| e.other)
 }
 
 /// The moves a form's step may name: every move content declares, and the body's own (C23, [`crate::moves`]).
@@ -5104,7 +5491,7 @@ impl Acts {
                 first.get_or_insert(away.unwrap_or_else(|| none_free_refusal(&key)));
                 continue;
             }
-            if let Some(e) = other {
+            if let Some(e) = other.take() {
                 first.get_or_insert(e);
                 continue;
             }
@@ -5140,17 +5527,67 @@ impl Acts {
                             picked = true;
                         }
                         Ok(None) => {
-                            none_selected = Some((key.clone(), select));
+                            none_selected = Some((key.clone(), select, None));
                             break;
                         }
                         Err(()) => {}
                     }
                 }
             }
+            // A thing's place on another thing the caller left out (#8745), after the things: a missing thing is told
+            // before its place. None free is told as nothing selected is.
+            if none_selected.is_none()
+                && let Some(f) = entry.get("forms").and_then(|f| f.get(form))
+            {
+                let is_body = |id: Id| {
+                    bodies
+                        .as_deref()
+                        .is_some_and(|b| b.runner.controller.body(id).is_some())
+                };
+                for (key, take) in f.get("takes").and_then(Json::obj).unwrap_or(&[]) {
+                    if all.contains_key(key)
+                        || !selects_other_slot(take)
+                        || selects_body_slot(f, key)
+                    {
+                        continue;
+                    }
+                    let thing = put_there(f, key, *node, &all);
+                    match other_place(
+                        tree,
+                        &self.kinds,
+                        &near,
+                        take,
+                        *node,
+                        body,
+                        body_at,
+                        &is_body,
+                        &|on, s| refused_there(tree, bodies.as_deref(), thing, on, s),
+                        key,
+                    ) {
+                        Ok(Ok((on, s))) => {
+                            all.insert(key.clone(), skills::form_runner::Arg::Slot(on, s));
+                            picked = true;
+                        }
+                        Ok(Err(no)) => {
+                            let unfit = thing.filter(|_| no.unfit).map(|t| (t, no.taken));
+                            none_selected = take.get("select").map(|s| (key.clone(), s, unfit));
+                            break;
+                        }
+                        Err(e) => {
+                            other = Some(e);
+                            break;
+                        }
+                    }
+                }
+            }
+            if let Some(e) = other {
+                first.get_or_insert(e);
+                continue;
+            }
             // Nothing selected is told only to one who may do the form and stands within its reach, so a far act
             // is never a way to learn what a hiding place holds; what the body itself holds hides nothing (#8185).
             // Either says what the selector looked for, where, and the next step ([`sought`]).
-            if let Some((key, select)) = none_selected {
+            if let Some((key, select, unfit)) = none_selected {
                 let none = BTreeMap::<Id, BTreeSet<Id>>::new();
                 let own = select.get("in").and_then(Json::str) == Some("held");
                 let named: Result<(), Refusal> =
@@ -5159,12 +5596,12 @@ impl Acts {
                             if own || within_reach(tree, entry, body, body_at, *node, more) {
                                 Err(refusal(
                                     NONE_SELECTED,
-                                    sought(&key, select, &self.kinds, false),
+                                    sought(&key, select, &self.kinds, false, unfit),
                                 ))
                             } else {
                                 Err(refusal(
                                     "out-of-reach",
-                                    sought(&key, select, &self.kinds, true),
+                                    sought(&key, select, &self.kinds, true, None),
                                 ))
                             }
                         },
@@ -5186,50 +5623,18 @@ impl Acts {
                     {
                         continue;
                     }
-                    let most = |slot: u64| {
-                        let i = usize::try_from(slot).ok().and_then(|i| i.checked_sub(1));
-                        let d = i.and_then(|i| entry.get("slots")?.obj()?.get(i));
-                        match d.and_then(|(_, d)| d.get("most")) {
-                            Some(Json::Int(m)) => usize::try_from(*m).unwrap_or(usize::MAX),
-                            _ => 1,
-                        }
-                    };
-                    let held = |slot: u64| {
-                        tree.handle(*node)
-                            .and_then(|h| tree.children(h))
-                            .map_or(0, |c| {
-                                c.iter()
-                                    .filter_map(|c| tree.node(*c))
-                                    .filter(|n| n.slot() == Some(slot))
-                                    .count()
-                            })
-                    };
-                    let full = |slot: u64| held(slot) >= most(slot);
-                    let anchor = match take
-                        .get("select")
-                        .and_then(|s| s.get("anchor"))
-                        .and_then(Json::str)
-                    {
-                        Some("this") => world_at(tree, *node),
-                        _ => body_at,
-                    };
-                    let far = |p: [i64; 3]| {
-                        let local = Vec3::new(
-                            p[0].checked_mul(1000)?,
-                            p[1].checked_mul(1000)?,
-                            p[2].checked_mul(1000)?,
-                        );
-                        let (at, me) = (carried(tree, Some(*node), local)?, anchor?);
-                        let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
-                        Some(d(at.x, me.x) + d(at.z, me.z))
-                    };
-                    match thing_slot_pick(entry, take, &full, &far) {
-                        Some(name) => {
+                    let anchor = slot_anchor(tree, take, *node, body_at);
+                    let thing = put_there(f, key, *node, &all);
+                    let refuses = |s: u64| refused_there(tree, bodies.as_deref(), thing, *node, s);
+                    match free_place_of(tree, *node, entry, take, anchor, &refuses) {
+                        Ok(name) => {
                             all.insert(key.clone(), skills::form_runner::Arg::Name(name));
                             picked = true;
                         }
-                        None => {
-                            no_place = Some(key.clone());
+                        Err(no) => {
+                            // None of them takes it, free or not: waiting for one to be free would not help.
+                            let unfit = thing.filter(|_| no.unfit && !no.taken);
+                            no_place = Some((key.clone(), unfit));
                             break;
                         }
                     }
@@ -5241,7 +5646,7 @@ impl Acts {
             // known): the body walks there alone, so one further off is refused `out-of-reach` by its name before any
             // walk, never moved to the place from afar. Told before a place none free: the bicycle first.
             let far_off = entry.get("forms").and_then(|f| f.get(form)).and_then(|f| {
-                selected.iter().find(|(key, t)| {
+                selected.iter().find_map(|(key, t)| {
                     let n = tree.handle(*t).and_then(|h| tree.node(h));
                     let put_at = put_point(entry, f, key, &all)
                         .and_then(|p| {
@@ -5250,20 +5655,51 @@ impl Acts {
                             carried(tree, Some(*node), local)
                         })
                         .or_else(|| world_at(tree, *node));
-                    puts_in_place(f, key)
-                        && n.as_ref().and_then(|n| n.parent()) != Some(body)
-                        && !n
-                            .and_then(|n| entry_in(&self.kinds, tree, &n))
-                            .zip(put_at.zip(world_at(tree, *t)))
-                            .is_some_and(|(e, (from, at))| reach_between(&e, from, at, more))
+                    if !puts_in_place(f, key) || n.as_ref().and_then(|n| n.parent()) == Some(body) {
+                        return None;
+                    }
+                    // None: the thing or the place has no known point, so there is nothing to measure.
+                    let measured = n
+                        .and_then(|n| entry_in(&self.kinds, tree, &n))
+                        .zip(put_at.zip(world_at(tree, *t)))
+                        .map(|(e, (from, at))| reach_measured(&e, from, at, more));
+                    if measured.is_some_and(|(gap, reach)| gap <= reach) {
+                        return None;
+                    }
+                    // The stand point the place names (`stand`), by its name in the entry.
+                    let stand = put_slot(f, key, &all)
+                        .and_then(|s| entry.get("slots")?.get(s)?.get("stand")?.str())
+                        .and_then(Name::new);
+                    Some((key.clone(), *t, measured, stand, put_at))
                 })
             });
-            if let Some((key, _)) = far_off {
-                first.get_or_insert(refusal("out-of-reach", key.clone()));
+            if let Some((key, thing, measured, stand, put_at)) = far_off {
+                // An earlier refusal is the one answered: no stand point is searched for (#8744).
+                if first.is_some() {
+                    continue;
+                }
+                let words = match measured {
+                    None => key,
+                    Some(_) if in_anothers_hand(tree, bodies.as_deref(), thing, body) => {
+                        held_too_far_to_put(&key, thing)
+                    }
+                    Some(measured) => {
+                        let place = stand.map_or(Err(None), |p| {
+                            self.with(tree, bodies.as_deref_mut(), tick, |_, w| {
+                                w.reach.put_stand(body, *node, &p, put_at)
+                            })
+                        });
+                        too_far_to_put(&key, thing, measured, place)
+                    }
+                };
+                first = Some(refusal("out-of-reach", words));
                 continue;
             }
-            if let Some(key) = no_place {
-                first.get_or_insert(none_free_refusal(&key));
+            if let Some((key, unfit)) = no_place {
+                first.get_or_insert(match unfit {
+                    Some(thing) => none_takes_refusal(&key, thing, *node),
+                    None => none_free_refusal(&key),
+                });
                 continue;
             }
             let incompatible = entry

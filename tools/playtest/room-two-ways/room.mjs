@@ -56,7 +56,13 @@ const hand = (seat, who) => async (line) => {
   };
   const a = await step(who, send, words);
   // the world changed while it was checked (somebody moved, or set a thing down): the same command once more, both kept
-  return ['edit.stale', 'edit.body-stale'].includes(a.reason ?? a.receipt?.answers?.at(-1)?.reason) ? step(who, send, words) : a;
+  const why = a.receipt?.answers?.at(-1);
+  if (['edit.stale', 'edit.body-stale'].includes(a.reason ?? why?.reason)) return step(who, send, words);
+  // too far to put it there (#8798): the refusal names a point to stand at, and the same command is asked from it
+  const point = words[0] === 'set-down' && /stand at \((-?\d+), (-?\d+)\) mm/.exec(a.detail ?? why?.detail ?? '');
+  if (!point) return a;
+  await step(who, send, ['act', `walk:${point[1] / 1000},${point[2] / 1000}`, '--wait']);
+  return step(who, send, words);
 };
 
 const metres = (n) => Math.round(Number(n) / 1e4) / 100;

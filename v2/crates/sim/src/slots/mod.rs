@@ -829,6 +829,19 @@ pub fn thing_in_use(by: Option<Id>, thing: Id, user: Id) -> Refusal {
     }
 }
 
+/// The refusal `slot-occupied` of a put into slot `slot` of `thing`, which holds `most` already (#8745): the way out, and
+/// never what it holds, which a closed container keeps from those who may not see in.
+pub fn slot_taken(thing: Id, slot: u64, most: usize) -> Refusal {
+    Refusal {
+        name: "slot-occupied",
+        detail: format!(
+            "slot {slot} of {} holds all it can (most {most}); next: choose a free place, or wait until this one is \
+             free, then ask again",
+            show(thing)
+        ),
+    }
+}
+
 /// Refuses [`THING_IN_USE`] when one of `used` (a thing, its user) is `thing` or rests on it in `tree`.
 fn free_in(used: &[(Id, Id)], tree: &Tree, thing: Id, by: &[Id]) -> R<()> {
     let on = |t: Id| {

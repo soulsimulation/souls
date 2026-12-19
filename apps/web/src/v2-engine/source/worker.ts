@@ -48,11 +48,27 @@ const COURSE_KEEP_US = 90_000_000;
  *  part, from that part's text file, and handed on as text, so nothing here asks for it again; kept, every line said
  *  stayed for as long as the page was open. A later part that names a let-go word reads its own text file, as now. */
 const WORDS_SPARE = 1024;
+/** #8808: how many fresh copies a page takes for the parts it cannot play in one generation. A generation's baseline is its
+ *  first state, so a part refused from that too is refused until the next one. */
+const RETAKES = 3;
+/** #8808: a fresh copy is asked for at a random moment in this time after the part that called for it: every page of a world
+ *  meets the same part at once, and a busy world's baseline is megabytes. */
+const RETAKE_MS = 4000;
+/** #8808: a baseline's first bytes, which name its format (stream-format.ts). */
+const HEAD = 16;
+/** #8096: for this long after the page went on to a new generation, a pointer that names the one it left is an edge's old
+ *  copy. And how late after it was due a generation's first part is counted late. */
+const LEFT_MS = 10_000, LATE_MS = 250;
+/** #8808: after this many direct asks in a row that took SLOW_PARTS times as long as a part lasts, the pointer alone is read
+ *  for the first of SLOW_MS, then, each time they are as slow again, for the next; a quick answer starts it over, so a short slow
+ *  spell costs a good line little. Not at once the time passes a part's: up to about 680 ms the asks, one at a time, still bring parts sooner
+ *  (asking.test.ts's made-up line: 1.5 s behind the world against 2.05 at 550 ms, 2.05 against 1.8 at 700). */
+const SLOW = 3, SLOW_PARTS = 1.35, SLOW_MS = [4000, 8000, 16_000, 30_000] as const;
 
 type Msg = { t: 'snapshot'; s: SnapshotRec } | { t: 'pointer'; p: Pointer } | { t: 'part'; p: PartRec } | { t: 'error'; message: string } | { t: 'format'; format: number }
-  | { t: 'catching'; behind: number };
+  | { t: 'catching'; behind: number } | { t: 'out-of-step'; waits: boolean };
 // This worker's own scope, taken once: a test harness that loads several workers in one process gives each its own.
-const scope = self as unknown as Worker;
+const scope = self as unknown as Worker & { location?: { origin?: string } };
 const post = (m: Msg, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
 /** #6359: the page has been hidden a while (bridge.ts `hidden`): the reader reads nothing until it is shown again, then
  *  polls at once. Only the poll pauses; a first install goes on to its end. */
@@ -70,6 +86,10 @@ const rows = (v: unknown) => (v as unknown[][] | undefined)?.map((r) => r.map(nu
 /** How long a pointer or part read may take before it is given up (25 Nov): a read that never answers would hold the
  *  poll, which waits for it, for good; given up, it is an error like a failed read, and the next poll reads again. */
 const READ_MS = 5000;
+/** #8096: and how long the origin's own pointer may take. No part is asked for or played meanwhile, though the edge may
+ *  have them all; given up, the edge's pointer says what comes next. Shorter would give up on a viewer far from the
+ *  origin whose connection to it has to be opened first. */
+const LOOK_MS = 1000;
 /** #6354: how long a baseline or its words may take: the largest (about 9 MB) at 1 Mbit/s is about 72 s, and this stays
  *  under the page's 120 s first-load limit (stream-health.ts). A read given up is a failed try like any other. */
 const BASELINE_MS = 90_000;
@@ -86,11 +106,24 @@ const STILL_MS = 1000;
 let refused = false;
 let fails = 0;
 
-/** `limitMs`: the read, body included, is given up after it (0: never). */
-async function get(url: URL, limitMs = 0, onRefused?: () => void): Promise<Uint8Array | null> {
+/** `limitMs`: the read, body included, is given up after it (0: never). `head` (#8808) is given the first HEAD bytes as
+ *  soon as they are here; when it throws, the rest is not read. */
+async function get(url: URL, limitMs = 0, onRefused?: () => void, head?: (b: Uint8Array) => void): Promise<Uint8Array | null> {
   const res = await fetch(url, { cache: 'no-store', ...(limitMs ? { signal: AbortSignal.timeout(limitMs) } : {}) }).catch((e) => { refused = true; onRefused?.(); throw e; });
   if (!res.ok && res.status !== 404) { refused = true; onRefused?.(); }
-  return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+  if (!res.ok) return null;
+  if (!head || !res.body) return new Uint8Array(await res.arrayBuffer());
+  const reader = res.body.getReader(), came: Uint8Array[] = [];
+  let size = 0, looked = false;
+  const all = () => { const b = new Uint8Array(size); let at = 0; for (const c of came) { b.set(c, at); at += c.length; } return b; };
+  for (let r = await reader.read(); !r.done; r = await reader.read()) {
+    came.push(r.value);
+    size += r.value.length;
+    if (looked || size < HEAD) continue;
+    looked = true;
+    try { head(all()); } catch (e) { void reader.cancel().catch(() => {}); throw e; }
+  }
+  return all();
 }
 
 function readPtr(bytes: Uint8Array): StreamPointer {
@@ -320,12 +353,15 @@ async function run(stream: URL) {
   // is read on its own; so is everything from an origin that joins nothing (a 404, not asked again).
   // After an error nothing more of what was joined is used: wrong bytes are refused once, not at each part after them.
   let cold = false, joins = true, joined = false;
+  /** #8808: the last part asked for in a joined object, and the one refused out of one: it is read on its own first. */
+  let joinedTo = -1, joinedBad = -1;
   const join = (p: StreamPointer) => {
     if (!cold) return;
     cold = false;
     if (!joins || refused || fails > 0 || !p.generation || p.newest === null || Number(player.next()) !== 0) return;
     for (const j of joinedFor(p.newest)) {
       joined = true;
+      if (j.kind === 'parts') joinedTo = Math.max(joinedTo, j.to);
       const waiting = new Map<number, { file: string; read: Promise<Uint8Array | null | undefined>; give: (b: Uint8Array | null | undefined) => void }>();
       for (let n = j.from; n <= j.to; n++) {
         const file = path(p, j.kind === 'parts' ? String(n) : `${n}.text`);
@@ -440,24 +476,58 @@ async function run(stream: URL) {
   };
   // #4535: a baseline in a format this page's bundle cannot read is never played: the page reloads for the new one
   // (stream-format.ts) instead of sitting frozen.
-  const refuseFormat = (b: Uint8Array) => {
-    const unread = unreadFormat(b);
-    if (unread !== null) { post({ t: 'format', format: unread }); throw new Error(`stream-format ${unread}`); }
+  // #8808: a generation's baseline never changes, so one whose format was refused is not read again; the page is told at each try.
+  // #8096: at a crossing the new baseline's first bytes are read beside its first part, not before it: looked at before that part is played.
+  let newHead: Promise<void> | null = null;
+  const checkHead = async (p: StreamPointer) => {
+    await newHead;
+    newHead = null;
+    refuseFormat(p);
+  };
+  let unread: { generation: string; format: number } | null = null;
+  const refuseFormat = (p: StreamPointer, b?: Uint8Array) => {
+    const format = b ? unreadFormat(b) : unread && unread.generation === p.generation ? unread.format : null;
+    if (format === null) return;
+    unread = { generation: p.generation!, format };
+    post({ t: 'format', format });
+    throw new Error(`stream-format ${format}`);
+  };
+  // #8808: a part refused when it is applied never stands in the way for longer than it must. The page drops its copy and
+  // takes the current baseline, which helps when its own copy was wrong (a hand-off is crossed without reading the new
+  // baseline); the picture drawn stays meanwhile. The same part refused again is wrong for every reader: only the next
+  // generation helps, so the page says that it is out of step and reads the pointer alone, ever less often, until then.
+  let retake = false, stuck = false;
+  let bad: { generation?: string; n: number; times: number } = { n: -1, times: 0 };
+  /** The part just refused, until the read that met it ends. */
+  let refusedPart: number | null = null;
+  /** The last part of this generation the page has shown. */
+  let shownTo = -1;
+  const apply = <T>(n: number, play: () => T): T => { try { return play(); } catch (e) { refusedPart = n; throw e; } };
+  /** Puts the page's copy aside; whether a new one is to be taken (after a random wait, RETAKE_MS). */
+  const putAside = (n: number): boolean => {
+    if (bad.generation !== active) bad = { generation: active, n: -1, times: 0 };
+    stuck = n === bad.n || ++bad.times > RETAKES;
+    bad.n = n;
+    retake = true;
+    post({ t: 'out-of-step', waits: stuck });
+    return !stuck;
   };
   const install = async (p: StreamPointer) => {
+    refuseFormat(p);
+    newHead = null;
     // #4898: a baseline's words are asked for beside it. #7986: if they cannot be had the picture is shown without them.
     const said = /^[0-9a-f]{64}$/.test(p.generation ?? '') ? get(new URL(path(p, 'baseline.text'), stream), BASELINE_MS) : null;
     said?.catch(() => {});
     const header = await get(new URL(`../../../headers/${p.header}`, stream), READ_MS);
     if (!header) throw new Error('no header');
-    if (!p.generation) { player = new StreamPlayer(header); active = undefined; return; }
+    if (!p.generation) { player = new StreamPlayer(header); active = undefined; retake = stuck = false; return; }
     if (!/^[0-9a-f]{64}$/.test(p.generation) || p.baseline !== p.generation) throw new Error('stream-generation-record');
-    const baseline = await get(new URL(path(p, 'baseline'), stream), BASELINE_MS);
+    const baseline = await get(new URL(path(p, 'baseline'), stream), BASELINE_MS, undefined, (b) => refuseFormat(p, b));
     // #6354: refused or not there is not corruption: only bytes that came and do not match are a hash error
     if (!baseline) throw new Error('stream-baseline-refused');
     // Private HTTP viewers may lack SubtleCrypto; keep exact SHA-256 verification on both paths.
     if ((globalThis.crypto?.subtle ? hex(new Uint8Array(await crypto.subtle.digest('SHA-256', baseline as BufferSource))) : sha256Hex(baseline)) !== p.baseline) throw new Error('stream-baseline-hash');
-    refuseFormat(baseline);
+    refuseFormat(p, baseline);
     const nextPlayer = StreamPlayer.fromBaseline(header, baseline);
     let nodes: NodeRec[], nextVersion: number;
     try {
@@ -469,9 +539,12 @@ async function run(stream: URL) {
       nodes = (decode(nextPlayer.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(nodeRec);
     } catch (error) { nextPlayer.free(); throw error; }
     const previous = player;
-    player = nextPlayer; version = nextVersion; active = p.generation; cold = true;
+    // #8808: a copy taken again starts before what is drawn: it is shown once it is as far (catchUp), never going back
+    if (active !== p.generation) shownTo = -1;
+    player = nextPlayer; version = nextVersion; active = p.generation; cold = true; retake = stuck = false; joinedTo = -1;
     for (const file of fetching.keys()) if (!file.startsWith(path(p, ''))) fetching.delete(file); // an older generation's
     previous?.free();
+    if (shownTo >= 0) return;
     resolveWords(nodes);
     showAll(nodes);
   };
@@ -494,17 +567,19 @@ async function run(stream: URL) {
       const said = partFile(p, n, '.text', last).catch(() => null);
       const bytes = await partFile(p, n, '');
       if (!bytes) break;
-      version = JSON.parse(player.playDeferred(bytes)).version;
+      await checkHead(p);
+      version = JSON.parse(apply(n, () => player.playDeferred(bytes))).version;
       addWords(await wordsFile(path(p, `${n}.text`), said, 1));
       any = true;
       playedAt = performance.now();
       if (performance.now() - saidAt >= CATCHING_MS) { saidAt = performance.now(); post({ t: 'catching', behind: (p.newest ?? n) - n }); }
     }
-    if (!any) return false;
-    player.verify();
+    if (!any || Number(player.next()) <= shownTo) return false;
+    apply(Number(player.next()) - 1, () => player.verify());
     const nodes = (decode(player.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(nodeRec);
     resolveWords(nodes);
     showAll(nodes);
+    shownTo = Number(player.next()) - 1;
     return true;
   };
   // #7986: the nodes whose words came since they were last said, but those the part itself says, as they are now.
@@ -525,10 +600,12 @@ async function run(stream: URL) {
   // `asked`: the part's bytes, got by a direct ask (#8089)
   const playOne = async (p: StreamPointer, asked?: Uint8Array): Promise<boolean> => {
     const n = Number(player.next());
+    refuseFormat(p);
     const bytes = asked ?? await partFile(p, n, '');
     if (!bytes) return false;
+    await checkHead(p);
     // #3822: the state's digest is worked out once a batch, at the newest part, not at each one before it.
-    const played = JSON.parse(n < (p.newest ?? n) ? player.playDeferred(bytes) : player.play(bytes));
+    const played = JSON.parse(apply(n, () => (n < (p.newest ?? n) ? player.playDeferred(bytes) : player.play(bytes))));
     const changed = query(new Map<number, unknown>([[1, 5], [2, version]])) as [IdValue, number][];
     version = played.version;
     playedTo = played.to;
@@ -579,6 +656,7 @@ async function run(stream: URL) {
     let carryChanges:PartRec['carryChanges']=[],carryError:string|undefined;
     try{carryChanges=carryChangesInPart(bytes);}catch(error){carryError=String(error);}
     observe(nodes, removed, samples, { number: played.number, from: played.from, to: played.to, hash: played.hash, said, happened, moves, runEnds, carryChanges, ...(carryError?{carryError}:{}) });
+    shownTo = n;
     return true;
   };
   // #8089: the next part, asked for by its number when it is due; null with `?ask=pointer` (stream-cdn.ts), which keeps
@@ -598,20 +676,22 @@ async function run(stream: URL) {
       leaves = courseLeaves(replica.courseAt, onCourse(), to);
       coursedTo = to;
     }
-    post({ t: 'pointer', p: { ...ptr, quietUntil: quiet, ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(ask?.asked ? { asks: { asked: ask.asked, early: ask.early, fallbacks: ask.fallbacks } } : {}) } });
+    post({ t: 'pointer', p: { ...ptr, quietUntil: quiet, ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(ask?.asked ? { asks: { asked: ask.asked, early: ask.early, fallbacks: ask.fallbacks, looks: ask.looks, lateTurns: ask.lateTurns } } : {}) } });
   };
   // #6354: the first install is tried until it holds, as the first pointer is read: a refused or unanswered header or
   // baseline at page start (a 503, a dropped connection, a release swapping the stream) is said and tried again, the
   // pointer read again first (a release may have moved the stream to a new generation). A baseline this page cannot
-  // read is not tried again (refuseFormat: the page reloads), nor are pointer bytes that do not parse.
+  // read is not read again (refuseFormat: the page reloads; #8808: one whose reload brought the same page waits here for
+  // the next, ever longer), nor are pointer bytes that do not parse.
   for (;;) {
     refused = false;
     try { await install(ptr); fails = 0; break; } catch (e) {
-      if (String((e as Error)?.message ?? e).startsWith('stream-format')) throw e;
       post({ t: 'error', message: String((e as Error)?.stack ?? e) });
       fails++;
       // unref: under Node (the reader's tests) a worker still trying never holds the process open; a browser has none
       await new Promise((resolve) => (setTimeout(resolve, Math.max(POLL_MS, backoffMs(fails))) as unknown as { unref?: () => void }).unref?.());
+      // a hidden page waits to be shown before it looks for a format it can read (a reload is of no use to it)
+      while (hidden && unread) await new Promise((resolve) => (setTimeout(resolve, 1000) as unknown as { unref?: () => void }).unref?.());
       const b = await get(new URL('pointer', stream), READ_MS).catch(() => null);
       if (b) ptr = readPtr(b) as StreamPointer;
     }
@@ -628,73 +708,116 @@ async function run(stream: URL) {
   let askTimer: ReturnType<typeof setTimeout> | null = null, pointerRead = -Infinity;
   /** A part asked for directly that was not there (#8089). */
   let notThere: string | null = null;
+  /** #8808: direct asks in a row that took so long that, one at a time, they cannot keep up, and until when
+   *  (this page's clock) none is made after SLOW of them. */
+  let slow = 0, spells = 0, askAfter = -Infinity;
   /** When to ask for the next part by its number (wall ms), or null. */
-  const askAt = () => (!ask || hidden || fails || wait || ptr.newest === null || Number(player.next()) !== ptr.newest + 1 ? null : ask.at(ptr, Date.now()));
+  const askAt = () => (!ask || hidden || fails || wait || retake || performance.now() < askAfter || Number(player.next()) !== (ptr.newest ?? -1) + 1 ? null
+    // #8808: the page's own quiet time: two caches' pointers may disagree about it, and one that goes back would start the asks for an absent part again
+    : ask.at({ ...ptr, quietUntil: quiet }, Date.now()));
+  // #8096: the site's own origin has the stream at the same path (stream-cdn.ts), and no edge in front of it keeps its pointer
+  const origin = new URL('pointer', scope.location?.origin?.startsWith('http') ? new URL(stream.pathname, scope.location.origin) : stream);
+  /** The generation last left, and when (this page's clock). */
+  let left: string | undefined, leftAt = -Infinity;
+  /** Part `n` of `p` has come: whether it is the first after a change of generation, and late. */
+  const turned = (p: StreamPointer, n: number) => {
+    if (n === 0 && left !== undefined && Date.now() - PollDue.wallOf(p, p.newestTo! - p.newest! * p.period) > ask!.lagNow() + LATE_MS) ask!.lateTurns++;
+  };
+  const lookUp = async () => {
+    if (hidden || busy || askAt() === null) return;
+    const n = Number(player.next());
+    let p: StreamPointer | null = null;
+    busy = true;
+    ask!.looks++;
+    try { const b = await get(origin, LOOK_MS); p = b && readPtr(b) as StreamPointer; } catch { /* the edge's pointer says it */ }
+    busy = false;
+    if (p?.generation && p.generation !== ptr.generation) return void poll(p);
+    if (p) ask!.looked(n, p.newest ?? -1, Date.now()); else ask!.stop();
+    askDue();
+  };
+  /** How many parts the world's writer puts in a generation (worldd view_out GENERATION_PARTS): what this one is taken to
+   *  have while the pointer gives no count of the one before, in a world's first. A wrong guess costs one read. */
+  const GENERATION_PARTS = 240;
   const askDue = () => {
     if (dueTimer !== null) clearTimeout(dueTimer);
     if (askTimer !== null) clearTimeout(askTimer);
     const at = askAt();
-    askTimer = at === null ? null : setTimeout(() => { askTimer = null; void askPart(); }, Math.max(0, Math.ceil(at - Date.now())));
+    const look = at === null ? null : ask!.lookAt(ptr, Number(player.next()), ptr.legacyNext ?? GENERATION_PARTS, at);
+    askTimer = at === null ? null : setTimeout(() => { askTimer = null; void (look === null ? askPart() : lookUp()); }, Math.max(0, Math.ceil((look ?? at) - Date.now())));
     (askTimer as unknown as { unref?: () => void } | null)?.unref?.();
     const caught = ptr.newest === null || Number(player.next()) > ptr.newest;
     // while direct asks bring the parts, they stand in for the read of the pointer at the next one's time
     const ms = fails || wait || (at !== null && ask!.going) ? null : due.dueIn(ptr, Date.now(), caught);
     // unref: under Node (the reader's tests) a pending read never holds the process open; a browser has none
-    dueTimer = ms === null ? null : setTimeout(() => { dueTimer = null; dueRead = Date.now(); void poll(); }, ms);
+    dueTimer = ms === null ? null : setTimeout(() => { dueTimer = null; dueRead = performance.now(); void poll(); }, ms);
     (dueTimer as unknown as { unref?: () => void } | null)?.unref?.();
   };
-  const tick = () => (Date.now() - dueRead < POLL_MS || (ask?.going && askAt() !== null && performance.now() - pointerRead < POINTER_MS + 2 * POLL_MS) ? undefined : poll());
+  // #8808: by a clock that is never put back
+  const tick = () => (performance.now() - dueRead < POLL_MS || (ask?.going && askAt() !== null && performance.now() - pointerRead < POINTER_MS + 2 * POLL_MS) ? undefined : poll());
   // #8089: one ask for the next part by its number, under the pointer reads' lock (the player plays one part at a time).
   // What holds the lock plans the next ask as it lets go. A part that comes is played as any other, and what the page
   // knows as the newest moves on with it.
   const askPart = async () => {
     if (hidden || busy || askAt() === null) return;
-    const n = ptr.newest! + 1, file = path(ptr, String(n));
+    const n = Number(player.next()), file = path(ptr, String(n));
     busy = true;
     refused = false;
     partRead = false;
-    let done = false;
+    let done = false, anew = false;
+    const began = performance.now();
     try {
       ask!.asked++;
       const bytes = await get(new URL(file, stream), READ_MS);
+      if (performance.now() - began > SLOW_PARTS * ptr.period / 1000) slow++; else slow = spells = 0;
       if (bytes) {
         ask!.got();
         notThere = null;
         partRead = true;
         const p = { ...ptr, newest: n, newestTo: ptr.newestTo! + ptr.period };
+        turned(p, n);
         done = await playOne(p, bytes);
         ptr = { ...p, newestTo: playedTo };
       } else if (refused) ask!.stop();
       else { ask!.missed(Date.now()); notThere = file; }
     } catch (e) {
       ask!.stop();   // the pointer's reads go on from here, and say what is wrong as they do
+      if (String((e as Error)?.message).startsWith('stream-format')) refused = retake = true;
+      if (refusedPart !== null) anew = putAside(refusedPart);
+      refusedPart = null;
       post({ t: 'error', message: String((e as Error)?.stack ?? e) });
     } finally {
       busy = false;
       fails = refused ? fails + 1 : 0;
-      wait = Math.floor(backoffMs(fails) / POLL_MS);
+      wait = Math.floor((anew ? Math.random() * RETAKE_MS : backoffMs(fails)) / POLL_MS);
+      if (slow >= SLOW) { slow = 0; askAfter = performance.now() + SLOW_MS[Math.min(spells++, SLOW_MS.length - 1)]!; ask!.stop(); }
       askDue();
     }
     if (done && performance.now() - pointerRead >= POINTER_MS) void poll();
   };
-  const poll = async () => {
+  /** `given` (#8096): a pointer the origin has just given, in place of a read of the edge's. */
+  const poll = async (given?: StreamPointer) => {
     if (hidden || busy) return;
-    if (wait > 0) return void wait--;
+    if (wait > 0 && !given) return void wait--;
     busy = true;
     refused = false;
     partRead = false;
+    // #8808: `anew`: a new copy is to be taken; `starting`: a baseline is being read, or its format
+    let anew = false, starting = false;
     try {
       pointerRead = performance.now();
-      const b = await get(new URL('pointer', stream), READ_MS);
-      let latest = b ? readPtr(b) as StreamPointer : ptr;
+      const b = given ? null : await get(new URL('pointer', stream), READ_MS);
+      let latest = given ?? (b ? readPtr(b) as StreamPointer : ptr);
+      if (!given && left !== undefined && latest.generation === left && performance.now() - leftAt < LEFT_MS) latest = ptr;
       // #7644: a newer part than the last read named, for when the next is due
       if (b && latest.generation === ptr.generation && latest.newest !== null && (ptr.newest === null || latest.newest > ptr.newest)) { due.arrived(latest, Date.now()); ask?.named(latest, Date.now()); }
       // #8089: an edge's pointer can be older than the parts this page has asked for: what it knows as the newest stays
       else if (latest.generation === ptr.generation && ptr.newest !== null && (latest.newest ?? -1) < ptr.newest) latest = { ...latest, newest: ptr.newest, newestTo: ptr.newestTo };
-      if (latest.generation !== active) {
+      // #8808: out of step, and the world is in the same generation still: what this page cannot play is not asked for again
+      if (stuck && latest.generation === active) { refused = true; return; }
+      if (retake || latest.generation !== active) {
         // #3825: the handoff names the generation it closes (none for the legacy stream). A viewer on it drains it and
         // crosses over; one further behind starts again from the newest baseline, as a new viewer does.
-        const handoff = latest.legacyNext !== undefined && latest.legacyVersion !== undefined && !!latest.legacyHash && latest.handoffFrom === active;
+        const handoff = !retake && Number(player.next()) > shownTo && latest.legacyNext !== undefined && latest.legacyVersion !== undefined && !!latest.legacyHash && latest.handoffFrom === active;
         if (handoff) {
           // Drain exactly the old published bytes, even when its public terminal lies within a source Part. All of
           // them were written before the pointer named the next generation, so a missing one has been pruned.
@@ -702,21 +825,29 @@ async function run(stream: URL) {
           join({ ...ptr, newest: latest.legacyNext! - 1 });
           let drained = true;
           while (drained && Number(player.next()) < latest.legacyNext!) drained = await playOne(ptr);
-          if (drained && (version !== latest.legacyVersion || player.publicHash() !== latest.legacyHash)) throw new Error('stream-handoff-state');
+          if (drained && (version !== latest.legacyVersion || player.publicHash() !== latest.legacyHash)) { retake = anew = true; post({ t: 'out-of-step', waits: false }); throw new Error('stream-handoff-state'); }
           if (!drained && active === undefined) return;
           // A live viewer on a generation holds the state the new baseline holds (the digest just checked): it goes on
           // in the new generation without fetching that baseline, and nothing on the page moves. #4535: but its format
           // first, from the baseline's first bytes only (a release may raise it at a rollover); a head that cannot be
           // had says nothing, and the crossing goes on.
+          starting = true;
           if (drained && active !== undefined) {
-            const head = await fetch(new URL(path(latest, 'baseline'), stream), { headers: { Range: 'bytes=0-15' }, cache: 'no-store' }).then((r) => (r.ok ? r.arrayBuffer() : null), () => null);
-            if (head) refuseFormat(new Uint8Array(head));
-            player.cross(latest.generation!, latest.legacyHash!); active = latest.generation;
-            // #7986: words still missing are in the new baseline's, which holds all its state names
-            if (late.size) { late.clear(); late.add(new URL(path(latest, 'baseline.text'), stream)); }
+            refuseFormat(latest);
+            newHead = fetch(new URL(path(latest, 'baseline'), stream), { headers: { Range: `bytes=0-${HEAD - 1}` }, cache: 'no-store', signal: AbortSignal.timeout(READ_MS) }).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null).then((head) => {
+              // a format it cannot read is kept in mind, and refused before its first part is played
+              const format = head ? unreadFormat(new Uint8Array(head)) : null;
+              if (format !== null) { unread = { generation: latest.generation!, format }; return; }
+              // #7986: words still missing are in the new baseline's, which holds all its state names
+              if (late.size) { late.clear(); late.add(new URL(path(latest, 'baseline.text'), stream)); }
+            });
+            try { player.cross(latest.generation!, latest.legacyHash!); } catch (e) { retake = anew = true; post({ t: 'out-of-step', waits: false }); throw e; }
+            left = active; leftAt = performance.now();
+            active = latest.generation; shownTo = joinedTo = -1;
           } else await install(latest);
-        } else if (!latest.generation) throw new Error('stream-generation-gap');
-        else await install(latest);
+        } else if (!latest.generation && active !== undefined) throw new Error('stream-generation-gap');
+        else { starting = true; await install(latest); }
+        starting = false;
         ask?.crossed();
       }
       ptr = latest;
@@ -724,11 +855,14 @@ async function run(stream: URL) {
       join(ptr);
       const far = Math.ceil((BEHIND_US + CUT_US) / ptr.period);
       while (ptr.newest !== null && Number(player.next()) <= ptr.newest) {
-        if (ptr.newest - Number(player.next()) > far) {
-          if (!(await catchUp(ptr, ptr.newest - far))) break;
+        // #8808: and what a copy taken again has to play before it is as far as what is drawn
+        if (Number(player.next()) <= shownTo || ptr.newest - Number(player.next()) > far) {
+          if (!(await catchUp(ptr, Math.max(shownTo, ptr.newest - far)))) break;
           continue;
         }
-        if (!(await playOne(ptr))) {
+        const n = Number(player.next());
+        if (await playOne(ptr)) { if (ask) turned(ptr, n); }
+        else {
           // #8089, a safety net: the pointer names it, yet it is still not there: a cache keeps the answer of an early ask
           if (!refused && notThere === path(ptr, String(Number(player.next())))) ask?.fallback();
           break;
@@ -742,12 +876,19 @@ async function run(stream: URL) {
         if (nodes.length) { resolveWords(nodes); showAll(nodes); }
       }
     } catch (e) {
-      if (joined) { joined = joins = false; fetching.clear(); }
+      const n = refusedPart;
+      refusedPart = null;
+      // a part that came in a joined object is read on its own before the page's copy is put aside for it
+      if (joined && (n === null || n <= joinedTo)) { joined = joins = false; joinedBad = n ?? -1; fetching.clear(); }
+      else if (n !== null) { if (n === joinedBad) joins = true; anew = putAside(n); }
+      if (starting) refused = true;
+      // known only after the crossing: the next generation's baseline is taken, as this one's parts are not played
+      if (String((e as Error)?.message).startsWith('stream-format')) refused = retake = true;
       post({ t: 'error', message: String((e as Error)?.stack ?? e) });
     } finally {
       busy = false;
       fails = refused ? fails + 1 : 0;
-      wait = Math.floor(backoffMs(fails) / POLL_MS);
+      wait = Math.floor((anew ? Math.random() * RETAKE_MS : backoffMs(fails)) / POLL_MS);
       askDue();
     }
   };

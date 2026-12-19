@@ -3436,6 +3436,40 @@ fn i7196_a_left_out_things_place_is_the_nearest_free_slot() {
     );
 }
 
+/// #8745: a left-out place is another thing's only when its select says free slots `here` or at the `parent`; one
+/// that lists its choices is given one of them, and a body's place is never a thing's.
+#[test]
+fn i8745_a_left_out_place_is_another_things_only_by_its_select() {
+    let take = |text: &str| replica::rules::json::parse(text).unwrap();
+    let from = |set: &str| {
+        take(&format!(
+            r#"{{ "type": "slot", "select": {{ "of": "free_slots", "in": "{set}", "anchor": "me", "order": "nearest",
+            "rank": 1 }} }}"#
+        ))
+    };
+    for (set, other) in [("here", true), ("parent", true), ("this", false)] {
+        assert_eq!(selects_other_slot(&from(set)), other, "{set}");
+        assert_eq!(selects_thing_slot(&from(set)), !other, "{set}");
+    }
+    for no in [
+        r#"{ "type": "slot" }"#,
+        r#"{ "type": "thing", "select": { "of": "things", "in": "here" } }"#,
+    ] {
+        assert!(!selects_other_slot(&take(no)), "{no}");
+    }
+    let pegs = take(
+        r#"{ "slots": { "nook": { "admits": "body", "at_mm": [0, 0, 0] }, "a": { "admits": "thing", "at_mm": [1, 0, 0] },
+          "b": { "admits": "thing", "at_mm": [2, 0, 0] } } }"#,
+    );
+    let pick = |take: &Json| thing_slot_pick(&pegs, take, &|_| false, &|p| Some(i128::from(p[0])));
+    assert_eq!(pick(&from("here")).as_deref(), Some("a"));
+    let mut listed = from("here");
+    if let Json::Obj(o) = &mut listed {
+        o.push(("of".into(), take(r#"["b"]"#)));
+    }
+    assert_eq!(pick(&listed).as_deref(), Some("b"));
+}
+
 /// #7196 review: a bicycle the world chooses for `park` is judged within reach from where the put is made (the stand
 /// point the chosen stand names, `front`), not from where the body stands before its walk. A Soul beside its bicycle
 /// 15 m from the rack was accepted by the old rule and the bicycle went into the stand from 15 m away; it is now far
@@ -3476,6 +3510,40 @@ fn i7196_a_chosen_things_reach_is_judged_from_where_it_is_put() {
         Vec3::new(500_000, 0, 2_500_000),
         0
     ));
+}
+
+/// #8744: the next step of a thing too far from where it is put: a place to stand only when there is one now, else why
+/// there is none, else no place.
+#[test]
+fn i8744_a_thing_too_far_to_put_names_a_stand_point_only_when_there_is_one() {
+    use sim::moves::NoStand;
+    let thing = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
+    let said = |stand| too_far_to_put("bike", thing, (13_800_000, 2_400_000), stand);
+    let measured = format!(
+        "bike: 13800 mm to {} from where it is put, reach 2400 mm",
+        replica::world_model::show(thing)
+    );
+    for (stand, next) in [
+        (
+            Ok([-54_000_000, 41_200_000]),
+            "; next: bring it nearer, then stand at (-54000, 41200) mm and ask again",
+        ),
+        (
+            Err(Some(NoStand::InSlot)),
+            "; next: rise, bring it nearer, then ask again",
+        ),
+        (
+            Err(Some(NoStand::NoPlace)),
+            "; no place a body may stand is there",
+        ),
+        (
+            Err(Some(NoStand::NotJoined)),
+            "; where it is put is not joined on foot to where the body stands",
+        ),
+        (Err(None), "; next: bring it nearer, then ask again"),
+    ] {
+        assert_eq!(said(stand), format!("{measured}{next}"));
+    }
 }
 
 /// #7417: a Soul seated by a form whose links run from its Soul (`"from": "soul"`), here the story circle's member
@@ -4015,7 +4083,7 @@ fn a_selector_that_finds_nothing_says_what_where_and_next() {
         r#"{ "t:letter": { "forms": { "take": { "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand" }] } } },
         "t:sink": { "forms": { "turn_on": { "effects": [] } } } }"#,
     );
-    let at = |s: &str, far: bool| sought("k", &j(s), &kinds, far);
+    let at = |s: &str, far: bool| sought("k", &j(s), &kinds, far, None);
     let s = |kind: &str, set: &str| {
         format!(
             r#"{{ "of": "things", {kind} "in": "{set}", "anchor": "me", "order": "nearest", "rank": 1 }}"#
@@ -4538,7 +4606,7 @@ fn a_thing_selector_with_has_takes_only_things_with_the_field() {
         "a has that is not a name is not read"
     );
     // The refusal's words name the field.
-    let words = sought("into", &has, &kinds, false);
+    let words = sought("into", &has, &kinds, false, None);
     assert!(
         words.starts_with("into: nothing that holds water "),
         "{words}"
