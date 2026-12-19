@@ -827,10 +827,19 @@ impl Bodies {
             .map(|target| target.before.moved.id)
             .collect();
         if current != prepared {
+            // One of them is in the world no more (#8744), else one came to the edited ground or went from it.
+            let left = prepared
+                .iter()
+                .any(|id| self.runner.controller.build_basis(*id).is_none());
+            let said = if left {
+                sim::controller::BODY_LEFT
+            } else {
+                sim::controller::BODY_MOVED
+            };
             return Err(replica::edit::Refused {
                 op: None,
                 name: "edit.body-stale",
-                detail: sim::controller::BODY_MOVED.into(),
+                detail: said.into(),
             });
         }
         let certified = self
@@ -4250,6 +4259,133 @@ mod map_tests {
     };
     use replica::encode::encode;
     use replica::world_model::Audience;
+
+    /// A large body at rest on the open ground far from the floor an edit changes, the edit prepared with it (a body of
+    /// a size other than the standard one is checked against every edit), then `then` done before it is confirmed: what
+    /// the check says.
+    fn said_after(then: impl FnOnce(&mut Bodies, Id)) -> replica::edit::Refused {
+        let imported = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let (ground, floor) = (imported.nodes["ground"], imported.nodes["building/floor-0"]);
+        let rules = imported.rules;
+        let header = import_eden::header(imported.nodes["world"], &rules).unwrap();
+        let version = imported.tree.next();
+        let live = Replica::restored(header.clone(), imported.tree, version);
+        let mut town = Town::new(
+            live.tree().frozen(),
+            ground,
+            sim::links::Doors::new(header, rules.clone(), version),
+        )
+        .unwrap();
+        town.prepare_classes([Size::Large]).unwrap();
+        let body = Id::new(Scope([0x56; 16]), 1).unwrap();
+        let build = Build {
+            size: Size::Large,
+            ..Build::STANDARD
+        };
+        let at = Vec3::new(-40_000_000, 0, 30_000_000);
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let moved = town.surfaces_for(Size::Large).unwrap()[&ground]
+            .place_built(body, frame, at, Quat::IDENTITY, build)
+            .unwrap();
+        let of = |n: Id| town.tree.handle(n).unwrap();
+        let edited = sim::ground::scene::xform_to(&town.tree, of(floor), of(ground))
+            .unwrap()
+            .point(Vec3::ZERO)
+            .unwrap();
+        let apart = sim::spots::flat(at, edited);
+        assert!(apart > 30_000_000, "far from the edited floor: {apart} µm");
+        let mut bodies = Bodies::new(town, 50_000).unwrap();
+        let legs = replica::bodies::Resource {
+            name: Name::new("souls:legs").unwrap(),
+            class: Class::Locomotion,
+            slot: None,
+        };
+        let family = Family {
+            name: Name::new("souls:humanoid").unwrap(),
+            resources: vec![legs],
+        };
+        bodies.add_body_built(family, moved, build).unwrap();
+        let creator = Id::new(Scope([0x95; 16]), 1).unwrap();
+        let edit = Edit {
+            claim: None,
+            intent: Id::new(Scope([0x95; 16]), 2).unwrap(),
+            actor: Actor::Creator(creator),
+            planned: live.version(),
+            ops: vec![Op::Set {
+                node: Ref::Node(floor),
+                field: import_eden::F_STAIRS,
+                to: Value::Array(Vec::new()),
+            }],
+        };
+        let world = replica::edit::World {
+            creator,
+            kinds: rules.kinds,
+        };
+        let checked = replica::edit::check(edit, &live, &world).unwrap();
+        let known = sim::edit::safety::Known::of(&bodies.town);
+        let planned = sim::edit::plan_on(checked, &live, &known).unwrap();
+        let source = crate::buildsafe::MapBasis {
+            version: live.version(),
+            ground,
+            stamp: Arc::clone(&bodies.form_map),
+            basis: bodies.town.basis(),
+        };
+        let maps = crate::buildsafe::PreparedMaps::prepare_classes(
+            &live,
+            &planned,
+            None,
+            Minter::new(Scope([0x95; 16])),
+            &[],
+            &source,
+            &BTreeMap::from([(body, Size::Large)]),
+            &[bodies.runner.controller.build_basis(body).unwrap()],
+        )
+        .unwrap();
+        assert_eq!(
+            maps.rebinds.len(),
+            1,
+            "the far body is one it is checked against"
+        );
+        bodies.check_map(&maps).expect("nothing has changed yet");
+        then(&mut bodies, body);
+        bodies.check_map(&maps).unwrap_err()
+    }
+
+    #[test]
+    fn i8744_a_far_body_that_begins_an_act_is_not_said_to_be_near() {
+        let e = said_after(|bodies, body| {
+            let wave = SkillShape {
+                name: Name::new("souls:wave").unwrap(),
+                claims: vec![Want::All(Class::Locomotion)],
+                blocks: Vec::new(),
+                cancelled_by: Vec::new(),
+            };
+            bodies.runner.controller.claim(body, &wave).unwrap();
+        });
+        assert_eq!(
+            (e.name, e.detail.as_str()),
+            (
+                "edit.body-stale",
+                "a body the act is checked against came, moved, or changed its size, stance or act while the act was \
+                 prepared; next: ask again"
+            )
+        );
+    }
+
+    #[test]
+    fn i8744_a_body_that_left_the_world_is_said_to_have_left() {
+        let e = said_after(|bodies, body| assert!(bodies.runner.controller.remove(body)));
+        assert_eq!(
+            (e.name, e.detail.as_str()),
+            (
+                "edit.body-stale",
+                "a body the act was checked against left the world while the act was prepared; next: ask again"
+            )
+        );
+    }
 
     #[test]
     fn k18d_actual_live_edit_and_town_install_refuse_atomically() {

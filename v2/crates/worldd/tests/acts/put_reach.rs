@@ -87,21 +87,57 @@ fn walker_at() -> Vec3 {
     let p = spot(4_000_000);
     Vec3::new(p.x - 800_000, p.y, p.z)
 }
-fn walkers() -> Result<Bodies, replica::effects::Refusal> {
-    let (town, ground) = town();
+/// The two walkers, the second 15 m from the place, in a town with a wall 40 mm thick and 2 m long whose middle is `wall`
+/// mm north or south of the place, when there is one.
+fn walkers(wall: Option<i64>) -> Result<Bodies, replica::effects::Refusal> {
+    let (town, ground) = match wall {
+        Some(z) => walled(z),
+        None => town(),
+    };
     bodies_on(town, ground, [(ground, walker_at()), (ground, at2())])
 }
-
-/// The put asked with nothing named, its thing `off` µm beyond the stand point (in the first walker's hand when none):
-/// the world, the Soul's client and the answer with its words.
-fn asked(put: &Put, off: Option<i64>, tag: &str) -> (Run, Client, Result<(), String>, String) {
-    let g = ground();
-    let z = put.stand * 1_000;
-    let (on, mut moved) = match off {
-        Some(off) => create(thing(), PLANK, g, spot(z + off)),
-        None => create(thing(), PLANK, w1(), Vec3::ZERO),
+fn walled(z: i64) -> (Town, Id) {
+    let mut facts = parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+    let Json::Obj(top) = &mut facts else {
+        panic!("facts")
     };
-    if let (None, Change::Create { pose, .. }) = (off, &mut moved) {
+    let p = spot(z * 1_000);
+    let at = format!("[{}, 0, {}, 0]", p.x / 1000, p.z / 1000);
+    let kind = format!(
+        r#"{{"ref": "core-wall@1", "hash": "{}", "name": "core:wall", "form": "point", "layer": "solid",
+            "door": false, "mesh": false, "slots": 0}}"#,
+        "cd".repeat(32)
+    );
+    let thing = format!(
+        r#"{{"id": "wall", "def": "core-wall@1", "ref": "core-wall@1", "parent": null, "pose": {at}, "world": {at},
+            "scale_ppm": 1000000, "name": "wall", "solids": [[0, 0, 1000, 20, 0, 0, 2400, 0, 0]]}}"#
+    );
+    for (k, v) in top.iter_mut() {
+        match (k.as_str(), v) {
+            ("kinds", Json::Arr(a)) => a.push(parse(&kind).unwrap()),
+            ("things", Json::Arr(a)) => a.push(parse(&thing).unwrap()),
+            _ => {}
+        }
+    }
+    let (town, nodes) = town_from(&facts.to_json());
+    (town, nodes["ground"])
+}
+
+/// Where a world's thing is: so many µm beyond the stand point, or in a walker's hand.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum At {
+    Off(i64),
+    Hand(Id),
+}
+
+/// A world of `put`'s place and its thing `at`, the first walker nearest the place, its client ready.
+fn put_world(put: &Put, at: At, wall: Option<i64>, tag: &str) -> (Run, Client) {
+    let g = ground();
+    let (on, mut moved) = match at {
+        At::Off(off) => create(thing(), PLANK, g, spot(put.stand * 1_000 + off)),
+        At::Hand(who) => create(thing(), PLANK, who, Vec3::ZERO),
+    };
+    if let (At::Hand(_), Change::Create { pose, .. }) = (at, &mut moved) {
         pose.frame.slot = Some(1);
         pose.support = Support::Slot;
     }
@@ -118,28 +154,62 @@ fn asked(put: &Put, off: Option<i64>, tag: &str) -> (Run, Client, Result<(), Str
         borrowing((on, moved), put.thing, &[]),
     ]);
     let mut cfg = Config::new(LINEAGE, 1);
-    cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| walkers()));
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| walkers(wall)));
     cfg.engine = Some((tree_rules(), Vec::new()));
-    let (run, mut a, _) = serve_world(
+    let (run, a, _) = serve_world(
         tag,
         world_of(zone_place(), all),
         with_these(),
         cfg,
         Mem::with(Vec::new()),
     );
-    let got = a.act(put.verb, Some(place()), BTreeMap::new()).map(|_| ());
-    let words = a.detail().unwrap_or_default();
-    println!("#8744 {} {off:?}: {got:?}: {words}", put.verb);
-    (run, a, got, words)
+    (run, a)
 }
 
-/// Each put of [`PUTS`] with each of `offs`, every world on a thread of its own: the helpers count one progress answer
+/// The put asked with nothing named: the answer with its words.
+fn ask(a: &mut Client, put: &Put) -> (Result<(), String>, String) {
+    let got = a.act(put.verb, Some(place()), BTreeMap::new()).map(|_| ());
+    let words = a.detail().unwrap_or_default();
+    println!("#8744 {}: {got:?}: {words}", put.verb);
+    (got, words)
+}
+
+/// The walk the words name, to ({x}, {z}) mm.
+fn walk_to(a: &mut Client, (x, z): (i64, i64)) {
+    a.act(
+        "test:walk",
+        Some(ground()),
+        point(Vec3::new(x * 1_000, 0, z * 1_000)),
+    )
+    .expect("the stand point named is one the Soul can walk to");
+}
+
+/// What the words of a put too far off name as its stand point, mm.
+fn named(words: &str) -> (i64, i64) {
+    let (_, rest) = words.split_once("stand at (").expect(words);
+    let (at, _) = rest.split_once(") mm and ask again").expect(words);
+    let (x, z) = at.split_once(", ").expect(words);
+    (x.parse().unwrap(), z.parse().unwrap())
+}
+
+/// The thing brought within reach as the words say: the walk to the point they name, then the same put from there, is
+/// done, and the thing is in the place.
+fn put_from(put: &Put, at: (i64, i64), wall: Option<i64>, tag: &str) {
+    let (run, mut a) = put_world(put, At::Off(put.reach * 1_000), wall, tag);
+    walk_to(&mut a, at);
+    let (got, words) = ask(&mut a, put);
+    assert_eq!(got, Ok(()), "{} from {at:?}: {words}", put.verb);
+    assert_eq!(parent(&run.replay(), thing()).0, Some(place()));
+    run.stop();
+}
+
+/// Each put of [`PUTS`] with each of `ats`, every world on a thread of its own: the helpers count one progress answer
 /// an act by thread, and each world's first act has the same number.
-fn each<const N: usize>(offs: fn(&Put) -> [Option<i64>; N], check: fn(&Put, Option<i64>, &str)) {
+fn each<const N: usize>(ats: fn(&Put) -> [At; N], check: fn(&Put, At, &str)) {
     std::thread::scope(|s| {
         for (k, put) in PUTS.iter().enumerate() {
-            for (n, off) in offs(put).into_iter().enumerate() {
-                s.spawn(move || check(put, off, &format!("i8744-{N}{k}{n}")));
+            for (n, at) in ats(put).into_iter().enumerate() {
+                s.spawn(move || check(put, at, &format!("i8744-{N}{k}{n}")));
             }
         }
     });
@@ -148,27 +218,86 @@ fn each<const N: usize>(offs: fn(&Put) -> [Option<i64>; N], check: fn(&Put, Opti
 #[test]
 fn i8744_a_thing_too_far_to_put_says_how_far_and_where_to_stand() {
     each(
-        |_| [Some(9_000_000)],
-        |put, off, tag| {
-            let (run, mut a, got, words) = asked(put, off, tag);
+        |_| [At::Off(9_000_000)],
+        |put, at, tag| {
+            let (run, mut a) = put_world(put, at, None, tag);
+            let (got, words) = ask(&mut a, put);
             assert_eq!(got, Err("out-of-reach".to_owned()));
-            let (x, z) = (-54_000, 40_000 + put.stand);
+            let stand = (-54_000, 40_000 + put.stand);
             assert_eq!(
                 words,
                 format!(
                     "{}: 9000 mm to {} from where it is put, reach {} mm; next: bring it nearer, then stand at \
-                     ({x}, {z}) mm and ask again",
+                     ({}, {}) mm and ask again",
                     put.arg,
                     replica::world_model::show(thing()),
-                    put.reach
+                    put.reach,
+                    stand.0,
+                    stand.1
                 )
             );
-            a.act(
-                "test:walk",
-                Some(ground()),
-                point(Vec3::new(x * 1_000, 0, z * 1_000)),
-            )
-            .expect("the stand point named is one the Soul can walk to");
+            run.stop();
+        },
+    );
+    each(
+        |_| [At::Off(0)],
+        |put, _, tag| {
+            put_from(
+                put,
+                (-54_000, 40_000 + put.stand),
+                None,
+                &format!("{tag}-put"),
+            );
+        },
+    );
+}
+
+/// A wall 40 mm thick between a place and its stand point, 20 mm from it: the nearest place to stand is beyond the wall,
+/// within a walk's end of the stand point, and is named, as the put is made from there too. With the wall as near on the
+/// stand point's other side, the place named is on the place's own side.
+#[test]
+fn i8744_by_a_thin_wall_the_put_works_from_the_point_named() {
+    std::thread::scope(|s| {
+        for (k, beyond) in [(0, true), (1, false)] {
+            s.spawn(move || {
+                let put = &PUTS[1];
+                let side = if beyond { 40 } else { -40 };
+                let wall = put.stand + side;
+                let (run, mut a) =
+                    put_world(put, At::Off(-9_000_000), Some(wall), &format!("i8744-w{k}"));
+                let (got, words) = ask(&mut a, put);
+                assert_eq!(got, Err("out-of-reach".to_owned()));
+                run.stop();
+                let at = named(&words);
+                let z = at.1 - 40_000;
+                assert_eq!(z < wall, beyond, "the side named: {words}");
+                assert!((z - put.stand).abs() <= 300, "{words}");
+                std::thread::scope(|s| {
+                    s.spawn(|| put_from(put, at, Some(wall), &format!("i8744-w{k}-put")));
+                });
+            });
+        }
+    });
+}
+
+/// One in somebody's hand cannot be brought nearer by the asker: they are told it is held, never by whom or where.
+#[test]
+fn i8744_a_thing_too_far_off_in_anothers_hand_is_said_to_be_held() {
+    each(
+        |_| [At::Hand(w2())],
+        |put, at, tag| {
+            let (run, mut a) = put_world(put, at, None, tag);
+            let (got, words) = ask(&mut a, put);
+            assert_eq!(got, Err("out-of-reach".to_owned()));
+            assert_eq!(
+                words,
+                format!(
+                    "{}: somebody holds {}, too far from where it is put; next: wait until they put it down, or name \
+                     another, then ask again",
+                    put.arg,
+                    replica::world_model::show(thing())
+                )
+            );
             run.stop();
         },
     );
@@ -179,17 +308,21 @@ fn i8744_a_thing_too_far_to_put_says_how_far_and_where_to_stand() {
 #[test]
 fn i8744_what_is_refused_out_of_reach_is_as_before() {
     each(
-        |put| [Some(put.reach * 1_000), None, Some(put.reach * 1_000 + 1)],
-        |put, off, tag| {
-            let (run, _, got, words) = asked(put, off, tag);
-            if off == Some(put.reach * 1_000 + 1) {
+        |put| {
+            let reach = put.reach * 1_000;
+            [At::Off(reach), At::Hand(w1()), At::Off(reach + 1)]
+        },
+        |put, at, tag| {
+            let (run, mut a) = put_world(put, at, None, tag);
+            let (got, words) = ask(&mut a, put);
+            if at == At::Off(put.reach * 1_000 + 1) {
                 assert_eq!(got, Err("out-of-reach".to_owned()));
                 assert!(
                     words.contains(&format!("{} mm to ", put.reach + 1)),
                     "{words}"
                 );
             } else {
-                got.unwrap_or_else(|e| panic!("{} {off:?}: {e}: {words}", put.verb));
+                got.unwrap_or_else(|e| panic!("{} {at:?}: {e}: {words}", put.verb));
             }
             run.stop();
         },

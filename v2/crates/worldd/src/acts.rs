@@ -3562,6 +3562,29 @@ fn too_far_to_put(
     )
 }
 
+/// Whether `thing` is in the hand of a body other than `body`.
+fn in_anothers_hand(tree: &Tree, bodies: Option<&Bodies>, thing: Id, body: Id) -> bool {
+    let at = tree.handle(thing).and_then(|h| tree.node(h)).and_then(|n| {
+        Some(replica::pose::Frame {
+            node: n.parent()?,
+            slot: n.slot(),
+        })
+    });
+    bodies.zip(at).is_some_and(|(b, at)| {
+        sim::slots::hands::holder_other_than(&b.runner.controller, at, body).is_some()
+    })
+}
+
+/// [`too_far_to_put`] for a thing in another body's hand, which the asker cannot bring nearer (#8744). The holder is not
+/// named: the asker may not perceive them.
+fn held_too_far_to_put(key: &str, thing: Id) -> String {
+    format!(
+        "{key}: somebody holds {}, too far from where it is put; next: wait until they put it down, or name another, \
+         then ask again",
+        replica::world_model::show(thing)
+    )
+}
+
 /// Binds a `thing` argument the caller left out by its `select` (E2's closed list, the entry format's `select`;
 /// `form-rules`' `selectThing` reads it the same way, #3914). `Ok(Some(thing))` binds it, `Ok(None)` finds nothing
 /// that qualifies, and `Err(())` is a selector this does not read (the argument stays missing).
@@ -5339,8 +5362,15 @@ impl Acts {
                 })
             });
             if let Some((key, thing, measured, stand, put_at)) = far_off {
+                // An earlier refusal is the one answered: no stand point is searched for (#8744).
+                if first.is_some() {
+                    continue;
+                }
                 let words = match measured {
                     None => key,
+                    Some(_) if in_anothers_hand(tree, bodies.as_deref(), thing, body) => {
+                        held_too_far_to_put(&key, thing)
+                    }
                     Some(measured) => {
                         let place = stand.map_or(Err(None), |p| {
                             self.with(tree, bodies.as_deref_mut(), tick, |_, w| {
@@ -5350,7 +5380,7 @@ impl Acts {
                         too_far_to_put(&key, thing, measured, place)
                     }
                 };
-                first.get_or_insert(refusal("out-of-reach", words));
+                first = Some(refusal("out-of-reach", words));
                 continue;
             }
             if let Some(key) = no_place {

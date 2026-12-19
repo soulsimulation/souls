@@ -63,14 +63,17 @@ use replica::time::Micros;
 type R<T> = Result<T, Refusal>;
 
 /// Why an act prepared off the clock is refused `edit.body-stale` at its commit (#8744), one sentence a cause, each with
-/// the next step: a body it was prepared round is gone.
-pub const BODY_LEFT: &str = "a body nearby left while the act was prepared; next: ask again";
-/// One moved, or changed what it was doing, how it stands or its size.
-pub const BODY_MOVED: &str =
-    "a body nearby moved or changed what it was doing while the act was prepared; next: ask again";
-/// One stands where it was prepared, on ground that is not as it was prepared there.
-pub const GROUND_CHANGED: &str =
-    "the ground under a body nearby is not as it was when the act was prepared; next: ask again";
+/// the next step. An act may be checked against bodies anywhere in the world (every body of a size other than the
+/// standard one), so no sentence says one is near, nor which body it is. This one: a body it was checked against is gone.
+pub const BODY_LEFT: &str =
+    "a body the act was checked against left the world while the act was prepared; next: ask again";
+/// One came to where the act is checked against it, moved, or changed its size, its stance or its act.
+pub const BODY_MOVED: &str = "a body the act is checked against came, moved, or changed its size, stance or act while \
+                              the act was prepared; next: ask again";
+/// One is where it was prepared, but the ground there does not hold it as it did: the ground differs, its height on it,
+/// or the room over it.
+pub const GROUND_CHANGED: &str = "a body the act is checked against no longer stands or fits on its ground as it did \
+                                  when the act was prepared; next: ask again";
 
 fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
     Err(Refusal {
