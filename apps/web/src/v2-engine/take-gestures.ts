@@ -154,10 +154,19 @@ const secondOf = (ends: readonly number[]): number | undefined => ends.length >=
 /** #8301: the point the hand of the move drawn at `t` touches, world metres `[x, y, z]`, while its gesture runs (a looped
  *  one held on until the next begins); null with none. The page puts the hand there: drawing follows the world's contacts. */
 export function touchAt(gestures: readonly Gesture[] | undefined, t: number): [number, number, number] | null {
+  let g: Gesture | undefined = reachNow(gestures, t) ?? undefined;
+  if (!g) for (const candidate of gestures ?? []) if (candidate.start <= t) g = candidate;
+  return pointOf(g, t);
+}
+const pointOf = (g: Gesture | undefined, t: number): [number, number, number] | null => !g?.touch || t >= g.end ? null : [g.touch[0] / 1000, g.touch[2] / 1000, g.touch[1] / 1000];
+
+/** #8653: while a reach is drawn at `t`, the point the body's other move under way touches (the bowl of a diner whose free
+ *  hand takes a thing), as `touchAt` gives it; null with no reach or no such move. */
+export function otherTouchAt(gestures: readonly Gesture[] | undefined, t: number): [number, number, number] | null {
+  if (gestureNow(gestures, t)?.activity !== REACH) return null;
   let g: Gesture | undefined;
-  for (const candidate of gestures ?? []) if (candidate.start <= t) g = candidate;
-  if (!g?.touch || t >= g.end) return null;
-  return [g.touch[0] / 1000, g.touch[2] / 1000, g.touch[1] / 1000];
+  for (const x of gestures ?? []) if (x.start <= t && t < x.end && x.activity && LOOPS.has(x.activity)) g = x;
+  return pointOf(g, t);
 }
 
 /** Cosmetic named-target bearing only, metres/world µs. Retain the existing half-second point return. */
@@ -239,9 +248,19 @@ export function cut(gestures: Gesture[], at: number, run?: string): void {
   for (const g of gestures) if ((run === undefined || g.run === run) && g.start <= at && at < g.end) g.end = at;
 }
 
-/** The gesture playing at world time t (the newest begun), or null. */
-export function gestureNow(gestures: readonly Gesture[] | undefined, t: number): Gesture | null {
+/** #8653: the reach still under way at `t` though a looped move has begun since: a loop lasts, so it is drawn from the
+ *  reach's end and the hand is not taken off the thing partway (how long an arm takes is the page's stand-in, REACH_IN
+ *  and the rest, so the loop's start is drawn late by what is left of it). Any other move begun since cuts the reach. */
+function reachNow(gestures: readonly Gesture[] | undefined, t: number): Gesture | null {
   let out: Gesture | null = null;
+  for (const g of gestures ?? []) if (g.start <= t && (g.activity === REACH || !g.activity || !LOOPS.has(g.activity))) out = g;
+  return out?.activity === REACH && t < out.end ? out : null;
+}
+
+/** The gesture playing at world time t (the newest begun, or the reach a loop waits for), or null. */
+export function gestureNow(gestures: readonly Gesture[] | undefined, t: number): Gesture | null {
+  let out: Gesture | null = reachNow(gestures, t);
+  if (out) return out;
   for (const g of gestures ?? []) if (g.start <= t && t < g.end) out = g;
   return out;
 }
@@ -269,6 +288,8 @@ export function gestureAt(gestures: readonly Gesture[] | undefined, t: number): 
   return gestureNow(gestures, t)?.activity ?? null;
 }
 
+/** How late a take may record that a gesture ended, µs: its samples are five ticks apart (takes.ts). */
+const SAMPLE_LATE = 250_000;
 /** Keep only the recorded free-hand recovery after an early run end; never extend the activity itself. */
 export function pressAt(gestures: readonly Gesture[] | undefined, t: number): FormPress[] | null {
   const out: FormPress[] = [];
@@ -276,9 +297,10 @@ export function pressAt(gestures: readonly Gesture[] | undefined, t: number): Fo
   for (const g of gestures ?? []) {
     const p = g.press; if (!p || g.start > t) continue;
     const cut = g.end < p.end ? g.end : undefined;
-    // Retain a zero-weight normal endpoint through the renderer's 0.3s generic fade window.
+    // Retain a zero-weight normal endpoint through the renderer's 0.3s generic fade window, which opens at the take's next
+    // sample after the native end (SAMPLE_LATE): let go inside it, the hand is drawn out again by the generic pose (#8653).
     // This is metadata only: gestureAt still ends at the native end.
-    const end = cut === undefined ? p.end + 300_000 : cut + Math.max(300_000,p.end-p.contact);
+    const end = cut === undefined ? p.end + 300_000 + SAMPLE_LATE : cut + Math.max(300_000,p.end-p.contact);
     if (t < end) out.push({ ...p, current:g===latest, ...(cut === undefined ? {} : { cut }) });
   }
   return out.length ? out : null;

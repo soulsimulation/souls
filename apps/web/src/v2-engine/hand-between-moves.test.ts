@@ -1,0 +1,107 @@
+// #8653: a hand that takes or puts a thing while its body goes on with another move. The world's records go through the
+// page's own bridge, takes and people onto the real rigs, as the live page draws them, window after window: a seated body
+// tinkers at a bench with one hand and takes and puts a cup with the other. Nothing here is a meal and no kind is named
+// in the code under test.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { V2Bridge } from './bridge.ts';
+import { seededLooksReady } from './take-bodies.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
+import { HumanViews, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
+import { templateFromGltf } from '../../../../mars/viewer/app/engine-view/people.ts';
+import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
+
+await seededLooksReady();
+const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, FRAME = 1_000_000 / 60;
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+async function template(name: string) {
+  const loader = new GLTFLoader();
+  loader.register(() => ({ name: 'hand-between-moves-material', loadMaterial: async () => new THREE.MeshStandardMaterial() }));
+  const read = async (file: string) => { const b = await readFile(rigDir + '/' + file); return loader.parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), ''); };
+  const wire = CHARACTER_WIRE[name as keyof typeof CHARACTER_WIRE], mesh = await read(wire.mesh);
+  mesh.animations = (await read(wire.clips)).animations;
+  return templateFromGltf(name, mesh);
+}
+
+const BENCH = 'fixture:bench@1', CUP = 'fixture:cup@1', BODY = 'souls:humanoid@1', enc = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
+/** A bench with a seat facing +x and two places for things, 0.76 m up, in front of it and to its left and right. */
+const BENCH_ENTRY = { owner: 'thing', points: { work: { role: 'contact', at_mm: [460, 790, 0] } }, slots: { seat: { admits: 'body', posture: 'sit', at_mm: [0, 460, 0], yaw_mdeg: 90000 } } };
+const CUP_ENTRY = { owner: 'thing', points: { grip: { role: 'grip', at_mm: [0, 40, 0] } } };
+const family = { kind: BODY, resources: [{ name: 'souls:hand-left', class: 2 as const, slot: 1 }, { name: 'souls:hand-right', class: 2 as const, slot: 2 }] };
+/** The world's moments: the cup into the left hand and, later, out of it onto the bench's other place; the body's looped
+ *  move begins again `again` after each (the other hand works, as the world's record says). */
+const TAKE = T0 + 3_500_000, PUT = T0 + 7_500_000;
+
+type Frame = { at: number; activity: string; palm: Record<'left' | 'right', THREE.Vector3>; cup: THREE.Vector3 | null };
+function play(tpl: Awaited<ReturnType<typeof template>>, again: number): Frame[] {
+  const b = new V2Bridge({ rulesVersion: 'hand-between-moves/1' });
+  const node = (id: string, parent: string | null, kind: string, pos: number[], extra = {}) => ({ id, parent, kind, pos: pos as [number, number, number], slot: null as number | null, rot: [Q, 0, 0, 0] as [number, number, number, number], at: null, ...extra });
+  const cup = node('c.1', 't.1', CUP, [0, 0, 0], { slot: 2 }), rot = [Q, 0, 0, 0] as const;
+  b.receive({ t: 'snapshot', s: { nodes: [node('w.0', null, 'souls:place@1', [0, 0, 0], { family }),
+    node('k.1', null, 'souls:kind@1', [0, 0, 0], { defines: CUP, entry: enc(CUP_ENTRY) }), node('k.2', null, 'souls:kind@1', [0, 0, 0], { defines: BENCH, entry: enc(BENCH_ENTRY) }),
+    node('t.1', 'w.0', BENCH, [0, 0, 0], { slots: [[1, 0, 460, 0, 90_000, 1], [2, 400, 760, -300, 0, 1], [3, 400, 760, 250, 0, 1]] }),
+    node('b.7', 't.1', BODY, [0, 0, 0], { soul: 'fixture-soul', slot: 1, at: T0 }), cup], removed: [] } as never });
+  const work = (start: number, limb: string, run: string) => ({ body: 'b.7', name: 'souls:dine', target: 't.1', limbs: [limb, 'souls:eyes'], contact: 'work', run, start, ends: [start + 400_000, start + 3_600_000_000] });
+  const moves = [work(T0, 'souls:hand-left', 'r1'), work(TAKE + again, 'souls:hand-right', 'r2'), work(PUT + again, 'souls:hand-left', 'r3')];
+  const ends = [{ body: 'b.7', run: 'r1', at: TAKE }, { body: 'b.7', run: 'r2', at: PUT }];
+  const hand = { parent: 'b.7', slot: 1, pos: [0, 0, 0] as [number, number, number], rot }, rest = { parent: 't.1', slot: 3, pos: [0, 0, 0] as [number, number, number], rot };
+  for (let n = 0; n < 26; n++) {
+    const from = T0 + n * PART, to = from + PART, here = (t: number) => t >= from && t < to;
+    b.receive({ t: 'part', p: { number: n, from, to, removed: [], samples: [], moves: moves.filter((m) => here(m.start)), runEnds: ends.filter((e) => here(e.at)),
+      nodes: here(TAKE) ? [{ ...cup, parent: 'b.7', slot: 1 }] : here(PUT) ? [{ ...cup, slot: 3 }] : [],
+      carryChanges: here(TAKE) ? [{ at: TAKE, node: 'c.1', pose: hand }] : here(PUT) ? [{ at: PUT, node: 'c.1', pose: rest }] : [] } } as never);
+  }
+  const takes = b.view.takes.chunks.map((c) => c.take as unknown as Take).sort((x, y) => x.startTick - y.startTick);
+  const picture = () => { const object = new THREE.Mesh(new THREE.BoxGeometry(.08, .08, .08), new THREE.MeshBasicMaterial()); return { object, grip: [0, .04, 0] as [number, number, number], bounds: { min: [-.04, 0, -.04] as [number, number, number], max: [.04, .08, .04] as [number, number, number] }, dispose() { object.geometry.dispose(); } }; };
+  const people = new TakePeople(takes[0], { heldPicture: picture as never }), views = (people as unknown as { humans: HumanViews }).humans, out: Frame[] = [];
+  const setFrame = views.setFrame.bind(views);
+  views.setFrame = (s, ...more) => setFrame(s.map(({ bodyModel: _, ...p }) => p as never), ...more); // each rig in turn, whatever look the id picks
+  people.setTemplates([tpl]);
+  try {
+    for (let t = T0 + 2_000_000; t < T0 + 10_500_000; t += FRAME) {
+      const tick = t / 50_000, take = takes.find((x) => x.startTick <= tick && tick < x.startTick + x.ticks);
+      assert.ok(take, 'a window holds each frame');
+      people.setTake(take); people.setWaterHistory(takes.filter((x) => x.startTick <= take.startTick + take.ticks));
+      people.show((tick - take.startTick) * 0.05, t / 1e6);
+      const [id, bones] = Object.entries(views.bones())[0], arms = (bones as unknown as { arms: { side: 'left' | 'right'; palm: [number, number, number] }[] }).arms;
+      const held = [...((views as unknown as { heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D } }>> }).heldPictures.get(id)?.values() ?? [])][0];
+      out.push({ at: t, activity: people.frame!.entities[id].activity!, palm: Object.fromEntries(arms.map((a) => [a.side, new THREE.Vector3(...a.palm)])) as Frame['palm'],
+        cup: held ? held.picture.object.getWorldPosition(new THREE.Vector3()) : null });
+    }
+  } finally { people.dispose(); }
+  return out;
+}
+const steps = (f: Frame[], side: 'left' | 'right') => f.slice(1).map((x, i) => ({ at: x.at, d: x.palm[side].distanceTo(f[i].palm[side]), act: x.activity }));
+/** The farthest a hand goes in one frame at 60 a second, m: 4.8 m/s. The reach itself, 0.5 m eased over 0.4 s, peaks below
+ *  half of it; the jumps this guards against were 0.2 to 0.5 m. */
+const ONE_FRAME = 0.08;
+const s = (t: number) => ((t - T0) / 1e6).toFixed(2);
+
+test('#8653: a hand that takes or puts a thing while the body\'s other move begins again never jumps, and the thing is in view while held', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      for (const again of [150_000, 350_000]) await t.test(`${name}, the move again after ${again / 1e6} s`, () => {
+        const f = play(tpl, again), at = (us: number) => f.reduce((a, b) => (Math.abs(b.at - us) < Math.abs(a.at - us) ? b : a));
+        for (const side of ['left', 'right'] as const) {
+          const far = steps(f, side).filter((x) => x.d > ONE_FRAME);
+          assert.deepEqual(far.map((x) => `${s(x.at)} s ${x.d.toFixed(2)} m ${x.act}`), [], `the ${side} palm, frame by frame`);
+        }
+        // the palm is at the cup's grip where the world has it rest: at the take's moment, and at the put's
+        for (const [moment, want] of [[TAKE, [0.4, 0.8, -0.3]], [PUT, [0.4, 0.8, 0.25]]] as const) assert.ok(at(moment).palm.left.distanceTo(new THREE.Vector3(...want)) < 0.03, `at ${s(moment)} s the palm is at ${at(moment).palm.left.toArray()}`);
+        // held from the take's moment to the put's, and no longer
+        for (const x of f) if (Math.abs(x.at - TAKE) > 50_000 && Math.abs(x.at - PUT) > 50_000) assert.equal(!!x.cup, x.at > TAKE && x.at < PUT, `${s(x.at)} s: in the hand or not`);
+        // once the hand is back with it, the cup's foot is kept above the place the other hand works at (0.79 m)
+        for (const x of f) if (x.at > TAKE + 1_300_000 && x.at < PUT - 450_000) assert.ok(x.cup!.y > 0.785, `${s(x.at)} s: the cup's foot at ${x.cup!.y.toFixed(3)} m is in the bench`);
+        // the body goes on with its move with the other hand
+        assert.equal(at(TAKE + 1_500_000).activity, 'eat');
+      });
+    }
+  } finally { setHumanGround(null); }
+});

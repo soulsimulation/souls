@@ -302,6 +302,8 @@ type View = {
   gestureHand?: 'left' | 'right';
   /** #8301: where the world says the moving hand touches (a diner's bowl), world metres [x, y, z]. */
   handAt?: [number, number, number];
+  /** #8653: while one hand reaches for a thing, where the body's other move under way touches, world metres. */
+  otherAt?: [number, number, number];
   /** #8127: the activity this body does on the world's beat as a member of one (v2 takes.ts `onBeat`); absent: its own phase. */
   onBeat?: string;
   prevAct?: string;
@@ -469,6 +471,8 @@ export type SampledHuman = {
   gestureHand?: 'left' | 'right';
   /** #8301: where the world says the moving hand touches (a diner's bowl), world metres [x, y, z]. */
   handAt?: [number, number, number];
+  /** #8653: while one hand reaches for a thing, where the body's other move under way touches, world metres. */
+  otherAt?: [number, number, number];
   /** #8127: the activity this body does on the world's beat as a member of one (v2 takes.ts `onBeat`); absent: its own phase. */
   onBeat?: string;
   /** #5624: the newest one-off gesture as the take records it (v2 takes.ts `gestureSpan`, world µs), from its start until
@@ -1108,7 +1112,7 @@ export class HumanViews {
       v.activity = act;
       if(v.handActuator&&!f.handActuator)v.lastHandActuator=v.handActuator;else if(f.handActuator)v.lastHandActuator=undefined;
       v.handActuator=f.handActuator;v.handActuatorTime=f.handActuatorTime;v.watering=f.watering;v.wateringTime=f.wateringTime;v.letGo=f.letGo;v.letGoTime=f.letGoTime;v.cup=f.cup;v.cupTime=f.cupTime;v.transfer=f.transfer;v.transferTime=f.transferTime;
-      v.itemPose=f.itemPose; v.formPress=formPresses(f.formPress); v.pointAim=pointAimOf(f.pointAim); v.pointAimTime=f.pointAimTime; v.gestureHand=f.gestureHand; v.handAt=f.handAt; v.onBeat=f.onBeat; v.gestureSpan=f.gestureSpan; v.gestureSpanTime=f.gestureSpanTime;
+      v.itemPose=f.itemPose; v.formPress=formPresses(f.formPress); v.pointAim=pointAimOf(f.pointAim); v.pointAimTime=f.pointAimTime; v.gestureHand=f.gestureHand; v.handAt=f.handAt; v.otherAt=f.otherAt; v.onBeat=f.onBeat; v.gestureSpan=f.gestureSpan; v.gestureSpanTime=f.gestureSpanTime;
       v.sleepPose = f.sleepPose;
       v.shore = f.shore;
       v.shoreTime = f.shoreTime;
@@ -1340,14 +1344,17 @@ export class HumanViews {
     // #8439: a reach by a hand that holds the thing starts (a put) or ends (a take) at the carry point on its own envelope
     // (below), so that arm is never crossfaded with the plain posture, which would drop it, and the thing, to the side and
     // back: it follows the current frame alone (the reach, or after it the carry). The rest of the body crossfades as before.
-    if (blendFrom && act && (v.activity === 'reach' || blendFrom === 'reach')) {
-      const hand = v.gestureHand ?? 'right', k = hand === 'left' ? 0 : 1;
-      if (heldProjections(v.heldEntries, v.nativeHands).some(p => p.hand === hand)) {
-        const hands: [HandGoal | null, HandGoal | null] = [act.hands?.[0] ?? null, act.hands?.[1] ?? null], handW: [number, number] = [act.handW?.[0] ?? 1, act.handW?.[1] ?? 1];
-        hands[k] = act0?.hands?.[k] ?? null; handW[k] = act0?.handW?.[k] ?? 1;
-        act = {...act, hands: hands[0] || hands[1] ? hands : null, handW};
-      }
+    // #8653: so does any holding hand the current frame leaves free (no goal, or one where it only rests): it is drawn
+    // holding (below), eased from the record by blendHeldArmOrigin. And how far a reach is out is the current frame's
+    // alone, from the crossfade's first frame: taken from whichever frame is nearer, it jumped at the crossfade's middle.
+    if (blendFrom && act) for (const {hand} of heldProjections(v.heldEntries, v.nativeHands)) {
+      const k = hand === 'left' ? 0 : 1;
+      if (!(v.activity === 'reach' || blendFrom === 'reach' ? hand === (v.gestureHand ?? 'right') : false) && act0?.hands?.[k] && !act0.rest?.[k]) continue;
+      const hands: [HandGoal | null, HandGoal | null] = [act.hands?.[0] ?? null, act.hands?.[1] ?? null], handW: [number, number] = [act.handW?.[0] ?? 1, act.handW?.[1] ?? 1], rest: [boolean, boolean] = [act.rest?.[0] ?? false, act.rest?.[1] ?? false];
+      hands[k] = act0?.hands?.[k] ?? null; handW[k] = act0?.handW?.[k] ?? 1; rest[k] = act0?.rest?.[k] ?? false;
+      act = {...act, hands: hands[0] || hands[1] ? hands : null, handW, rest};
     }
+    if (blendFrom && act && (v.activity === 'reach' || blendFrom === 'reach')) act = {...act, reach: v.activity === 'reach' ? act0?.reach : undefined};
     const tilt = pn?.tilt ? pn.tilt.k : 1;
     if(act&&pn?.tilt)act={...act,handW:[(act.handW?.[0]??1)*tilt,(act.handW?.[1]??1)*tilt]};
     if(act && waveActive && !waveClip)act.handW=act.hands?.[0]&&!act.hands[1]?[waveBlend,0]:[0,waveBlend];
@@ -1540,6 +1547,9 @@ export class HumanViews {
     // standing or walking (below); a book is carried closed and read open
     const held = !!propKind && propKind === v.propWanted;
     const canonicalArmFree = !act?.hands && !clipBody && !waveClip && !interactClip;
+    // #8653: a hand this frame leaves free: no goal of its own, one where it only rests, or the one that reaches
+    const reachHand = act?.reach === undefined ? undefined : v.gestureHand ?? 'right';
+    const handFree = (hand: 'left' | 'right') => { const k = hand === 'left' ? 0 : 1; return !act?.rootHands?.[k] && (!act?.hands?.[k] || !!act.rest?.[k] || hand === reachHand); };
     v.heldArmOwner = !heldArmBlocked && canonicalArmFree && (canonicalHeld || !!v.heldArmOrigin);
     const carried = (held || canonicalHeld) && canonicalArmFree && (sitW === 0 || canonicalHeld) && !fp && !gait;
     if (!carried) v.carrySince = undefined; else if (v.carrySince === undefined || v.carrySince > tSec) v.carrySince = tSec;
@@ -1636,6 +1646,23 @@ export class HumanViews {
     const heldOwnerHands=sourcePose&&v.heldArmOwner?new Set([
       ...heldProjections(v.heldEntries,v.nativeHands).map(p=>p.hand),
       ...v.heldArmOrigin?.hands??[],...v.heldArmOrigin?.history?.flatMap(p=>p.hands)??[]]):undefined;
+    // Where a holding hand keeps its thing: the carry point from its shoulder. Seated, the thing clears the actual posed
+    // lap (never raise the body to fit it) and (#8653) the place the world says the body's other hand works at (a table's
+    // top, with the bowl on it), up to the shoulder. The other hand's place is the record's: none, no lift.
+    const workAt = v.activity === 'reach' ? v.otherAt : act0?.mouth !== undefined ? v.handAt : undefined;
+    let lapTop: number | undefined;
+    const holdPoint = (i: number, current: {picture: HeldPicture}, entry: Parameters<typeof heldGripBounds>[1]) => {
+      const arm = v.arms[i], out = armSide(v,i) === 'left' ? -1 : 1, shoulder = arm.upper.getWorldPosition(V());
+      const target = shoulder.clone().addScaledVector(_fwd,CARRY_HAND[0]+heldBackExtent(current.picture,entry))
+        .addScaledVector(_right,out*CARRY_HAND[1]).addScaledVector(UP,CARRY_HAND[2]);
+      const bottom = sitW > 0 ? heldGripBounds(current.picture,entry)?.min.y : undefined;
+      if (bottom === undefined) return target;
+      if (lapTop === undefined) { lapTop = -Infinity; for (const refs of v.surf.leg?.values() ?? []) eachSkinnedWorld(refs,V(),p=>{lapTop=Math.max(lapTop!,p.y);}); }
+      if (Number.isFinite(lapTop)) target.y = Math.max(target.y,lapTop-bottom);
+      if (workAt) target.y = Math.max(target.y,Math.min(workAt[1]-bottom,shoulder.y));
+      return target;
+    };
+    const heldIn = (side: 'left' | 'right') => { for (const [id,current] of this.heldPictures.get(h.name) ?? []) if (current.hand === side) { const entry = v.heldEntries?.entries.find(e => e.id === id); if (entry) return {current,entry}; } };
     v.ownerArmBase = sourcePose ? hasHands || v.formPress?.length ? armBases(v) : v.heldArmKnown!==false&&heldOwnerHands?.size ? armBases(v,heldOwnerHands) : undefined : undefined;
     if (act && v.spine && !hasHands && !gripping) {
       if (act.lying) {
@@ -1812,6 +1839,14 @@ export class HumanViews {
       v.arms.forEach((arm, i) => {
         const left = armSide(v, i) === 'left', aimedPoint = !!pointFrame && !act.pairedContact;
         const q = aimedPoint ? (armSide(v,i) === point!.hand ? act.hands![1] : null) : act.hands![left ? 0 : 1], r = act.rootHands?.[left ? 0 : 1], wgt = act.handW?.[left ? 0 : 1] ?? 1;
+        // #8653: a hand that holds a thing while the other does the work keeps holding it, in view: never hanging, on the
+        // thigh or at the place an empty hand would rest at
+        const holding = canonicalHeld && !act.lying && armSide(v,i) !== reachHand && handFree(armSide(v,i)) ? heldIn(armSide(v,i)) : undefined;
+        if (holding) {
+          const t = holdPoint(i,holding.current,holding.entry);
+          targets[i] = t; armTo(arm,t,1,.98,h,V().copy(_right).multiplyScalar(left?-.6:.6).addScaledVector(UP,-.5).addScaledVector(_fwd,-.2));
+          return;
+        }
         if (!q && !r) { if (sitW > 0 && !seatHands) handOnThigh(v, i, sitW); return; }
         const weight=act.handWeights?.[left?0:1]??1;
         const saved=weight<1?[arm.upper,arm.lower,arm.hand].map(o=>({o,p:o.position.clone(),q:o.quaternion.clone()})):[];
@@ -1835,13 +1870,17 @@ export class HumanViews {
         }
         // #2197: the eating hand ends just below and in front of this rig's lips, so the food held up in its fingers meets the mouth
         // #8301: away from the mouth it is at the point the world says it touches (its own bowl), the palm just above it
-        if(act.mouth!==undefined&&!left&&v.handAt)t.set(v.handAt[0],v.handAt[1]+EAT_PALM_OVER,v.handAt[2]);
+        // #8653: while a reach is drawn that point is the other move's own (`otherAt`), never the thing reached for
+        const mouthAt=v.activity==='reach'?v.otherAt:v.handAt;
+        if(act.mouth!==undefined&&!left&&mouthAt)t.set(mouthAt[0],mouthAt[1]+EAT_PALM_OVER,mouthAt[2]);
         // #8364: a take's or a put's reach puts the palm on the thing's grip where the world has it rest
         // #8439: a hand that holds the thing (a put's before its moment, a take's after) reaches from, and comes back to,
         // the carry point it is drawn at holding (CARRY_HAND), not from hanging: no drop of the arm and the thing between
-        if(act.reach!==undefined&&armSide(v,i)===(v.gestureHand??'right')){
+        if(armSide(v,i)===reachHand&&act.reach!==undefined){
           const at=v.handAt?V().set(v.handAt[0],v.handAt[1],v.handAt[2]):null;
-          if(heldProjections(v.heldEntries,v.nativeHands).some(p=>p.hand===armSide(v,i))){
+          const held=canonicalHeld?heldIn(armSide(v,i)):undefined;
+          if(held){const goal=at??V().copy(t);t.copy(holdPoint(i,held.current,held.entry)).lerp(goal,act.reach);}
+          else if(heldProjections(v.heldEntries,v.nativeHands).some(p=>p.hand===armSide(v,i))){
             const goal=at??V().copy(t);
             t.copy(_s).addScaledVector(_fwd,CARRY_HAND[0]).addScaledVector(_right,(left?-1:1)*CARRY_HAND[1]).addScaledVector(UP,CARRY_HAND[2]).lerp(goal,act.reach);
           } else if(at)t.lerp(at,act.reach);
@@ -1914,15 +1953,7 @@ export class HumanViews {
         const entry = v.heldEntries?.entries.find(e => e.id === id), i = v.arms.findIndex((_,i)=>armSide(v,i)===current.hand);
         if (!entry || i < 0) continue;
         const arm = v.arms[i], out = current.hand === 'left' ? -1 : 1;
-        const target = arm.upper.getWorldPosition(V()).addScaledVector(_fwd,CARRY_HAND[0]+heldBackExtent(current.picture,entry))
-          .addScaledVector(_right,out*CARRY_HAND[1]).addScaledVector(UP,CARRY_HAND[2]);
-        if (sitW > 0) {
-          // A held solid clears the actual posed lap, including crossed legs; never raise the body to fit it.
-          let lap = -Infinity;
-          for (const refs of v.surf.leg?.values() ?? []) eachSkinnedWorld(refs,V(),p=>{lap=Math.max(lap,p.y);});
-          const bottom=heldGripBounds(current.picture,entry)?.min.y;
-          if (bottom !== undefined && Number.isFinite(lap)) target.y=Math.max(target.y,lap-bottom);
-        }
+        const target = holdPoint(i,current,entry);
         // Recorded current ownership is factual even when its pickup predecessor is unknown.
         // Only the direct legacy path uses the live arrival fade; rising never invents a new pickup.
         const weight = (v.heldArmKnown !== undefined ? 1 : carryW) * (v.heldArmKnown === false ? seatOwnerShare : 1);
@@ -2052,7 +2083,7 @@ export class HumanViews {
     if (v.seatGlide && freeBody && !gripping && !v.handHold && !v.rps) this.plantSeatFeet(v, tSec, sourcePose);
     const freeContacts=noOwner||freeFloor&&freeBody&&!engineHands&&!gripping&&!v.handHold&&!v.rps&&!v.partner&&!v.propWanted&&!v.prop?.obj.visible&&!v.shore&&!waterFrom&&sitW===0;
     if (freeContacts && (act?.lying || pc && (pc.age < ACT_BLEND || phase !== undefined || lib.posture))) fitFreeGround(v, h, v.cur.p[1]);
-    if(!heldArmBlocked&&canonicalArmFree&&v.heldArmOrigin)this.blendHeldArmOrigin(v,v.heldArmOrigin,tSec,sourcePose);
+    if(!heldArmBlocked&&(canonicalArmFree||!act?.lying&&!clipBody&&!waveClip&&!interactClip&&v.heldArmOrigin?.hands.every(handFree))&&v.heldArmOrigin)this.blendHeldArmOrigin(v,v.heldArmOrigin,tSec,sourcePose);
     // No recorded pickup predecessor: preserve the actual initial owner, not an invented open-arm base.
     if(sourcePose&&v.heldArmKnown===false&&heldOwnerHands?.size)v.ownerArmBase=armBases(v,heldOwnerHands);
     this.drawHeld(v);
