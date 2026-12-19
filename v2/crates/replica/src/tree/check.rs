@@ -105,6 +105,65 @@ impl Rules {
             .is_err_and(|e| e.name == "child-not-admitted")
     }
 
+    /// #8809: rule 5 asked of a part before it is written, on `tree` as it stands: every entry of `effects` that gives
+    /// a node a parent or a slot (a create, a reparent's new slot, a leave's place to arrive at) is admitted there, or
+    /// the first that is not is refused `child-not-admitted`. The same one rule a commit asks ([`Rules::admits`]), for
+    /// a write that applies its part without one. A way out is never refused: a node going, in no slot, under a node
+    /// it is already under (down from a hand or a place to what holds its holder) is not asked. A node or a kind not
+    /// known here is not judged: the write says what is wrong.
+    pub fn admits_written(&self, tree: &Tree, effects: &[Effect]) -> R<()> {
+        let mut made: BTreeMap<Id, &str> = BTreeMap::new();
+        let node = |id: Id| tree.node(tree.handle(id)?);
+        let under = |child: Id, parent: Id| {
+            let mut at = node(child).and_then(|n| n.parent());
+            while let Some(p) = at {
+                if p == parent {
+                    return true;
+                }
+                at = node(p).and_then(|n| n.parent());
+            }
+            false
+        };
+        for e in effects {
+            let placed: Vec<(Id, Option<&str>, Frame)> = match &e.body {
+                Body::Changes(rows) => rows
+                    .iter()
+                    .filter_map(|r| match &r.change {
+                        Change::Create {
+                            node, kind, pose, ..
+                        } => Some((*node, Some(kind.as_str()), pose.frame)),
+                        Change::Reparent { node, pose, .. } => Some((*node, None, pose.frame)),
+                        _ => None,
+                    })
+                    .collect(),
+                Body::Transfer(crate::effects::TransferRec::Leave { node, pose, .. }) => {
+                    vec![(*node, None, pose.frame)]
+                }
+                _ => Vec::new(),
+            };
+            for (child, new, frame) in placed {
+                if let Some(kind) = new {
+                    made.insert(child, kind);
+                } else if frame.slot.is_none() && under(child, frame.node) {
+                    continue;
+                }
+                let kind_of = |id: Id| {
+                    made.get(&id)
+                        .map(|k| (*k).to_owned())
+                        .or_else(|| node(id).map(|n| n.kind().as_str().to_owned()))
+                };
+                let (Some(kind), Some(of)) = (kind_of(child), kind_of(frame.node)) else {
+                    continue;
+                };
+                match self.admits(tree, child, &kind, frame.node, &of, frame.slot) {
+                    Err(r) if r.name == "child-not-admitted" => return Err(r),
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// A create: its kind is known, its parent admits it, its audience is declared.
     pub(super) fn create(
         &self,
