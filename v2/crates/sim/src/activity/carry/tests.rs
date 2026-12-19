@@ -1842,11 +1842,11 @@ mod each_step {
         // A part laid down from where it is seated is not set on its own boxes.
         carry.board = bx;
         assert_eq!(carry.rests_on(tree, ground, floor, q).unwrap(), 0);
-        // On another node, what the last step found.
-        carry.raise = 7;
+        // On a node with no ground of its own there is nothing to rest on, whatever a step elsewhere found.
+        carry.stopped = Some(((floor, q), 7));
         assert_eq!(
             carry.rests_on(tree, im.nodes["world"], floor, q).unwrap(),
-            7
+            0
         );
     }
 
@@ -2717,9 +2717,9 @@ mod resting_footprint {
         }
     }
 
-    /// A step stopped by a wall leaves what its set-down falls back on (`Carry::raise`) read under the material where
-    /// its carriers last had it: nothing for the strip beside it, the top of the box under it. A set-down that cannot
-    /// read its ground (another node) rests on that.
+    /// A step stopped by a wall leaves what its set-down falls back on (`Carry::stopped`) read under the material where
+    /// its carriers last had it: nothing for the strip beside it, the top of the box under it. A set-down there that
+    /// cannot read its ground rests on that; one anywhere else, turned otherwise or on another node does not (#8741).
     #[test]
     fn a_stopped_step_records_what_is_under_the_material() {
         let w = testworld::generate(1, 40).unwrap();
@@ -2765,9 +2765,21 @@ mod resting_footprint {
             let (front, back) = stand(600_000);
             let stopped = carry.stage(1, front, back, &fixed).unwrap_err();
             assert_eq!(stopped.name, "carry-load-blocked");
-            assert_eq!(carry.raise, rests);
             let floor = Vec3::new(x, 0, z);
-            assert_eq!(carry.rests_on(tree, world, floor, crew).unwrap(), rests);
+            assert_eq!(carry.stopped, Some(((floor, crew), rests)));
+            // Its ground gone from the tree: it cannot be read.
+            let gone = replica::ids::Id::new(world.scope(), 999_997).unwrap();
+            assert!(Fixed::of(tree, gone).is_err());
+            carry.ground = gone;
+            assert_eq!(carry.rests_on(tree, gone, floor, crew).unwrap(), rests);
+            for (node, at, turn) in [
+                (gone, Vec3::new(x + 1, 0, z), crew),
+                (gone, Vec3::new(x, 1, z), crew),
+                (gone, floor, Quat::IDENTITY),
+                (board, floor, crew),
+            ] {
+                assert_eq!(carry.rests_on(tree, node, at, turn).unwrap(), 0);
+            }
         }
     }
 
