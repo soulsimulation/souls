@@ -61,7 +61,8 @@ fn read(moving: &Moving, need: u64) -> Vec<Id> {
 }
 
 #[test]
-fn i8711_known_limit_a_free_run_check_reads_the_bodies_of_its_tick_or_of_a_later_one_by_when_it_reads() {
+fn i8711_known_limit_a_free_run_check_reads_the_bodies_of_its_tick_or_of_a_later_one_by_when_it_reads()
+ {
     let mut b = testbodies::bodies().unwrap();
     let moving = Moving::default();
     let first = testbodies::body();
