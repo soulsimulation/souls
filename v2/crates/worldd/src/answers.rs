@@ -6185,7 +6185,9 @@ impl Clock {
     }
 
     /// What `body` holds (its node's children) and, for each, its pose set down on the node the body stands on,
-    /// where it stands (C3: a leave never takes a thing out of the world with the body).
+    /// where it is this tick (C3: a leave never takes a thing out of the world with the body). The body's place is the
+    /// controller's, read by the one function that knows it, so one in a slot is at the slot's point and one on a rise
+    /// at the rise's height (#8813); the tree's only when the controller has none in a frame the tree has. Never refused.
     fn held(&self, body: Id) -> Vec<(Id, Pose)> {
         let tree = self.replica.tree();
         let Some(h) = tree.handle(body) else {
@@ -6197,10 +6199,27 @@ impl Clock {
         let (Some(parent), Some(birth)) = (n.parent(), n.place()) else {
             return Vec::new();
         };
-        let at = match self.bodies.as_ref().and_then(|b| b.pose(body)) {
-            Some((on, p)) if on == parent => p,
-            _ => birth.position,
+        let told = self
+            .bodies
+            .as_ref()
+            .and_then(|b| b.runner.controller.body(body))
+            .map(|b| (b.pose.frame, b.pose.position, b.pose.support));
+        let last = Frame {
+            node: parent,
+            slot: n.slot(),
         };
+        let (on, at) = told
+            .into_iter()
+            .chain([(last, birth.position, birth.support)])
+            .find_map(|(frame, p, support)| {
+                let mut at = sim::setdown::body_on(tree, frame, p).ok()?;
+                // On the surface below a body above it (a jump), not in the air.
+                if let Support::Surface { height, .. } = support {
+                    at.y = at.y.saturating_sub(height);
+                }
+                Some((frame.node, at))
+            })
+            .unwrap_or((parent, birth.position));
         tree.children(h)
             .unwrap_or(&[])
             .iter()
@@ -6208,13 +6227,13 @@ impl Clock {
                 let c = tree.node(c)?;
                 let pose = Pose {
                     frame: Frame {
-                        node: parent,
+                        node: on,
                         slot: None,
                     },
-                    position: Vec3::new(at.x, 0, at.z),
+                    position: at,
                     orientation: Quat::IDENTITY,
                     support: Support::Surface {
-                        surface: parent,
+                        surface: on,
                         height: 0,
                     },
                 };
