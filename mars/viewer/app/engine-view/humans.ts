@@ -2158,7 +2158,9 @@ export class HumanViews {
     let origin=c.drawn;
     const sources=[{at:c.at,age:c.age,hands:c.hands,sample:c.sample},...(c.history??[]).map(s=>({...s,at:c.at-s.offset}))];
     const displayBoundary=time-c.age;
-    const key=(i:number)=>JSON.stringify([sources[i].at,sources[i].sample,h.position.toArray(),v.cur.yaw,displayBoundary-(c.at-sources[i].at)]);
+    // #8653: rounded, as blendClipOrigin's: the boundary is the frame's time less the fade's age, so its last digits differ
+    // each frame, and the pose the fade starts from was made again on every frame of it
+    const key=(i:number)=>JSON.stringify([sources[i].at,sources[i].sample,h.position.toArray(),v.cur.yaw,displayBoundary-(c.at-sources[i].at)],(_k,value)=>typeof value==='number'?Math.round(value*1e6)/1e6:value);
     if(!origin){
       let start=sources.length-1;
       for(let i=0;i<sources.length;i++){const found=cache.get(key(i));if(found){origin=found;start=i-1;break;}}

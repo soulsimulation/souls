@@ -37,6 +37,8 @@ const family = { kind: BODY, resources: [{ name: 'souls:hand-left', class: 2 as 
  *  move begins again `again` after each (the other hand works, as the world's record says). */
 const TAKE = T0 + 3_500_000;
 
+/** How often the page asked for the held thing only to work out the pose a fade starts from, in the last `play`. */
+let probes = 0;
 type Frame = { at: number; activity: string; palm: Record<'left' | 'right', THREE.Vector3>; cup: THREE.Vector3 | null };
 function play(tpl: Awaited<ReturnType<typeof template>>, again: number, contact = 'work', PUT = T0 + 9_500_000, phase = 0): Frame[] {
   const b = new V2Bridge({ rulesVersion: 'hand-between-moves/1' });
@@ -57,7 +59,8 @@ function play(tpl: Awaited<ReturnType<typeof template>>, again: number, contact 
       carryChanges: here(TAKE) ? [{ at: TAKE, node: 'c.1', pose: hand }] : here(PUT) ? [{ at: PUT, node: 'c.1', pose: rest }] : [] } } as never);
   }
   const takes = b.view.takes.chunks.map((c) => c.take as unknown as Take).sort((x, y) => x.startTick - y.startTick);
-  const picture = () => { const object = new THREE.Mesh(new THREE.BoxGeometry(.08, .08, .08), new THREE.MeshBasicMaterial()); return { object, grip: [0, .04, 0] as [number, number, number], bounds: { min: [-.04, 0, -.04] as [number, number, number], max: [.04, .08, .04] as [number, number, number] }, dispose() { object.geometry.dispose(); } }; };
+  probes = 0;
+  const picture = (_entry?: unknown, mode?: string) => { if (mode === 'probe') probes++; const object = new THREE.Mesh(new THREE.BoxGeometry(.08, .08, .08), new THREE.MeshBasicMaterial()); return { object, grip: [0, .04, 0] as [number, number, number], bounds: { min: [-.04, 0, -.04] as [number, number, number], max: [.04, .08, .04] as [number, number, number] }, dispose() { object.geometry.dispose(); } }; };
   const people = new TakePeople(takes[0], { heldPicture: picture as never }), views = (people as unknown as { humans: HumanViews }).humans, out: Frame[] = [];
   const setFrame = views.setFrame.bind(views);
   views.setFrame = (s, ...more) => setFrame(s.map(({ bodyModel: _, ...p }) => p as never), ...more); // each rig in turn, whatever look the id picks
@@ -103,6 +106,8 @@ test('#8653: a hand that takes or puts a thing while the body\'s other move begi
         for (const x of f) if (Math.abs(x.at - TAKE) > 50_000 && Math.abs(x.at - PUT) > 50_000) assert.equal(!!x.cup, x.at > TAKE && x.at < PUT, `${s(x.at)} s: in the hand or not`);
         // once the hand is back with it, the cup's foot is kept above the place the other hand works at (0.79 m)
         for (const x of f) if (x.at > TAKE + 1_300_000 && x.at < PUT - 450_000) assert.ok(x.cup!.y > 0.785, `${s(x.at)} s: the cup's foot at ${x.cup!.y.toFixed(3)} m is in the bench`);
+        // the pose a fade starts from is worked out once for the fade, not on each of its frames
+        assert.ok(probes <= 16, `${probes} times`);
         // the body goes on with its move with the other hand
         assert.equal(at(TAKE + 1_500_000).activity, 'eat');
       });
