@@ -136,9 +136,11 @@ test('A3: a baseline that never answers is given up after BASELINE_MS (90 s) and
   assert.equal([...r.seen].find(([p]) => p.endsWith('/baseline'))?.[1], 2, 'the baseline is asked for again');
 });
 
-test('A4: a baseline in a format this page cannot read is said once as its format and not tried again', async () => {
+test('A4: a baseline in a format this page cannot read is read once, and said as its format at each try', async () => {
   const r = await firstLoad('format', (_, __, plain) => plain(), { baseline: encode(new Map<number, unknown>([[1, 9], [3, new Map([[1, 0]])]])), untilMs: 1500 });
-  assert.deepEqual(r.posted.filter((m) => m.t === 'format').map((m) => m.format), [9]);
+  // #8808: again at each try, ever less often: the page may reload once more when a minute has passed (reloadForFormat)
+  assert.deepEqual([...new Set(r.posted.filter((m) => m.t === 'format').map((m) => m.format))], [9]);
+  assert.ok(r.posted.filter((m) => m.t === 'format').length <= 7, 'at the first-load loop\'s pace at most');
   assert.ok(!r.posted.some((m) => m.t === 'snapshot'));
   assert.equal(r.polls, 0, 'no poll timer');
   assert.equal([...r.seen].find(([p]) => p.endsWith('/baseline'))?.[1], 1, 'the baseline is asked for once');

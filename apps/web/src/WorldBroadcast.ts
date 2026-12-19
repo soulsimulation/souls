@@ -196,13 +196,14 @@ const costKeep = () => typeof location !== 'undefined' && new URLSearchParams(lo
  * WorldDirector chooses; the planner (camera/broadcast-page.ts) films Souls and scenes; rides and town views have their
  * own shots. Nothing else films. */
 export class WorldBroadcast {
-  /** `seed`: the director's and the planner's draws (#6515: a take that names Broadcast passes its range's first tick,
+  /** `seed`: the director's, the planner's and the town tour's draws (#6515: a take that names Broadcast passes its range's first tick,
    *  so the same take gives the same cuts twice); a page's own Broadcast is seeded by its load time. */
   constructor(loader: StageLoader = {}, seed: number = Date.now()) {
     broadcastLog('mount', '');
     this.rundown = new Rundown(rundownList());
     this.picker = new WorldDirector(seed, { cast: true, stories: this.storiesFirst });
     this.tracker = new Tracker(seed);
+    this.tour = new WorldTour(TOUR_VIEWS, seed);  // #8653: it took the clock, so one seed still gave other town views each time
     // C21: the planner is its own lazy chunk; #5366: tried once more after STAGE_RETRY_MS, a second failure reported
     // once, and Broadcast goes on with views and rides
     const load = loader.load ?? (() => import('./camera/broadcast-page.ts'));
@@ -248,7 +249,7 @@ export class WorldBroadcast {
   private trackPrepared = -Infinity;
   private lastTick = -Infinity;
   private picker: WorldDirector;
-  private tour = new WorldTour(TOUR_VIEWS);
+  private tour: WorldTour;
   private choice: DirectorChoice | null = null;
   private lastPick = -Infinity;
   private ride: { azimuth: number; checked: number } | null = null;
