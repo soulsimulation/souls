@@ -30,8 +30,10 @@ fn a_put_stopped_by_a_body_says_that_body_and_the_wait_ends_when_it_goes() {
     waits("member-wait-body", Some((Blocker::Body, clear)));
 }
 
-/// A body that is no member stands where the crew would carry the lifted part on its way to its place. The build
-/// says why it waits within 30 s of world time of the lift, on its own node as any other wait, or the part is seated.
+/// A body that is no member stands where the crew would carry the lifted part on its way to its place. The crew's
+/// walks there bring it no nearer; the build says so within 30 s of world time of the lift, on its own node as any
+/// other wait, with the body that stands on the straight way there, and goes on walking. When the body walks off the
+/// wait is emptied and the part is seated.
 #[test]
 fn a_build_stopped_on_its_approach_says_why() {
     let nowhere = Way {
@@ -390,7 +392,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             walked += 1;
             opener.walk_to(w.ground, far[walked % 2]);
         }
-        if (blocker.is_none() || blocker == Some(Blocker::Approach)) && fitted {
+        if blocker.is_none() && fitted {
             break;
         }
         if blocker == Some(Blocker::Approach)
@@ -468,7 +470,14 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             }
             Blocker::Approach => {
                 assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
-                break;
+                assert_eq!(wait.name, "member.approach-short", "{wait:?}");
+                assert_eq!(wait.tested, Some(1), "tested against a body: {wait:?}");
+                assert_eq!((wait.body, wait.thing), (Some(stranger), None), "{wait:?}");
+                // The crew still holds its part and goes on walking there; the body walks off by its own command.
+                assert_eq!(body_at(&w, stranger), stood);
+                stranger_hand.walk_to(w.ground, point(-10_000_000, -2_000_000));
+                assert_eq!(socket_end(&mut stranger_hand.s).kind, 1);
+                away = true;
             }
         }
     }
@@ -503,10 +512,6 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         replayed_state(&w, &live);
         return way;
     };
-    if blocker == Blocker::Approach && fitted && blocked.is_none() {
-        eprintln!("{tag}: the part was seated past the body: {seen:?}");
-        return blocked_by.expect("a blocked build").1;
-    }
     let blocked =
         blocked.unwrap_or_else(|| panic!("{tag}: the put was never refused for its way: {said:?}"));
     eprintln!("{tag}: after the lift: {seen:?}");
@@ -558,7 +563,12 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             return blocked_by.expect("a blocked build").1;
         }
         Blocker::Approach => {
-            assert_eq!(looked(live.tree()), Some(blocked));
+            assert!(away && cleared && fitted, "{said:?}");
+            assert!(
+                looked(live.tree()).is_none_or(|w| w.name != blocked.name),
+                "{said:?}"
+            );
+            assert_eq!(in_slot(live.tree(), site, target), Some(stock));
         }
         Blocker::Body => {
             assert!(away && cleared && fitted, "{said:?}");

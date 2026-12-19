@@ -2,6 +2,10 @@
 //! a member's join remains the cause of each world-authored move until that member leaves.
 use super::*;
 
+/// How many walks of a crew to where its part would be admitted from end without bringing it nearer before its build
+/// says so (#8717): it goes on walking there, and says why it waits.
+const SENT_SHORT: u32 = 2;
+
 fn off_place(body: Id, node: Id, at: Vec3) -> Refusal {
     refusal(
         "member.place-unreachable",
@@ -466,7 +470,11 @@ impl Engine {
                 );
                 continue;
             }
-            self.build_wait(&mut tree, activity, None, now);
+            // #8717: a crew that walks to where its part goes in from and comes no nearer says so while it goes on.
+            let short = child
+                .and_then(|a| self.asm.as_ref()?.short(a))
+                .map(|s| BuildWait::Refused(s.refusal.clone(), s.tested));
+            self.build_wait(&mut tree, activity, short, now);
             for (m, (node, point, facing)) in free.iter().zip(places) {
                 let key = (activity, m.body);
                 if !walking.contains(&key)
@@ -3128,6 +3136,9 @@ impl Engine {
             for h in hands.iter().skip(1) {
                 b.release_pickup(parent, h.body, h.intent);
             }
+            if let Some(asm) = self.asm.as_mut() {
+                asm.sent_walks(crew);
+            }
             return Ok(Some(ApproachWalk::Lead(m, ground, goal, face)));
         }
         if hands.iter().any(|h| {
@@ -3212,6 +3223,9 @@ impl Engine {
             asm.unstate(crew);
             let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
             let Err(r) = act(self, Verb::Put, put) else {
+                if let Some(asm) = self.asm.as_mut() {
+                    asm.unsent(crew);
+                }
                 return Ok(None);
             };
             let Some(hint) = self
@@ -3254,6 +3268,61 @@ impl Engine {
         let params = BTreeMap::from([(CREW_WALK, crew.to_value())]);
         if let Some(r) = self.bound(tree, m.body, "carry:walk", Some(ground), &params) {
             return Err(r);
+        }
+        // #8717: walks there that end without bringing the crew nearer are said, with what stands or rests on the
+        // straight way there where something does. It is sent again all the same: saying is not giving up.
+        let gap = apart(front, point);
+        let c = &b.runner.controller;
+        let asm = self.asm.as_mut().ok_or_else(stale)?;
+        let short = asm.sent_to(crew, point, gap);
+        if short >= SENT_SHORT && asm.short(crew).is_none() {
+            use crate::assembly::{Stated, met_at_rest, pass_clear, passing_room};
+            let mine = class_radius(c, m.body);
+            let stands = c
+                .bodies()
+                .filter(|o| {
+                    o.pose.frame.node == ground
+                        && o.pose.frame.slot.is_none()
+                        && !hands.iter().any(|h| h.body == o.id)
+                        && !pass_clear(
+                            front,
+                            point,
+                            o.pose.position,
+                            passing_room(mine, class_radius(c, o.id)),
+                        )
+                })
+                .map(|o| o.id)
+                .min();
+            let rests = || {
+                met_at_rest(tree, ground, front, point, mine + sim::ground::CUT_ROOM)
+            };
+            let (tested, what) = match (stands, stands.is_none().then(rests).flatten()) {
+                (Some(body), _) => (
+                    Some(sim::activity::Tested::Body(body)),
+                    format!(": {} stands on the straight way there", show(body)),
+                ),
+                (None, Some((thing, loose))) => (
+                    Some(sim::activity::Tested::AtRest {
+                        thing: Some(thing),
+                        loose,
+                    }),
+                    format!(": {} rests on the straight way there, no body", show(thing)),
+                ),
+                (None, None) => (None, String::new()),
+            };
+            let refusal = refusal(
+                "member.approach-short",
+                format!(
+                    "{} with its crew's part is {} mm from ({}, {}) mm on {}, where the part goes in from, and {short} \
+                     walks there brought it no nearer{what}",
+                    show(m.body),
+                    gap / 1000,
+                    point.x / 1000,
+                    point.z / 1000,
+                    show(ground)
+                ),
+            );
+            asm.say_short(crew, Stated { refusal, tested });
         }
         Ok(Some(ApproachWalk::Lead(m, ground, point, face)))
     }
