@@ -26,8 +26,8 @@
 // nothing on it was judged) or `defect` (the world or the client did what its contract forbids); `classify` holds the rule.
 //
 // Written to --dir: `rehearsal-private.json` (every command and answer; private, never attach it), `steps.json` and
-// `steps.md` (the step record: names, words, outcomes and checks only). Prints `{complete, steps, failed, late, byClass,
-// first, firstDefect}`. It exits 0 when the script ran to its end, failed steps or not: the record is the result.
+// `steps.md` (the step record: names, words, outcomes and checks only). Prints `{complete, steps, failed, late, copies,
+// unjudged, byClass, first, firstDefect}`. It exits 0 when the script ran to its end, failed steps or not: the record is the result.
 // Near its end one Soul sits on and rises from a bench nobody moved, as the control for the `moved` check.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -130,7 +130,15 @@ const WALKS = { speed: 4 };
 export function seenAt(samples, { t, x, z }, { copied = false } = {}) {
   const last = samples.at(-1);
   if (last && !copied && last.t < t - PART_MS) samples.push({ ...last, t: t - PART_MS });
-  samples.push({ t, x, z });
+  samples.push({ t, x, z, ...(copied ? { copied } : {}) });
+}
+/** Follows each body of `tracks` through the stream: call the answer on every part. */
+export function follow(tracks, viewer) {
+  let copies = viewer.copies;
+  return (v) => {
+    for (const [body, samples] of tracks) if (v.nodes.has(pageKey(body))) { const [x, z] = worldXZ(v.nodes, body); seenAt(samples, { t: Number(v.played) / 1000, x, z }, { copied: v.copies !== copies }); }
+    copies = v.copies;
+  };
 }
 /** The samples from the last one before `t0` on: where the body was when the command was sent, however long ago it was seen. */
 export const fromLast = (samples, t0) => samples.slice(Math.max(0, samples.findLastIndex((p) => p.t <= t0)));
@@ -143,6 +151,8 @@ export const picBehind = ({ pointer, played }, ms) => (pointer ? Math.max(0, wor
 
 // ---- the step record ------------------------------------------------------------------------------------------------
 
+/** A check that failed. One that could judge nothing (`unjudged`) neither passed nor failed. */
+const bad = (c) => !c.pass && !c.unjudged;
 const taken = (row) => row.takes.some((t) => row.outcome === t || (t.endsWith(':') && row.outcome.startsWith(t)));
 
 /** Which of the four a failed step is. `refusal`: the world answered no with a reason, and nothing else is wrong.
@@ -152,26 +162,27 @@ const taken = (row) => row.takes.some((t) => row.outcome === t || (t.endsWith(':
  *  other checks saw is an old picture and says nothing of the world. `setup`: the scenario's own world or script (the step says so with `setup: true`). */
 export function classify(row) {
   if (row.setup) return 'setup';
-  const old = row.checks?.some((c) => !c.pass && c.name === 'picture');
+  const old = row.checks?.some((c) => bad(c) && c.name === 'picture');
   if (old && taken(row)) return 'picture';
-  if (!old && row.checks?.some((c) => !c.pass && c.contract)) return 'defect';
+  if (!old && row.checks?.some((c) => bad(c) && c.contract)) return 'defect';
   if (/^refused:|^not-sent:/.test(row.outcome)) return 'refusal';
   return 'defect';
 }
 
 /** A step failed when its answer is not one the step takes, or a check failed. */
-export const failed = (row) => !taken(row) || (row.checks ?? []).some((c) => !c.pass);
+export const failed = (row) => !taken(row) || (row.checks ?? []).some(bad);
 
 /** A step whose picture came more than this after the world's answer is counted as late, ms. */
 export const LATE_MS = 2000;
 
-/** The record's summary: the first failed step and every failed step, each with its class; and the late pictures apart. */
-export function summarise(rows) {
-  const bad = rows.filter(failed).map((r) => ({ n: r.n, phase: r.phase, who: r.who, words: r.words, outcome: r.outcome, class: classify(r), checks: (r.checks ?? []).filter((c) => !c.pass) }));
-  const firstOf = (c) => bad.find((b) => b.class === c) ?? null;
+/** The record's summary: the first failed step and every failed step, each with its class; and, apart, the late pictures, the
+ *  whole copies of the stream (`copies`) and the steps in which one left a check unjudged. */
+export function summarise(rows, { copies = 0 } = {}) {
+  const steps = rows.filter(failed).map((r) => ({ n: r.n, phase: r.phase, who: r.who, words: r.words, outcome: r.outcome, class: classify(r), checks: (r.checks ?? []).filter(bad) }));
+  const firstOf = (c) => steps.find((b) => b.class === c) ?? null;
   const late = rows.filter((r) => r.late_ms > LATE_MS).map((r) => ({ n: r.n, s: round(r.late_ms / 1000) }));
-  return { steps: rows.length, failed: bad.length, late, first: bad[0] ?? null, firstRefusal: firstOf('refusal'), firstSetup: firstOf('setup'), firstDefect: firstOf('defect'),
-    byClass: bad.reduce((m, b) => ({ ...m, [b.class]: (m[b.class] ?? 0) + 1 }), {}), bad };
+  return { steps: rows.length, failed: steps.length, late, copies, unjudged: rows.filter((r) => r.checks?.some((c) => c.unjudged)).map((r) => r.n), first: steps[0] ?? null, firstRefusal: firstOf('refusal'), firstSetup: firstOf('setup'), firstDefect: firstOf('defect'),
+    byClass: steps.reduce((m, b) => ({ ...m, [b.class]: (m[b.class] ?? 0) + 1 }), {}), bad: steps };
 }
 
 /** The step record as a table (names, words, outcomes, checks): what goes on an issue, after `publication.mjs`. */
@@ -179,7 +190,7 @@ export function stepsMarkdown(rows) {
   const cell = (s) => String(s ?? '').replace(/\|/g, '/').replace(/\s+/g, ' ').slice(0, 140);
   const lines = ['| # | Phase | Who | Sent | Answer | Public stream |', '| --- | --- | --- | --- | --- | --- |'];
   for (const r of rows) {
-    const checks = (r.checks ?? []).map((c) => `${c.pass ? 'ok' : 'FAIL'} ${c.name}${c.detail ? `: ${c.detail}` : ''}`).join('; '), late = r.late_ms > LATE_MS ? `picture late by ${round(r.late_ms / 1000)} s` : '';
+    const checks = (r.checks ?? []).map((c) => (c.unjudged ? `${c.name} not judged: ${c.unjudged}` : `${c.pass ? 'ok' : 'FAIL'} ${c.name}${c.detail ? `: ${c.detail}` : ''}`)).join('; '), late = r.late_ms > LATE_MS ? `picture late by ${round(r.late_ms / 1000)} s` : '';
     lines.push(`| ${r.n} | ${cell(r.phase)} | ${cell(r.who)} | \`${cell(r.words.join(' '))}\` | ${failed(r) ? '**' : ''}${cell(r.outcome)}${failed(r) ? `** (${classify(r)})` : ''} | ${cell([late, checks || r.note].filter(Boolean).join('; '))} |`);
   }
   return lines.join('\n') + '\n';
@@ -241,7 +252,7 @@ export function stepper({ viewer, tracks, names = new Map(), rows, record = () =
    *  contract}]. `settle(ms)` waits `ms`, then for the picture; the step's row keeps the longest of its waits, and one that
    *  ran out is a failed check of the row, wherever it was made. */
   async function step(phase, seat, words, { takes = ['done', 'sent'], check = null, note = null, setup = false, moved = true } = {}) {
-    const t0 = clock.now(), waits = [];
+    const t0 = clock.now(), waits = [], copies = viewer.copies;
     const settle = async (ms = 700) => { await clock.sleep(ms); waits.push(await caughtUp()); };
     const answer = await seat.cli(...words);
     await settle();
@@ -250,8 +261,11 @@ export function stepper({ viewer, tracks, names = new Map(), rows, record = () =
     const checks = check ? (await check(answer, settle)).filter(Boolean) : [];
     if (waits.includes(null)) row.checks.push({ name: 'picture', pass: false, detail: 'not at the moment looked for after a minute' });
     if (moved) {
-      const j = jumps(fromLast(tracks.get(seat.body), worldMs(viewer.pointer, t0)), WALKS);
-      row.checks.push({ name: 'moved', contract: true, pass: j.length === 0, detail: j.length ? j.map((x) => `${x.metres} m at once, from ${x.from} to ${x.to}`).join('; ') : null });
+      const way = fromLast(tracks.get(seat.body), worldMs(viewer.pointer, t0)), j = jumps(way, WALKS);
+      // a whole copy of the stream, in this step or just before its first part, hides the way: no jump seen is no proof
+      const hidden = !j.length && (viewer.copies !== copies || way.slice(1).some((p) => p.copied));
+      row.checks.push(hidden ? { name: 'moved', contract: true, pass: null, unjudged: 'whole copy' }
+        : { name: 'moved', contract: true, pass: j.length === 0, detail: j.length ? j.map((x) => `${x.metres} m at once, from ${x.from} to ${x.to}`).join('; ') : null });
     }
     row.checks.push(...checks);
     row.late_ms = Math.max(...waits.map((w) => w ?? PICTURE_MS));
@@ -275,11 +289,7 @@ export async function perform({ seats, viewer, onPart, log = () => {}, record = 
   // where each part of the public stream has each body, on the world's own clock: two parts that come together are no jump
   const tracks = new Map(seats.map((s) => [s.body, []]));
   const copiesFirst = viewer.copies;
-  let copies = copiesFirst;
-  onPart((v) => {
-    for (const s of seats) if (v.node(s.body)) { const [x, z] = worldXZ(v.nodes, s.body); seenAt(tracks.get(s.body), { t: Number(v.played) / 1000, x, z }, { copied: v.copies !== copies }); }
-    copies = v.copies;
-  });
+  onPart(follow(tracks, viewer));
   const where = (id) => (viewer.node(id) ? worldXZ(viewer.nodes, id).map(round) : null);
   const { step, caughtUp } = stepper({ viewer, tracks, names, rows, record, log });
   const find = async (seat, words, kind, pick = (rows_) => rows_[0]) => pick(((await seat.cli('find', ...words)).found ?? []).filter((r) => r.kind === kind));
@@ -484,7 +494,7 @@ export async function rehearse({ directory, log = (l) => console.error(`gatherin
     assert(await viewer.until((v) => seats.every((s) => v.node(s.body)), 30_000), 'the public stream shows every body');
     const result = await perform({ seats, viewer, onPart: (f) => { watch = f; }, log, record: (c) => { report.commands.push({ at: Date.now(), ...c }); save(); } });
     closeViewers();
-    Object.assign(report, { ...result, summary: summarise(result.rows), complete: true });
+    Object.assign(report, { ...result, summary: summarise(result.rows, result.observed), complete: true });
     save();
     writeFileSync(join(directory, 'steps.json'), JSON.stringify({ scripted: true, intention: INTENTION, cast: CAST, summary: report.summary, room: result.room, observed: result.observed, interrupted: result.interrupted, rows: result.rows }, null, 1));
     writeFileSync(join(directory, 'steps.md'), stepsMarkdown(result.rows));
@@ -497,7 +507,7 @@ if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   if (!args.includes('--dir')) { console.error('usage: rehearse.mjs --dir .local/<fresh folder>'); process.exit(2); }
   const report = await rehearse({ directory: args[args.indexOf('--dir') + 1] });
-  const { steps, failed: count, late, byClass, first, firstDefect } = report.summary;
-  console.log(JSON.stringify({ complete: report.complete, steps, failed: count, late: late.length, byClass, first, firstDefect }));
+  const { steps, failed: count, late, copies, unjudged, byClass, first, firstDefect } = report.summary;
+  console.log(JSON.stringify({ complete: report.complete, steps, failed: count, late: late.length, copies, unjudged, byClass, first, firstDefect }));
   process.exit(0);
 }

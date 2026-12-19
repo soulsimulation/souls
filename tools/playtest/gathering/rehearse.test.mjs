@@ -1,7 +1,7 @@
 // The gathering rehearsal's record keeping, on fixtures: no world, no client, no model.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CAST, INTENTION, STAGE, classify, factsOf, failed, fromLast, handsOf, jumps, outcomeOf, picBehind, presence, seenAt, stepper, stepsMarkdown, summarise, toldSince, worldMs, worldXZ } from './rehearse.mjs';
+import { CAST, INTENTION, STAGE, classify, factsOf, failed, follow, fromLast, handsOf, jumps, outcomeOf, picBehind, presence, seenAt, stepper, stepsMarkdown, summarise, toldSince, worldMs, worldXZ } from './rehearse.mjs';
 
 test('an answer is one word: done, refused with the world\'s reason, not sent, or sent', () => {
   assert.equal(outcomeOf({ ok: true, phase: 'done' }), 'done');
@@ -110,21 +110,24 @@ test('a late picture is counted apart and is no failure', () => {
 });
 
 /** A made-up world, its stream and a machine's clock that goes on only while somebody waits. The stream writes a part each
- *  half second in which something changed, and the viewer gets it `lag(world ms)` later. `acts`: [world ms, (view) => …]. */
+ *  half second in which something changed, and the viewer gets it `lag(world ms)` later. `acts`: [world ms, (view) => …, true when
+ *  a whole copy brings it and not a part]. */
 function madeUp({ lag, acts, from = 0, quiet = true }) {
   let now = from, next = from + 500;
   const nodes = new Map([['b.1', { pos: [76.7e6, 0, 2.1e6], parent: null }]]), tracks = new Map([['b-1', []]]), rows = [];
-  const viewer = { nodes, pile: 0, played: from * 1000, pointer: { anchorWorld: 0, anchorWallMs: 0, quietUntil: null } };
+  const viewer = { nodes, pile: 0, copies: 0, played: from * 1000, pointer: { anchorWorld: 0, anchorWallMs: 0, quietUntil: null } };
   const seat = { name: 'Hana', body: 'b-1', cli: async () => { await clock.sleep(1000); return { ok: true, phase: 'done' }; } };
+  const part = follow(tracks, viewer);
   const clock = { now: () => now, sleep: async (ms) => {
     for (const end = now + ms; now < end;) {
       now = Math.min(end, now + 50);
       for (; next + lag(next) <= now; next += 500) {
-        const due = acts.filter(([t]) => t > next - 500 && t <= next);
+        const all = acts.filter(([t]) => t > next - 500 && t <= next), due = all.filter(([, , copy]) => !copy);
+        for (const [, act, copy] of all) if (copy) { act(viewer); viewer.copies++; }
         if (quiet && !due.length) { viewer.pointer = { ...viewer.pointer, quietUntil: next * 1000 }; continue; }
         for (const [, act] of due) act(viewer);
         viewer.played = next * 1000;
-        const n = nodes.get('b.1'); seenAt(tracks.get('b-1'), { t: next, x: n.pos[0] / 1e6, z: n.pos[2] / 1e6 });
+part(viewer);
       }
     }
   } };
@@ -169,6 +172,22 @@ test('a body put elsewhere in the first part after a still time jumped, however 
     const c = w.rows[0].checks.find((x) => x.name === 'moved');
     assert.equal(c.pass, false, `still for ${still} ms`);
     assert.match(c.detail, /^7\.3 m at once, from 76\.7,2\.1 to 72\.6,-4$/);
+  }
+});
+
+test('a jump behind a whole copy of the stream is not judged: neither passed nor failed', async () => {
+  // the copy comes in the step itself, or before its command with the first part after it in the step
+  for (const copied of [5000, 3000]) {
+    const w = madeUp({ lag: () => 200, acts: [[500, () => {}], [copied, put(72.6, -4), true], [5500, () => {}]] });
+    await w.clock.sleep(4600);
+    await w.step('C entry', w.seat, ['join']);
+    const c = w.rows[0].checks.find((x) => x.name === 'moved'), md = stepsMarkdown(w.rows);
+    assert.deepEqual([c.pass, c.unjudged], [null, 'whole copy']);
+    assert.equal(failed(w.rows[0]), false);
+    assert.match(md, /moved not judged: whole copy/);
+    assert.doesNotMatch(md, /ok moved|FAIL moved/);
+    const s = summarise(w.rows, { copies: w.viewer.copies });
+    assert.deepEqual([s.copies, s.unjudged, s.failed], [1, [1], 0]);
   }
 });
 
