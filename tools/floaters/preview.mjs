@@ -2,6 +2,7 @@
 // Bundle preview-entry.ts, serve this worktree on localhost, and screenshot the preview with the
 // system Chrome (playwright-core; no browser download). Screenshots land in tools/floaters/shots/.
 //   node preview.mjs [mode[:tick] ...]     default: lineup side kin lineup:400
+//   node preview.mjs --bundle              only bundle the page: no server, no browser
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -27,6 +28,8 @@ await build({
   logLevel: 'warning',
 });
 fs.writeFileSync(path.join(OUT, 'index.html'), '<!doctype html><meta charset="utf-8"><style>html,body{margin:0;overflow:hidden}</style><script type="module" src="preview.js"></script>');
+
+if (process.argv.includes('--bundle')) process.exit(0);
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.glb': 'model/gltf-binary', '.wasm': 'application/wasm', '.json': 'application/json' };
 const server = http.createServer((req, res) => {
