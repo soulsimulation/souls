@@ -18,8 +18,8 @@ const names = files => jobsFor(files).include.map(j => j.name);
 const FULL = JOBS.filter(j => !j.pathsOnly && !j.fullOnly).map(j => j.name);
 // Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly, v2-worldd-slots, v2-worldd-rack, the facts legs).
 const BY_DIFF = JOBS.filter(j => !j.fullOnly).map(j => j.name);
-/** BY_DIFF less the pick-up check, the playtest tests and the decoder tests, which only their own paths select (K36b, #6669, #5744). */
-const BY_DIFF_NO_PIN = BY_DIFF.filter(n => n !== 'pickup' && n !== 'playtest' && n !== 'decoder');
+/** BY_DIFF less the pick-up check, the playtest, decoder and floaters tests, which only their own paths select (K36b, #6669, #5744, #8771). */
+const BY_DIFF_NO_PIN = BY_DIFF.filter(n => n !== 'pickup' && n !== 'playtest' && n !== 'decoder' && n !== 'floaters');
 
 /** A full run (daily, manual): every job but launcher-fast, whose files the launcher legs run (`within`, #6362). */
 const FULL_RUN = JOBS.filter(j => !j.within).map(j => j.name);
@@ -199,7 +199,7 @@ test('routing: the long legs go to CI_HEAVY_RUNNER; the short legs and smoke sta
 
 test('routing: the short legs go to CI_LIGHT_RUNNER when set', () => {
   const light = JOBS.filter(j => j.light).map(j => j.name).sort();
-  assert.deepEqual(light, ['client-cli', 'decoder', 'kinds', 'launcher-fast', 'ops-tools', 'pickup', 'playtest', 'playtest-nightly', 'soul-tools', 'types-web', 'web-0', 'web-1', 'web-2']);
+  assert.deepEqual(light, ['client-cli', 'decoder', 'floaters', 'kinds', 'launcher-fast', 'ops-tools', 'pickup', 'playtest', 'playtest-nightly', 'soul-tools', 'types-web', 'web-0', 'web-1', 'web-2']);
   for (const job of JOBS) assert.deepEqual(runnerFor(job, 'souls-heavy', 'souls-light'), job.heavy ? 'souls-heavy' : job.light ? 'souls-light' : 'ubuntu-latest', job.name);
   assert.ok(jobsFor(['package.json']).include.some(j => j.light === true), 'the flag reaches the matrix');
 });
@@ -255,6 +255,19 @@ test('#5744: the decoder job runs on a replica, lockfile or decoder-test change 
   for (const f of ['v2/crates/replica/src/intents.rs', 'v2/Cargo.lock', 'tools/world-launcher/canonical-appearance.mjs', 'tools/world-launcher/canonical-appearance.test.mjs', 'apps/web/src/v2-engine/creator-build.ts', 'apps/web/src/v2-engine/creator-build.test.ts']) assert.ok(names([f]).includes('decoder'), f);
   for (const f of ['tools/world-launcher/server.mjs', 'apps/web/src/v2-engine/bridge.ts', 'v2/crates/sim/src/lib.rs', 'pnpm-lock.yaml', '.github/workflows/ci.yml']) assert.ok(!names([f]).includes('decoder'), f);
   assert.ok(names(null).includes('decoder'), 'the daily and manual full runs run it');
+});
+
+test('#8771: every file of tools/floaters is checked by the floaters job, which installs its lock file and runs the tools', () => {
+  for (const f of ['package-lock.json', 'package.json', 'build-assets.mjs', 'sources.mjs', 'preview.mjs', 'preview-entry.ts', 'policy-table.mjs']) {
+    const o = outputsFor([`tools/floaters/${f}`]);
+    assert.deepEqual([o.matrix.map(j => j.name), o.any, o.unscoped], [['floaters'], 'true', ''], f);
+  }
+  for (const f of ['tools/floaters-x/a.mjs', 'mars/viewer/app/engine-view/floaters.ts', 'pnpm-lock.yaml']) assert.ok(!names([f]).includes('floaters'), f);
+  assert.ok(names(null).includes('floaters'), 'the daily and manual full runs run it');
+  const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
+  const leg = /^\s+floaters\)\n[\s\S]*?;;/m.exec(workflow)?.[0] ?? '';
+  assert.match(leg, /npm ci --prefix tools\/floaters --ignore-scripts/);
+  assert.match(leg, /node --test tools\/floaters\/floaters\.test\.mjs/);
 });
 
 const V2_NAMES = ['v2-rust', 'v2-sim', 'v2-worldd', 'v2-worldd-long', 'v2-worldd-edit', 'v2-wasm', 'v2-client'];
