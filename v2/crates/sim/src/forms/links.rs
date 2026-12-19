@@ -19,7 +19,7 @@ use replica::encode::Name;
 use replica::ids::{Id, Minter};
 use replica::world_model::{Audience, End, plain};
 
-use super::amounts::{Cx, View};
+use super::amounts::{Cx, Limits, View, out_of_hands};
 use crate::slots::Entry;
 
 type R<T> = Result<T, Refusal>;
@@ -281,7 +281,8 @@ pub struct LeftLinks {
 /// #6485: a thing's own leave (its `effects`, bound) as the world writes it at `node` on `tree` for a member who has
 /// gone: each unlink of the actor's own (its Soul's `soul`, its body's `body`), in order, a link it passes on going to
 /// the role's next holder ([`pass`]), and (#8297) each thing of a kind the leave removes from the actor's hands that
-/// its body holds, but one a form's run has in use (`in_use`), as the form's own removal leaves it. No other effect of
+/// its body holds, but one a form's run has in use (`in_use`), as the form's own removal leaves it, and (#8854) the amount
+/// the leave gives back to the node out of those first (`amounts`: each kind's amount fields). No other effect of
 /// the leave is written: the world takes the member out and never moves its body nor acts for it.
 ///
 /// The entries go on the end of `written`, the world's entries of this write so far, and each sees every one before
@@ -298,6 +299,7 @@ pub fn leave_links(
     soul: Id,
     body: Id,
     effects: &[skills::form_runner::Effect],
+    amounts: &Limits,
     in_use: &[Id],
     written: &mut Vec<replica::effects::Effect>,
     m: &mut Minter,
@@ -321,6 +323,23 @@ pub fn leave_links(
             out: written.as_slice(),
         };
         let entries: Vec<Entry> = match e {
+            // Never refused in a leave: none held, or no room, moves what it can.
+            Bound::TransferHeld {
+                field,
+                kind,
+                amount,
+                ..
+            } if no_pass.is_none() => out_of_hands(
+                &view,
+                amounts,
+                node,
+                body,
+                (kind, field),
+                *amount,
+                true,
+                in_use,
+            )
+            .unwrap_or_default(),
             Bound::RemoveHeld { kind } if no_pass.is_none() => view
                 .held_by(body)
                 .into_iter()

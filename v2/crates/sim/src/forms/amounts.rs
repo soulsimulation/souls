@@ -516,6 +516,7 @@ fn things(e: &Bound, this: Id) -> Vec<Id> {
         | Bound::Timed { .. }
         | Bound::End { .. }
         | Bound::RemoveHeld { .. }
+        | Bound::TransferHeld { .. }
         | Bound::Here => Vec::new(),
         Bound::Transfer { from, into, .. } => vec![of(from), of(into)],
         Bound::Make { .. } => vec![this],
@@ -559,6 +560,99 @@ fn mint(m: &mut Minter) -> R<Id> {
     })
 }
 
+/// [`Cx::fields`], on a view alone.
+fn fields_of<'l>(view: &View, limits: &'l Limits, node: Id) -> Option<&'l BTreeMap<u64, Limit>> {
+    if let Some(Value::Text(entry)) = view.field(node, F_ENTRY)
+        && let Some(fields) = of_kind(limits, entry.as_str())
+    {
+        return Some(fields);
+    }
+    of_kind(limits, view.kind(node)?.as_str())
+}
+
+/// #8854: the sets that move `amount` of field `field` to `node` out of what `body` holds of kind `kind`, but what is
+/// `busy` (another run has it in use, or it holds such a thing). Every thing held of that kind with such a field counts
+/// as one amount, drawn in order of their ids. The sets balance, and land in one part with the form's other effects, so
+/// the amount is in one place at every moment. Holding none is refused `not-held` and more than `node` has room for
+/// `no-room`, but never in a `leave`: that moves what there is and what fits.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn out_of_hands(
+    view: &View,
+    limits: &Limits,
+    node: Id,
+    body: Id,
+    (kind, field): (&Name, &Name),
+    amount: Amount,
+    leave: bool,
+    busy: &[Id],
+) -> R<Vec<Entry>> {
+    let on = |t: Id| {
+        fields_of(view, limits, t)?
+            .iter()
+            .find(|(_, l)| l.name == *field && l.int)
+            .map(|(n, l)| (t, *n, l, view.amount(t, *n).unwrap_or(l.default)))
+    };
+    let Some((_, to, into, has)) = on(node) else {
+        return match leave {
+            true => Ok(Vec::new()),
+            false => refuse(
+                "field-unknown",
+                format!("field {} of {}", field.as_str(), show(node)),
+            ),
+        };
+    };
+    let held: Vec<_> = view
+        .held_by(body)
+        .into_iter()
+        .filter(|t| {
+            view.kind(*t)
+                .is_some_and(|k| plain(k.as_str()) == plain(kind.as_str()))
+        })
+        .filter(|t| !busy.iter().any(|r| view.within(*r, *t)))
+        .filter_map(on)
+        .filter(|(_, _, l, _)| l.unit == into.unit)
+        .map(|(t, n, l, there)| (t, n, there, there.saturating_sub(l.min.unwrap_or(0)).max(0)))
+        .collect();
+    if held.is_empty() && !leave {
+        return refuse(
+            "not-held",
+            format!(
+                "{} holds no {}; next: take one in hand, then ask again",
+                show(body),
+                plain(kind.as_str())
+            ),
+        );
+    }
+    let room = into
+        .max
+        .map_or(i64::MAX - has.max(0), |m| m.saturating_sub(has).max(0));
+    let all = held.iter().fold(0i64, |n, h| n.saturating_add(h.3));
+    let asked = match amount {
+        Amount::Units(n) => n.min(all),
+        Amount::Room => room.min(all),
+    };
+    if asked > room && !leave {
+        return refuse(
+            "no-room",
+            format!("{} has room for {room}, {asked} asked", show(node)),
+        );
+    }
+    let moved = asked.min(room);
+    let mut out = Vec::new();
+    let mut left = moved;
+    for (t, n, there, above) in held {
+        let some = left.min(above);
+        if some > 0 {
+            out.push(set(t, n, there - some, Some(-some)));
+        }
+        left -= some;
+    }
+    if moved > 0 {
+        out.push(set(node, to, has + moved, Some(moved)));
+    }
+    Ok(out)
+}
+
 impl Cx<'_> {
     fn of(&self, o: Of) -> Id {
         match o {
@@ -582,12 +676,7 @@ impl Cx<'_> {
     /// revision loaded of that `namespace:name`. Before, a transfer from a thing that borrows its entry (a Mars sink
     /// that borrows the sink's) was refused `field-unknown`: its own kind has no fields.
     fn fields(&self, node: Id) -> Option<&BTreeMap<u64, Limit>> {
-        if let Some(Value::Text(entry)) = self.view.field(node, F_ENTRY)
-            && let Some(fields) = of_kind(self.limits, entry.as_str())
-        {
-            return Some(fields);
-        }
-        of_kind(self.limits, self.view.kind(node)?.as_str())
+        fields_of(&self.view, self.limits, node)
     }
 
     /// Field `name` of a thing of kind `kind` made with it set to `to` (#4104), read against that kind's own field
@@ -1079,6 +1168,21 @@ impl Cx<'_> {
                     ),
                 }
             }
+            Bound::TransferHeld {
+                field,
+                kind,
+                amount,
+                leave,
+            } => out_of_hands(
+                &self.view,
+                self.limits,
+                self.node,
+                self.body,
+                (kind, field),
+                *amount,
+                *leave,
+                self.reserved,
+            ),
             // #8219: what the body holds of the kind, every one, each removed with what it holds; none held writes
             // nothing and is never refused. One another run of the body's holds (reserved) stays in its hand.
             Bound::RemoveHeld { kind } => Ok(self
