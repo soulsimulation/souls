@@ -9906,7 +9906,8 @@ mod s10c_lockstep {
         // Let go, now and for good.
         drop(go);
         assert!(!early, "the ticks ran with the judging still out");
-        ran.recv_timeout(long).expect("the ticks run once it is back");
+        ran.recv_timeout(long)
+            .expect("the ticks run once it is back");
         assert_eq!(read(&edit.recv_timeout(long).unwrap()).kind, 1);
         w.bytes();
     }
