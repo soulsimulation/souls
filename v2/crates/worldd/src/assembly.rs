@@ -2999,7 +2999,7 @@ impl Assembly {
                         return Err(refusal(
                             "part.through-holder",
                             format!(
-                                "{} would go {} mm into the body of {role} on its way into its carriers' hands, and no                                  other way to hold it from where they stand is clear and in reach; next: {next}",
+                                "{} would go {} mm into the body of {role} on its way into its carriers' hands; next: {next}",
                                 show(part),
                                 deep / 1000
                             ),

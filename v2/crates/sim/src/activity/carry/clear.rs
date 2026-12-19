@@ -78,10 +78,7 @@ pub fn meets(
     let (b, _) = outline_at(load, to, floor)?;
     let mut far = (to.0.y - from.0.y).abs();
     for k in 0..4 {
-        let (dx, dz) = (
-            i128::from(b[k][0] - a[k][0]),
-            i128::from(b[k][1] - a[k][1]),
-        );
+        let (dx, dz) = (i128::from(b[k][0] - a[k][0]), i128::from(b[k][1] - a[k][1]));
         far = far.max(i64::try_from((dx * dx + dz * dz).isqrt()).unwrap_or(i64::MAX));
     }
     // A turn's corners go round an arc longer than its chord: twice as many reads when it turns.
