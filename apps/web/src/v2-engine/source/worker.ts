@@ -86,6 +86,10 @@ const rows = (v: unknown) => (v as unknown[][] | undefined)?.map((r) => r.map(nu
 /** How long a pointer or part read may take before it is given up (25 Nov): a read that never answers would hold the
  *  poll, which waits for it, for good; given up, it is an error like a failed read, and the next poll reads again. */
 const READ_MS = 5000;
+/** #8096: and how long the origin's own pointer may take. No part is asked for or played meanwhile, though the edge may
+ *  have them all; given up, the edge's pointer says what comes next. Shorter would give up on a viewer far from the
+ *  origin whose connection to it has to be opened first. */
+const LOOK_MS = 1000;
 /** #6354: how long a baseline or its words may take: the largest (about 9 MB) at 1 Mbit/s is about 72 s, and this stays
  *  under the page's 120 s first-load limit (stream-health.ts). A read given up is a failed try like any other. */
 const BASELINE_MS = 90_000;
@@ -725,17 +729,20 @@ async function run(stream: URL) {
     let p: StreamPointer | null = null;
     busy = true;
     ask!.looks++;
-    try { const b = await get(origin, READ_MS); p = b && readPtr(b) as StreamPointer; } catch { /* the edge's pointer says it */ }
+    try { const b = await get(origin, LOOK_MS); p = b && readPtr(b) as StreamPointer; } catch { /* the edge's pointer says it */ }
     busy = false;
     if (p?.generation && p.generation !== ptr.generation) return void poll(p);
     if (p) ask!.looked(n, p.newest ?? -1, sent, Date.now()); else ask!.stop();
     askDue();
   };
+  /** How many parts the world's writer puts in a generation (worldd view_out GENERATION_PARTS): what this one is taken to
+   *  have while the pointer gives no count of the one before, in a world's first. A wrong guess costs one read. */
+  const GENERATION_PARTS = 240;
   const askDue = () => {
     if (dueTimer !== null) clearTimeout(dueTimer);
     if (askTimer !== null) clearTimeout(askTimer);
     const at = askAt();
-    const look = at === null ? null : ask!.lookAt(ptr, Number(player.next()), ptr.legacyNext, at);
+    const look = at === null ? null : ask!.lookAt(ptr, Number(player.next()), ptr.legacyNext ?? GENERATION_PARTS, at);
     askTimer = at === null ? null : setTimeout(() => { askTimer = null; void (look === null ? askPart() : lookUp()); }, Math.max(0, Math.ceil((look ?? at) - Date.now())));
     (askTimer as unknown as { unref?: () => void } | null)?.unref?.();
     const caught = ptr.newest === null || Number(player.next()) > ptr.newest;
