@@ -33,8 +33,26 @@ use world_child::SpawnWorld;
 /// Where the stage stands on the test world's open ground, mm, and where Souls are born, m (`slot_exits`' own).
 const AT: [i64; 2] = [0, -6_000];
 const BORN: &str = "-4,14";
-/// Where a bowl stands on the ground, mm, out of every way.
-const BOWL: [i64; 2] = [-2_500, 13_000];
+/// Where a piste lies, mm: bare ground with nothing in its middle, its places 4 m and more from there.
+const PISTE: [i64; 2] = [-9_000, 14_000];
+/// Where the piste's entry has its place `side_a_3`, mm, from the piste.
+const SIDE: [i64; 2] = [-800, -4_200];
+/// How far a spot `next_to` a bowl is from the bowl's middle, mm: half a bowl and the words' own gap.
+const BESIDE: i64 = 680;
+/// The things of this world: each one's name, its kind and where it stands, mm. Two bowls mark a spot each, the one
+/// where the piste's place is and the one at the piste's own origin, for a Soul north of it.
+const THINGS: [(&str, &str, [i64; 2]); 6] = [
+    ("stage", "stage", AT),
+    ("bowl", "bowl", [-2_500, 13_000]),
+    ("bowl_2", "bowl", [-2_500, 12_000]),
+    ("piste", "petanque_piste", PISTE),
+    (
+        "by_side",
+        "bowl",
+        [PISTE[0] + SIDE[0], PISTE[1] + SIDE[1] - BESIDE],
+    ),
+    ("by_middle", "bowl", [PISTE[0], PISTE[1] - BESIDE]),
+];
 /// How many Souls step up.
 const UP: u64 = 3;
 /// The stage's deck as a box, mm: half its width and depth, and its height (Eden's festival stage's, as its facts
@@ -136,6 +154,7 @@ fn facts(entries: &Path) -> String {
         ("body/humanoid.json", "humanoid.json"),
         ("floors/stage.json", "stage.json"),
         ("kitchen/bowl.json", "bowl.json"),
+        ("play/petanque_piste.json", "petanque_piste.json"),
     ] {
         std::fs::copy(root.join(from), entries.join(to)).expect("a shipped entry");
     }
@@ -143,28 +162,31 @@ fn facts(entries: &Path) -> String {
     let Json::Obj(top) = &mut f else {
         panic!("facts")
     };
-    let [x, z] = AT;
     for (key, value) in top.iter_mut() {
         match (key.as_str(), value) {
-            ("kinds", Json::Arr(a)) => a.extend([("stage", 0), ("bowl", 1)].map(|(k, n)| {
-                json::parse(&format!(
-                    r#"{{"ref":"core-{k}@1","hash":"{:064x}","name":"core:{k}","form":"point","layer":"solid","door":false,"mesh":false,"slots":1}}"#,
-                    0x6995_0000 + n
-                ))
-                .unwrap()
-            })),
-            ("things", Json::Arr(a)) => a.extend(
-                [
-                    ("stage", [x, z], format!("[[0,0,{DECK_X},{DECK_Z},0,0,{DECK_Y},0,0]]")),
-                    ("bowl", BOWL, "[[0,0,80,80,0,0,60,0,0]]".to_owned()),
-                ]
-                .map(|(k, [x, z], solids)| {
+            ("kinds", Json::Arr(a)) => {
+                a.extend(["stage", "bowl", "petanque_piste"].iter().zip(0..).map(|(k, n)| {
                     json::parse(&format!(
-                        r#"{{"id":"{k}","def":"core-{k}@1","ref":"core-{k}@1","parent":null,"pose":[{x},0,{z},0],"world":[{x},0,{z},0],"scale_ppm":1000000,"name":"{k}","solids":{solids}}}"#
+                        r#"{{"ref":"core-{k}@1","hash":"{:064x}","name":"core:{k}","form":"point","layer":"solid","door":false,"mesh":false,"slots":1}}"#,
+                        0x6995_0000 + n
                     ))
                     .unwrap()
-                }),
-            ),
+                }))
+            }
+            ("things", Json::Arr(a)) => {
+                let deck = format!("[[0,0,{DECK_X},{DECK_Z},0,0,{DECK_Y},0,0]]");
+                a.extend(THINGS.iter().map(|(id, k, [x, z])| {
+                    let solids = match *k {
+                        "stage" => deck.as_str(),
+                        "bowl" => "[[0,0,80,80,0,0,60,0,0]]",
+                        _ => "[]",
+                    };
+                    json::parse(&format!(
+                        r#"{{"id":"{id}","def":"core-{k}@1","ref":"core-{k}@1","parent":null,"pose":[{x},0,{z},0],"world":[{x},0,{z},0],"scale_ppm":1000000,"name":"{id}","solids":{solids}}}"#
+                    ))
+                    .unwrap()
+                }));
+            }
             _ => {}
         }
     }
@@ -242,8 +264,9 @@ fn seeded(d: &Path) -> (PathBuf, Scope, BTreeMap<String, Id>) {
         "{}",
         String::from_utf8_lossy(&seeded.stderr)
     );
-    let things = ["stage", "bowl"].map(|k| (k.to_owned(), im.nodes[k]));
-    (dir, im.nodes["world"].scope(), BTreeMap::from(things))
+    let names = THINGS.iter().map(|t| t.0).chain(["ground"]);
+    let things = names.map(|k| (k.to_owned(), im.nodes[k])).collect();
+    (dir, im.nodes["world"].scope(), things)
 }
 
 /// Where the log in `dir` last put `node`: what it is in or on, and its place there.
@@ -325,6 +348,65 @@ fn i8827_a_soul_in_a_place_its_thing_lists_no_point_for_sets_a_thing_down() {
         from_origin > 2_000.0,
         "not by the stage's origin: {from_origin}"
     );
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #8827: a thing put down is kept clear of where a Soul in a place is, and of nowhere else, whether or not its thing
+/// lists a point for the place. Ada stands in a place of the piste, 4.3 m from the piste's origin. Bo asks to put a bowl
+/// right where she stands: it is put beside her. He asks to put one on the bare ground at the piste's origin, where
+/// nobody is: it is put right there. Before, she was taken to be at that origin, so each went the other way.
+#[test]
+fn i8827_a_thing_is_kept_clear_of_a_soul_in_a_place_not_of_its_things_origin() {
+    let d = scratch("i8827-clear");
+    let (dir, lineage, things) = seeded(&d);
+    let served = serve(&dir);
+    let mut ada = connect(&dir, 1, 0, lineage);
+    ada.act(JOIN, None, BTreeMap::new()).expect("Ada is born");
+    let first = *last_rows(&dir).keys().next().expect("Ada's body");
+    ada.act("eden:join_side_a", Some(things["piste"]), BTreeMap::new())
+        .expect("Ada takes a place");
+    let (node, slot, ..) = last_rows(&dir)[&first];
+    assert_eq!((node, slot), (things["piste"], Some(3)), "side_a_3's");
+    let mut bo = connect(&dir, 2, 0, lineage);
+    bo.act(JOIN, None, BTreeMap::new()).expect("Bo is born");
+    let body = *last_rows(&dir).keys().find(|b| **b != first).expect("Bo's");
+    // Bo puts `bowl` `next_to` `mark`, from 800 mm north of the spot `at` (mm): how far from it the bowl lies, mm.
+    let mut put = |bowl: &str, mark: &str, at: [i64; 2]| -> f64 {
+        let int = |v: i64| {
+            u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
+        };
+        let thing = Value::Array(vec![
+            Value::Bytes(b"thing".to_vec()),
+            things[bowl].to_value(),
+        ]);
+        let item = BTreeMap::from([(1, Value::Array(vec![thing]))]);
+        bo.act("eden:pick_up", Some(body), item)
+            .expect("a bowl in hand");
+        let to = Value::Array(vec![int(at[0] * 1000), int(0), int((at[1] + 800) * 1000)]);
+        let ground = things["ground"];
+        bo.act("eden:walk", Some(ground), BTreeMap::from([(1, to)]))
+            .expect("Bo walks there");
+        let word = BTreeMap::from([
+            (1, Value::Text(name("place:next_to"))),
+            (2, things[mark].to_value()),
+        ]);
+        let down = bo.act("hands:set-down", Some(things[bowl]), word);
+        println!("#8827 {bowl} next_to {mark}: {down:?}");
+        down.expect("put down");
+        let (on, p) = last_put(&dir, things[bowl]).expect("it was put somewhere");
+        assert_ne!(on, body, "out of the hand");
+        let [dx, dz] = [p.x / 1000 - at[0], p.z / 1000 - at[1]];
+        let off = ((dx * dx + dz * dz) as f64).sqrt();
+        println!("#8827 {bowl} is {off:.0} mm from {at:?}, on {on:?}");
+        off
+    };
+    let from_ada = put("bowl", "by_side", [PISTE[0] + SIDE[0], PISTE[1] + SIDE[1]]);
+    let from_origin = put("bowl_2", "by_middle", PISTE);
+    // A standing body's radius and half a bowl, mm: nothing is put nearer to somebody than this.
+    let clear = 280.0 + 80.0;
+    assert!(from_ada >= clear, "beside Ada, not at her feet: {from_ada}");
+    assert!(from_origin < clear, "where nobody is: {from_origin}");
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
 }

@@ -2083,6 +2083,16 @@ mod makes {
             word: replica::kinds::place::Word,
             dx: i64,
         ) -> Result<worldd::setdown::Checked, Refusal> {
+            self.put_among(word, dx, &[])
+        }
+
+        /// [`Here::put`], with `others` the other bodies there.
+        fn put_among(
+            &mut self,
+            word: replica::kinds::place::Word,
+            dx: i64,
+            others: &[Who],
+        ) -> Result<worldd::setdown::Checked, Refusal> {
             let ask = worldd::setdown::Ask {
                 id: id(99),
                 soul: ada(),
@@ -2105,11 +2115,47 @@ mod makes {
                 Some(&mut self.town),
                 &self.rules,
                 &mut self.mint,
-                &[who],
+                &[&[who], others].concat(),
                 &BTreeMap::new(),
                 Vec::new(),
             )
         }
+    }
+
+    /// #8827: a body held in a place that neither its thing nor the thing's entry gives a point for is kept clear of at
+    /// the thing's own place, as before. The rack stands where the vessel would go, with nobody in it and then with
+    /// somebody in a place it says nothing of.
+    #[test]
+    fn i8827_a_body_whose_place_nothing_gives_is_kept_clear_of_where_its_thing_is() {
+        let here = replica::kinds::place::Word::Here;
+        let lies = |h: &mut Here, others: &[Who]| {
+            let c = h.put_among(here, 0, others);
+            let c = c.unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+            let q = c.outline[0];
+            [0, 1].map(|k| q.iter().map(|p| p[k]).sum::<i64>() / 4)
+        };
+        let free = lies(&mut holding(), &[]);
+        let at = Vec3::new(free[0], 0, free[1]);
+        let mut h = holding_by(at, BTreeMap::new());
+        let off = |p: [i64; 2]| (p[0] - at.x).abs().max((p[1] - at.z).abs());
+        let alone = lies(&mut h, &[]);
+        let mut who = h.who();
+        (who.soul, who.body) = (id(98), id(98));
+        who.pose.frame = Frame {
+            node: id(22),
+            slot: Some(9),
+        };
+        who.pose.position = Vec3::ZERO;
+        who.pose.support = Support::Slot;
+        let beside = lies(&mut h, &[who]);
+        println!(
+            "#8827 alone {} um off, beside {} um",
+            off(alone),
+            off(beside)
+        );
+        let body = Size::Standard.radius_mm() * 1000;
+        assert!(off(alone) < body, "nobody to keep clear of: {alone:?}");
+        assert!(off(beside) >= body, "clear of who is there: {beside:?}");
     }
 
     /// #8798: the reach is asked again as a set-down is written, against where the body is then. Chosen within reach,
