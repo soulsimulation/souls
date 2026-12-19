@@ -5865,6 +5865,9 @@ impl Acts {
             // (#8799); and that point, µm in the zone's frame, for a place of the act's own thing.
             let mut on_spot = false;
             let mut own_end: Option<Vec3> = None;
+            // A place the put may be made into from beside its thing: the argument, the thing, the stand point's name, and
+            // what must be in reach there. The spot is looked for once nothing else refuses the act (#8799).
+            let mut to_spot: Option<(String, Id, Name, Vec<Id>)> = None;
             if none_selected.is_none()
                 && let Some(f) = entry.get("forms").and_then(|f| f.get(form))
             {
@@ -5946,32 +5949,24 @@ impl Acts {
                                     break;
                                 }
                             };
-                            if needs.is_empty() {
-                                // Nothing to reach: any walk to the thing does.
-                            } else if let Some((name, [x, y, z])) = stand(on, s) {
-                                let at = if beside {
-                                    self.with(tree, bodies.as_deref_mut(), tick, |_, w| {
-                                        w.reach.spot_beside(body, on, &needs)
-                                    })
+                            if let Some((name, [x, y, z])) =
+                                stand(on, s).filter(|_| !needs.is_empty())
+                            {
+                                if beside {
+                                    to_spot = Some((key.clone(), on, name, needs.clone()));
                                 } else {
-                                    let micro = || Vec3::new(x * 1000, y * 1000, z * 1000);
-                                    tree.handle(on)
-                                        .and_then(|h| tree.node(h))
-                                        .map(|n| {
-                                            n.place().map_or(replica::pose::Quat::IDENTITY, |p| {
-                                                p.orientation
-                                            })
-                                        })
-                                        .and_then(|q| {
-                                            let p = match end {
-                                                Some(end) => into_frame(tree, on, end)?,
-                                                None => micro(),
-                                            };
-                                            q.rotate(p).ok()
-                                        })
-                                };
-                                on_spot = at.is_some() && (beside || end.is_some());
-                                to_stand = at.map(|at| (key.clone(), on, name, at));
+                                    let turn = tree
+                                        .handle(on)
+                                        .and_then(|h| tree.node(h)?.place())
+                                        .map_or(replica::pose::Quat::IDENTITY, |p| p.orientation);
+                                    let at = match end {
+                                        Some(end) => into_frame(tree, on, end),
+                                        None => Some(Vec3::new(x * 1000, y * 1000, z * 1000)),
+                                    }
+                                    .and_then(|p| turn.rotate(p).ok());
+                                    on_spot = at.is_some() && end.is_some();
+                                    to_stand = at.map(|at| (key.clone(), on, name, at));
+                                }
                             }
                             all.insert(key.clone(), skills::form_runner::Arg::Slot(on, s));
                             picked = true;
@@ -6351,6 +6346,13 @@ impl Acts {
             let held = skills::form_runner::bind_effects_args(&entry, form, &all)
                 .map(|effects| held_grips(&self.kinds, tree, &effects))
                 .unwrap_or_default();
+            if let Some((key, on, name, needs)) = to_spot {
+                let at = self.with(tree, bodies.as_deref_mut(), tick, |_, w| {
+                    w.reach.spot_beside(body, on, &needs)
+                });
+                on_spot = at.is_some();
+                to_stand = at.map(|at| (key, on, name, at));
+            }
             let r = self.with(tree, bodies.as_deref_mut(), tick, |forms, w| {
                 if !picked
                     && hatched.is_none()
