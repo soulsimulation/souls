@@ -40,7 +40,10 @@ fn a_build_stopped_for_good_sets_its_part_down_and_goes_on_when_the_thing_is_gon
 fn a_carrier_who_leaves_a_build_stopped_for_good_is_let_go_with_the_part_at_rest() {
     let clear = waits("member-wait-clear-e", None);
     waits("member-wait-fixed-leave", Some((Blocker::Fixed, clear)));
-    waits("member-wait-fixed-leave-late", Some((Blocker::Fixed, clear)));
+    waits(
+        "member-wait-fixed-leave-late",
+        Some((Blocker::Fixed, clear)),
+    );
 }
 
 /// A body that is no member of the build stands beside that way, and later walks off. A member who holds nothing
@@ -242,7 +245,8 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let ids = place(&w, &socket, author, &ops);
     let site = ids[&1];
     let stock = ids[&(target + 1)];
-    let thing = matches!(blocker, Some(Blocker::Thing | Blocker::Fixed)).then(|| ids[&(target + 2)]);
+    let thing =
+        matches!(blocker, Some(Blocker::Thing | Blocker::Fixed)).then(|| ids[&(target + 2)]);
 
     // The two carriers at the stock's ends and two more members clear of the work.
     let stands = [
@@ -506,9 +510,8 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 assert_eq!(wait.tested, Some(0), "{wait:?}");
                 assert_eq!((wait.body, wait.thing, wait.loose), (None, thing, false));
                 assert_ne!(where_is(&w, stock).0, Some(w.ground), "the crew holds it");
-                let passed_over = || {
-                    looked(served_copy(&w).0.tree()).filter(|w| w.words.starts_with("place "))
-                };
+                let passed_over =
+                    || looked(served_copy(&w).0.tree()).filter(|w| w.words.starts_with("place "));
                 let member = |n: usize| {
                     joined(served_copy(&w).0.tree())
                         .iter()
@@ -546,7 +549,10 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     let held = where_is(&w, stock).0 != Some(w.ground);
                     crew[0].send("activity:leave", parent, BTreeMap::new());
                     let from = world_tick(&w);
-                    while where_is(&w, stock).0 != Some(w.ground) || member(0) || passed_over().is_none() {
+                    while where_is(&w, stock).0 != Some(w.ground)
+                        || member(0)
+                        || passed_over().is_none()
+                    {
                         assert!(
                             world_since(&w, from) < Duration::from_secs(30),
                             "{tag}: the part rests, the leaver is out, the place is passed over: {:?}, member {}, {:?}",
@@ -581,7 +587,9 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     );
                 };
                 let after = world_since(&w, blocked_at);
-                eprintln!("{tag}: set down and passed over {after:?} after the refusal: {passed:?}");
+                eprintln!(
+                    "{tag}: set down and passed over {after:?} after the refusal: {passed:?}"
+                );
                 assert!(after >= Duration::from_secs(10), "{after:?}");
                 assert!(passed.words.contains("is passed over until"), "{passed:?}");
                 assert!(passed.words.ends_with(&wait.words), "{passed:?}");
@@ -623,7 +631,10 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 loop {
                     pass(&w, Duration::from_millis(250));
                     let now = looked(served_copy(&w).0.tree());
-                    if now.as_ref().is_none_or(|w| w.name != "member.crew-settling") {
+                    if now
+                        .as_ref()
+                        .is_none_or(|w| w.name != "member.crew-settling")
+                    {
                         eprintln!("{tag}: after a carrier asked to leave: {now:?}");
                         break;
                     }

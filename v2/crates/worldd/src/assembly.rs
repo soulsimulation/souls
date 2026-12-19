@@ -4788,14 +4788,8 @@ impl Assembly {
             },
             tested: reason.tested,
         };
-        self.skipped.insert(
-            (plan, slot),
-            Skipped {
-                said,
-                thing,
-                joins,
-            },
-        );
+        self.skipped
+            .insert((plan, slot), Skipped { said, thing, joins });
     }
 
     /// What the build says of place `slot` of `plan` while it is passed over.
@@ -4927,26 +4921,38 @@ mod tests {
             let [inner, outer] = w.holders;
             let around = Around {
                 level: &|_| true,
-                body: &|b| (b == w.stranger).then_some((false, replica::kinds::sizes::Build::STANDARD)),
+                body: &|b| {
+                    (b == w.stranger).then_some((false, replica::kinds::sizes::Build::STANDARD))
+                },
                 clear: &|_, _, _, _| true,
             };
             let is_body = |k: &str| replica::world_model::plain(k) == "test:walker";
             let within = |closed: &dyn Fn(&str) -> bool| {
-                others(&w.tree, w.ground, &w.bodies, w.now, &is_body, closed, &around)
-                    .expect("every body is placed")
-                    .iter()
-                    .find(|o| o.id == w.stranger)
-                    .expect("the body not of the crew")
-                    .within
+                others(
+                    &w.tree, w.ground, &w.bodies, w.now, &is_body, closed, &around,
+                )
+                .expect("every body is placed")
+                .iter()
+                .find(|o| o.id == w.stranger)
+                .expect("the body not of the crew")
+                .within
             };
             let full = kind_of(&w.tree, inner).expect("its kind");
             let outermost = match rests {
                 Rests::Within => outer,
                 _ => inner,
             };
-            assert_eq!(within(&|k| k == "test:holder"), Some(outermost), "{rests:?}");
+            assert_eq!(
+                within(&|k| k == "test:holder"),
+                Some(outermost),
+                "{rests:?}"
+            );
             assert_eq!(within(&|_| false), None, "{rests:?}: no closed kinds");
-            assert_eq!(within(&|k| k == full.as_str()), None, "{rests:?}: full names");
+            assert_eq!(
+                within(&|k| k == full.as_str()),
+                None,
+                "{rests:?}: full names"
+            );
             // The set the world keeps, made from the kinds' entries, is read the same way.
             let kinds: std::collections::BTreeSet<String> = ["test:holder".to_owned()].into();
             assert_eq!(within(&|k| kinds.contains(k)), Some(outermost), "{rests:?}");
@@ -4972,7 +4978,10 @@ mod tests {
         let slow = mint.mint().expect("an id");
         for k in 0..30 {
             let far = 3_000_000 - k * 100_000;
-            assert!(!asm.refused(slow, k * 9 * s, at_rest, far, spot), "walk {k}");
+            assert!(
+                !asm.refused(slow, k * 9 * s, at_rest, far, spot),
+                "walk {k}"
+            );
             assert!(!asm.refused(slow, k * 9 * s + 8 * s, at_rest, far, spot));
         }
         // Back to where it has been, and no nearer than its least by more than a spot: the count runs on.
