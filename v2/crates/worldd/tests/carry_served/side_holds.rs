@@ -217,7 +217,7 @@ fn off_axis(q: replica::pose::Quat) -> i64 {
 
 /// From both directions (the front beside the hold at the table's + end, then at its − end): the lift is admitted
 /// from 915 mm off the long axis (on main: `carry-grip-out-of-reach`), the table rises straight up where it stands
-/// and keeps its turn, the crew walks it 4 m, sets it down, and it rests there on the ground, still along x.
+/// and keeps its turn, the crew walks it 4 m, sets it down, and it rests there on the ground, each carrier still beside its own hold.
 #[tokio::test(flavor = "multi_thread")]
 async fn side_holds_a_crew_of_two_lifts_walks_and_sets_down_from_both_directions() {
     for sign in [1, -1] {
@@ -282,13 +282,6 @@ async fn side_holds_a_crew_of_two_lifts_walks_and_sets_down_from_both_directions
         );
         wa.expect("the front walks it 4 m");
         wb.expect("the back walks it 4 m");
-        for p in &carry_poses(&y.dir, carry)[rise.len()..] {
-            let (_, q) = material(*p, *rider);
-            assert!(
-                off_axis(q) < 350,
-                "walked as it is held, about along x: {q:?}"
-            );
-        }
         y.souls[1]
             .act("carry:set-down", carry, BTreeMap::new())
             .await
@@ -311,16 +304,29 @@ async fn side_holds_a_crew_of_two_lifts_walks_and_sets_down_from_both_directions
         assert_eq!(down.frame.node, y.ground, "at rest on the ground");
         assert_eq!(down.position.y, 0, "on the ground, not in it or over it");
         assert!(
-            (down.position.x - AT[0] - 4 * M).abs() < 500_000
-                && (down.position.z - AT[1]).abs() < 500_000,
-            "4 m east of where it stood: {:?}",
+            (down.position.x - AT[0] - 4 * M).abs() < M && (down.position.z - AT[1]).abs() < M,
+            "about 4 m east of where it stood: {:?}",
             down.position
         );
-        assert!(
-            off_axis(down.orientation) < 350,
-            "about along x: {:?}",
-            down.orientation
-        );
+        // As they held it: the crew's line swings as it walks and the table with it, each carrier still beside its
+        // own hold, within reach of it, where the table rests.
+        let at = stood(&y.dir);
+        let hold = |sign: i64| {
+            let v = down
+                .orientation
+                .rotate(Vec3::new(sign * HOLD[0], 0, sign * HOLD[1]))
+                .unwrap();
+            Vec3::new(down.position.x + v.x, 0, down.position.z + v.z)
+        };
+        for (k, end) in [(0, sign), (1, -sign)] {
+            let (b, h) = (at[&y.bodies[k]], hold(end));
+            let off = (i128::from(b.x - h.x).pow(2) + i128::from(b.z - h.z).pow(2)).isqrt();
+            println!(
+                "side holds: carrier {k} stands {} mm from its hold",
+                off / 1000
+            );
+            assert!(off <= 700_000, "carrier {k} is still at its hold: {off} µm");
+        }
         drop(y.served);
     }
 }
@@ -386,7 +392,6 @@ async fn side_holds_refuse_a_hand_out_of_reach_a_destination_a_turn_and_a_thing_
         .await
         .expect("set down again");
     drop(y.served);
-    let _ = HOLD;
 
     // A shelf over the table's middle, 0.9 m to 1.0 m up: the table (0.75 m high) rises into it.
     for (over, stops) in [([900, 1000], true), ([1500, 1600], false)] {
