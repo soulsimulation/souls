@@ -181,6 +181,31 @@ run goes on after a failure and names the first of each kind: `refusal` (the wor
 `rehearsal-private.json` (every answer; private). It runs five Soul clients, about ten minutes: use a machine that
 may run that many. A pass is a rehearsal, not a voluntary return, and its return is minutes later, not a day.
 
+### A conversation carried across a walk and an interruption
+
+`tools/playtest/conversation-walk/rehearse.mjs` (#8647) plays one conversation between two Souls that walk together,
+with a fixed script and no mind, in the district template as committed (nothing stored, nothing built):
+
+```sh
+node tools/playtest/conversation-walk/rehearse.mjs --dir .local/<fresh folder>
+```
+
+Ada and Ben talk on Old Town Square, aloud and in private (`converse start|accept|say [--private]`). Ben asks to
+follow Ada (`together offer follow`), she accepts and walks to the library door while both keep talking. At the
+doorway Cyrus stops Ada (`say --to`) and Ben waits; Cyrus needs to get past, so Ben steps aside, which ends his follow.
+Ada picks the thread up again, Ben follows again, they go in through the door and talk inside; then Ben stops
+following and stays while Ada walks on, and both leave the conversation. A control at the end has Ada talk plainly to
+Cyrus outside any conversation, before and after he takes a step.
+
+Each step records its words, the world's answer and what the public stream showed (each body's place five times a
+second, and every public line). Each line is also kept in a ledger: aloud or members only, who heard it by their own
+Soul's events, and whether the public stream carried its words. Checks: no body changes place without the way between;
+the follower keeps up on a walk, stays when the leader stops, and stays behind once he has stopped following; a walk
+takes real time; each line reaches whom it is for and no private line reaches Cyrus or the public stream; both Souls
+still list the conversation after the interruption and neither does after both leave. A failed step is a `refusal`, a
+`defect` or a `script gap`. It writes `steps.md`, `steps.json` (no ids) and `rehearsal-private.json` (every answer;
+private). Three Soul clients, about three minutes.
+
 ## A run
 
 `run` executes eight steps. Each writes `receipts/<n>-<step>.json`. A failed step stops the run and leaves
