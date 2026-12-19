@@ -1115,6 +1115,16 @@ fn i8798_a_thing_is_put_down_only_within_reach() {
 
 /// #8798: [`world`] with a chair where the first birth's seat is, a table 1 m north of it and another 8 m north.
 fn world_dining() -> Replica {
+    dining([1, 0, 450, 0])
+}
+
+/// [`world_dining`], the seat's point 400 mm and 300 mm from the middle of its chair (#8813).
+fn world_wide_seat() -> Replica {
+    dining([1, 400, 450, 300])
+}
+
+/// The world of [`world_dining`], its chair's one slot `slot` (`[n, x, y, z]`, mm).
+fn dining(slot: [u64; 4]) -> Replica {
     let mut r = world();
     let s = first_spot();
     let v = r.version();
@@ -1122,9 +1132,7 @@ fn world_dining() -> Replica {
     // The seat's point, as a world gives a placed chair of its entry: a body sits in slot 1, 450 mm up.
     let slot = BTreeMap::from([(
         sim::ground::scene::F_SLOTS,
-        Value::Array(vec![Value::Array(
-            [1u64, 0, 450, 0].map(Value::Uint).to_vec(),
-        )]),
+        Value::Array(vec![Value::Array(slot.map(Value::Uint).to_vec())]),
     )]);
     let table = |n: u64, node: u64, out: i64| {
         let at = Vec3::new(seat.x, 0, seat.z - out);
@@ -1240,6 +1248,145 @@ fn i8798_a_restart_and_a_leave_where_there_is_no_room_end_as_before() {
     assert_eq!((parent, slot), (Some(ground()), None), "on the ground");
     assert_eq!((p.x, p.z), (me.x, me.z), "where it stood");
     run.stop();
+}
+
+/// Where `node` is, µm in the root's frame, by the one function that knows a body's place.
+fn in_root(r: &Replica, node: Id) -> Vec3 {
+    let (parent, slot, p) = at(r, node);
+    let frame = Frame {
+        node: parent.expect("a parent"),
+        slot,
+    };
+    sim::setdown::body_in_root(r.tree(), frame, p).expect("in the tree")
+}
+
+/// Ada's body ends, by her own leave or, `retired`, by her owner's word in the directory's file (W11b).
+fn gone(run: &Run, a: &mut Client, retired: bool) {
+    if retired {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let soul = format!(
+            "soul-{}-{}",
+            replica::encode::to_hex(&ada().scope().0),
+            ada().counter()
+        );
+        let d = worldd::directory::Directory::read(&format!("retired {soul}\n"));
+        run.world
+            .events
+            .send(answers::Event::Directory(Box::new((d, tx))))
+            .unwrap();
+        let frame = rx.recv_timeout(Duration::from_secs(20)).expect("answered");
+        let said = worldd::directory::show(&frame);
+        assert!(said.starts_with("receipt"), "{said}");
+    } else {
+        a.send(worldd::answers::LEAVE, None, BTreeMap::new());
+        let asked = a.2;
+        // A walk it was making is answered too, `retired`, before it or after it.
+        let left = loop {
+            let (n, r) = a.answer();
+            if n == asked {
+                break r;
+            }
+            assert_eq!(r, Err("retired".to_owned()), "the walk ends with her");
+        };
+        left.expect("a leave is never refused for what she holds");
+    }
+    assert_eq!(run.body_of(ada()), None, "gone");
+}
+
+/// #8813: what a Soul holds as its body ends lies where the body is at that tick: for one in a seat, at the seat's
+/// point and not at the middle of the thing it sits on. By its leave, by its owner's retire, and by a leave after a
+/// restart; and a restart after the leave has it where the leave put it.
+fn leaves_from_a_seat(tag: &str, retired: bool, restarted: bool) {
+    let built = |tag: &str, store| serve_built(tag, store, None, world_wide_seat, false);
+    let (mut run, mut a, mut b) = built(&format!("i8813-{tag}"), Mem::with(Vec::new()));
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    a.act("test:take", Some(vessel()), BTreeMap::new())
+        .expect("the take lands");
+    a.act("eden:sit", Some(chair()), BTreeMap::new())
+        .expect("Ada sits");
+    if restarted {
+        let (bytes, asked) = (run.bytes(), a.2);
+        run.stop();
+        (run, a, b) = built("i8813-restart-2", Mem::with(bytes));
+        a.2 = asked;
+    }
+    let _ = &b;
+    let r = run.replay();
+    assert_eq!(at(&r, body).0, Some(chair()), "{tag}: she sits");
+    assert_eq!(at(&r, vessel()).0, Some(body), "{tag}: in her hand");
+    let sat = in_root(&r, body);
+    gone(&run, &mut a, retired);
+    let r = run.replay();
+    let lies = in_root(&r, vessel());
+    println!("#8813 {tag}: she sat at {sat:?}, the thing at {lies:?}");
+    assert_eq!(at(&r, vessel()).1, None, "{tag}: in no slot");
+    assert_eq!((lies.x, lies.z), (sat.x, sat.z), "{tag}: where she sat");
+    let bytes = run.bytes();
+    run.stop();
+    let (again, _a, _b) = built(&format!("i8813-{tag}-after"), Mem::with(bytes));
+    assert_eq!(in_root(&again.replay(), vessel()), lies, "{tag}: kept");
+    again.stop();
+}
+
+#[test]
+fn i8813_a_seated_soul_that_leaves_puts_what_it_holds_where_it_sits() {
+    leaves_from_a_seat("leave", false, false);
+}
+
+#[test]
+fn i8813_a_seated_soul_its_owner_retires_puts_what_it_holds_where_it_sits() {
+    leaves_from_a_seat("retire", true, false);
+}
+
+#[test]
+fn i8813_a_seated_soul_that_leaves_after_a_restart_puts_what_it_holds_where_it_sits() {
+    leaves_from_a_seat("restart", false, true);
+}
+
+/// #8813: the same in the middle of a walk: the thing lies where the body was last, not where its walk began.
+fn leaves_in_a_walk(retired: bool) {
+    let (run, mut a, _b) = serve(&format!("i8813-walk-{retired}"));
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    a.act("test:take", Some(vessel()), BTreeMap::new())
+        .expect("the take lands");
+    let s = first_spot();
+    let v =
+        |n: i64| u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint);
+    let to = Value::Array([s.x, 0, s.z + 15_000_000].map(v).to_vec());
+    a.send("eden:walk", Some(ground()), p(&[(1, to)]));
+    // Under way: at most 600 looks, 50 ms apart, until she is 1 m on.
+    let on = |run: &Run| {
+        track(run, body)
+            .last()
+            .is_some_and(|p| p.z - s.z > 1_000_000)
+    };
+    assert!(
+        (0..600).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            on(&run)
+        }),
+        "she walks"
+    );
+    gone(&run, &mut a, retired);
+    let me = track(&run, body).last().copied().expect("where she was");
+    let (parent, slot, lies) = at(&run.replay(), vessel());
+    println!("#8813 retired {retired}: last at {me:?}, the thing at {lies:?}");
+    assert!(me.z - s.z < 14_000_000, "in the middle of it");
+    assert_eq!((parent, slot), (Some(ground()), None), "on the ground");
+    assert_eq!((lies.x, lies.z), (me.x, me.z), "where she was");
+    run.stop();
+}
+
+#[test]
+fn i8813_a_soul_that_leaves_in_the_middle_of_a_walk_puts_what_it_holds_where_it_is() {
+    leaves_in_a_walk(false);
+}
+
+#[test]
+fn i8813_a_soul_its_owner_retires_in_the_middle_of_a_walk_puts_what_it_holds_where_it_is() {
+    leaves_in_a_walk(true);
 }
 
 /// `[[name, value], ...]`: a form's arguments by name.

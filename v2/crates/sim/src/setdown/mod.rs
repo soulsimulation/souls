@@ -821,9 +821,16 @@ pub fn gap(tree: &Tree, parent: Id, outline: &[Quad], from: Vec3) -> R<i64> {
         .unwrap_or(i64::MAX))
 }
 
-/// Where a body at `position` of frame `frame` is, µm in the root's frame: carried up the tree from its slot's point
-/// when it sits or lies in one that has a point.
+/// Where a body at `position` of frame `frame` is, µm in the root's frame: [`body_on`] carried up the tree.
 pub fn body_in_root(tree: &Tree, frame: Frame, position: Vec3) -> R<Vec3> {
+    root_of(tree, frame.node)?
+        .point(body_on(tree, frame, position)?)
+        .map_err(err)
+}
+
+/// Where a body at `position` of frame `frame` is, µm in the axes of the frame's node: from its slot's point when it
+/// sits or lies in one that has a point.
+pub fn body_on(tree: &Tree, frame: Frame, position: Vec3) -> R<Vec3> {
     let h = tree
         .handle(frame.node)
         .ok_or_else(|| err(show(frame.node)))?;
@@ -831,9 +838,7 @@ pub fn body_in_root(tree: &Tree, frame: Frame, position: Vec3) -> R<Vec3> {
         .slot
         .and_then(|s| crate::ground::scene::slot_point(tree, h, s))
         .unwrap_or(Vec3::ZERO);
-    root_of(tree, frame.node)?
-        .point(position.plus(slot).map_err(err)?)
-        .map_err(err)
+    position.plus(slot).map_err(err)
 }
 
 /// Whole millimetres of `um`, rounded up.
