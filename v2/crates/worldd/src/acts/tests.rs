@@ -3478,6 +3478,40 @@ fn i7196_a_chosen_things_reach_is_judged_from_where_it_is_put() {
     ));
 }
 
+/// #8744: the next step of a thing too far from where it is put: a place to stand only when there is one now, else why
+/// there is none, else no place.
+#[test]
+fn i8744_a_thing_too_far_to_put_names_a_stand_point_only_when_there_is_one() {
+    use sim::moves::NoStand;
+    let thing = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
+    let said = |stand| too_far_to_put("bike", thing, (13_800_000, 2_400_000), stand);
+    let measured = format!(
+        "bike: 13800 mm to {} from where it is put, reach 2400 mm",
+        replica::world_model::show(thing)
+    );
+    for (stand, next) in [
+        (
+            Ok([-54_000_000, 41_200_000]),
+            "; next: bring it nearer, then stand at (-54000, 41200) mm and ask again",
+        ),
+        (
+            Err(Some(NoStand::InSlot)),
+            "; next: rise, bring it nearer, then ask again",
+        ),
+        (
+            Err(Some(NoStand::NoPlace)),
+            "; no place a body may stand is there",
+        ),
+        (
+            Err(Some(NoStand::NotJoined)),
+            "; where it is put is not joined on foot to where the body stands",
+        ),
+        (Err(None), "; next: bring it nearer, then ask again"),
+    ] {
+        assert_eq!(said(stand), format!("{measured}{next}"));
+    }
+}
+
 /// #7417: a Soul seated by a form whose links run from its Soul (`"from": "soul"`), here the story circle's member
 /// and teller, gets up by another act: the tie's links are the ones from its body or from its Soul, so both are taken
 /// down in the tick it leaves, and its sit there again is a fresh Soul's. Before, only links at the body were read,

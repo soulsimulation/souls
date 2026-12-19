@@ -795,7 +795,7 @@ impl Bodies {
             Some(_) => Err(replica::edit::Refused {
                 op: None,
                 name: "edit.body-stale",
-                detail: "prepared triangle differs".into(),
+                detail: sim::controller::BODY_MOVED.into(),
             }),
         }
     }
@@ -830,7 +830,7 @@ impl Bodies {
             return Err(replica::edit::Refused {
                 op: None,
                 name: "edit.body-stale",
-                detail: "affected bodies changed".into(),
+                detail: sim::controller::BODY_MOVED.into(),
             });
         }
         let certified = self
@@ -864,7 +864,7 @@ impl Bodies {
                 .ok_or(replica::edit::Refused {
                     op: None,
                     name: "edit.body-stale",
-                    detail: "prepared body missing".into(),
+                    detail: sim::controller::BODY_LEFT.into(),
                 }),
         }
     }

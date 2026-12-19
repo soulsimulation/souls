@@ -62,6 +62,16 @@ use replica::time::Micros;
 
 type R<T> = Result<T, Refusal>;
 
+/// Why an act prepared off the clock is refused `edit.body-stale` at its commit (#8744), one sentence a cause, each with
+/// the next step: a body it was prepared round is gone.
+pub const BODY_LEFT: &str = "a body nearby left while the act was prepared; next: ask again";
+/// One moved, or changed what it was doing, how it stands or its size.
+pub const BODY_MOVED: &str =
+    "a body nearby moved or changed what it was doing while the act was prepared; next: ask again";
+/// One stands where it was prepared, on ground that is not as it was prepared there.
+pub const GROUND_CHANGED: &str =
+    "the ground under a body nearby is not as it was when the act was prepared; next: ask again";
+
 fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
     Err(Refusal {
         name,
@@ -1101,7 +1111,7 @@ impl Controller {
     pub fn certify_rebinds(&self, prepared: &[PreparedRebind]) -> R<Vec<(BuildBasis, Moved)>> {
         match self.certify_or_walked(prepared)? {
             Certified::Ready(out) => Ok(out),
-            Certified::WalkedOn => refuse("edit.body-stale", "prepared triangle differs"),
+            Certified::WalkedOn => refuse("edit.body-stale", BODY_MOVED),
         }
     }
 
@@ -1114,7 +1124,7 @@ impl Controller {
         for target in prepared {
             let before = &target.before;
             let Some(current) = self.build_basis(before.moved.id) else {
-                return refuse("edit.body-stale", "prepared body missing");
+                return refuse("edit.body-stale", BODY_LEFT);
             };
             // #8572, #8584: a body the world still moves (a glide, or its own carry along a track) to the landing it was
             // prepared at stands on no triangle: it is placed on the surface as it is then when it lands, and the commit
@@ -1132,7 +1142,7 @@ impl Controller {
                 || !self.bodies.contains_key(&before.moved.id)
                 || !seen.insert(before.moved.id)
             {
-                return refuse("edit.body-stale", "prepared body changed");
+                return refuse("edit.body-stale", BODY_MOVED);
             }
             if moving {
                 continue;
@@ -1143,7 +1153,7 @@ impl Controller {
                 None => {
                     return Err(Refusal {
                         name: "edit.body-stale",
-                        detail: "prepared triangle differs".into(),
+                        detail: GROUND_CHANGED.into(),
                     });
                 }
             }
@@ -1165,7 +1175,7 @@ impl Controller {
                 || after.pose != before.moved.pose
                 || after.linear != before.moved.linear
             {
-                return refuse("edit.body-stale", "prepared body changed");
+                return refuse("edit.body-stale", BODY_MOVED);
             }
         }
         Ok(())
@@ -2975,13 +2985,17 @@ mod class_tests {
                 _ => slot.moved.pose.frame.node = Id::new(Scope([0x66; 16]), 2).unwrap(),
             }
             let changed = c.build_basis(id).unwrap();
-            assert_eq!(
-                c.certify_rebinds(std::slice::from_ref(&target))
-                    .unwrap_err()
-                    .name,
-                "edit.body-stale",
-                "case {change}"
-            );
+            let stale = c
+                .certify_rebinds(std::slice::from_ref(&target))
+                .unwrap_err();
+            assert_eq!(stale.name, "edit.body-stale", "case {change}");
+            // #8744: raised off its ground where it stands, the ground is what differs; every other case is the body.
+            let said = if change == 1 {
+                GROUND_CHANGED
+            } else {
+                BODY_MOVED
+            };
+            assert_eq!(stale.detail, said, "case {change}");
             assert_eq!(c.build_basis(id).unwrap(), changed);
             let slot = c.bodies.get_mut(&id).unwrap();
             slot.moved = current.moved;
@@ -3001,11 +3015,21 @@ mod class_tests {
         .unwrap();
         let changed = c.build_basis(id).unwrap();
         assert_ne!(changed.claims, current.claims);
+        let gone = Controller::new()
+            .certify_rebinds(std::slice::from_ref(&target))
+            .unwrap_err();
+        assert_eq!(
+            (gone.name, gone.detail.as_str()),
+            ("edit.body-stale", BODY_LEFT)
+        );
         assert_eq!(
             c.certify_rebinds(&[target]).unwrap_err().name,
             "edit.body-stale"
         );
         assert_eq!(c.build_basis(id).unwrap(), changed);
+        for said in [BODY_LEFT, BODY_MOVED, GROUND_CHANGED] {
+            assert!(said.ends_with("; next: ask again"), "{said}");
+        }
     }
 
     #[test]
