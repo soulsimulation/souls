@@ -356,8 +356,9 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
 fn bodies_by_a_place() -> Result<Bodies, replica::effects::Refusal> {
     let mut b = bodies()?;
     let floor = b.town.ground;
-    let place =
-        replica::effects::fixture_bytes(include_str!("../../../replica/fixtures/seats/chair.diag"))?;
+    let place = replica::effects::fixture_bytes(include_str!(
+        "../../../replica/fixtures/seats/chair.diag"
+    ))?;
     b.add_place(sim::slots::PlaceAt {
         thing: plank(),
         place: replica::moves::Place::from_value(&decode(&place).unwrap().value)?,
@@ -622,7 +623,8 @@ fn queued_generic_lift_without_departure_commits_prepared_map() {
     queued_lift(Meanwhile::Nothing);
 }
 /// #8725: a crew's lift is asked at its write whether its load is still free. The sit that committed while its map was
-/// prepared keeps the plank on the ground; before, the crew lifted the plank with the body on it.
+/// prepared keeps the plank on the ground, and the crew is told who to ask; before, the map's guard refused it
+/// `edit.in-use`.
 #[test]
 fn i8725_a_sit_while_a_crews_lift_is_prepared_keeps_the_load_down() {
     queued_lift(Meanwhile::ABodySits);

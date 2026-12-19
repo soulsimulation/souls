@@ -2508,14 +2508,22 @@ fn a_sit_beside_a_take(thing: Id, point: Vec3) {
     );
 }
 
-/// [`a_sit_beside_a_take`] for a thing walkers go round, whose take waits for the walkers' maps before its write: with
-/// the sitter on the ground those maps cut again, and off it, where no check of the maps notices the sit.
+/// [`a_sit_beside_a_take`] for a thing walkers go round, whose take waits for the walkers' maps before its write, with
+/// the sitter on the ground those maps cut again.
 #[test]
 fn i8725_a_sit_between_a_held_takes_check_and_its_write_keeps_the_thing() {
     let s = first_spot();
-    for away in [1_000_000, 20_000_000] {
-        a_sit_beside_a_take(crate_(), Vec3::new(s.x - 700_000, 450_000, s.z - away));
-    }
+    a_sit_beside_a_take(crate_(), Vec3::new(s.x - 700_000, 450_000, s.z - 1_000_000));
+}
+
+/// The same with the sitter 20 m off, outside that ground, where no check of the maps notices the sit.
+#[test]
+fn i8725_a_sit_no_map_check_notices_keeps_the_thing_of_a_held_take() {
+    let s = first_spot();
+    a_sit_beside_a_take(
+        crate_(),
+        Vec3::new(s.x - 700_000, 450_000, s.z - 20_000_000),
+    );
 }
 
 /// [`a_sit_beside_a_take`] for a thing with no boxes, whose take is written at the end of the tick it is checked in.

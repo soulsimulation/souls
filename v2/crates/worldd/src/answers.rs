@@ -4606,18 +4606,17 @@ impl Clock {
                 }
                 checked = Err(reason.into());
             }
-            // #8725: a body may have taken a place of what a crew lifts or takes since its check.
-            if checked.is_ok() {
-                let crew: Vec<Id> = members
-                    .iter()
-                    .flat_map(|m| m.holders.iter().copied())
-                    .collect();
-                if let Err(r) = self.still_free(&r.effects, &crew) {
-                    if let Ok(Some(pm)) = &mut checked {
-                        kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
-                    }
-                    checked = Err(r.into());
+            // #8725: a body may have taken a place of what a crew lifts or takes since its check: refused by that name,
+            // also where the guard above saw it, so the refusal says the way out.
+            let crew: Vec<Id> = members
+                .iter()
+                .flat_map(|m| m.holders.iter().copied())
+                .collect();
+            if let Err(used) = self.still_free(&r.effects, &crew) {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
                 }
+                checked = Err(used.into());
             }
             // The walkers' map takes the part as they see it (`town_part`), the replica the whole part.
             let town = checked
