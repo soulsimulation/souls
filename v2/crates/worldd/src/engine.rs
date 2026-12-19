@@ -245,7 +245,12 @@ pub struct Seated {
 /// The parts seated on `ground` ([`Seated`]): every node riding a slot its parent gives a point for, not carried and
 /// with no boxes of its own or only its kind's bounds box, as a live place gives it ([`bounds_box`], #6022), whose
 /// kind `loads` states. Keep low boxes too, as the load can hang below its carriers’ walking height.
-fn seated(tree: &Tree, loads: &BTreeMap<String, Load>, ground: Id) -> Result<Seated, String> {
+fn seated(
+    tree: &Tree,
+    loads: &BTreeMap<String, Load>,
+    ground: Id,
+    level: Option<i64>,
+) -> Result<Seated, String> {
     use sim::ground::scene::{F_SOLIDS, Terrain, carried, slot_point, xform_to};
     let gh = tree.handle(ground).ok_or("no such ground")?;
     let terrain = Terrain::of(tree, ground).ok().flatten();
@@ -290,7 +295,8 @@ fn seated(tree: &Tree, loads: &BTreeMap<String, Load>, ground: Id) -> Result<Sea
             ];
             let mid = x.point(m).map_err(|e| format!("{e:?}"))?;
             let (y0, y1) = (mid.y - e.y, mid.y + e.y);
-            let g = Terrain::ground(terrain.as_ref(), mid.x, mid.z, y0);
+            // #8766: on a floor, from the floor's own surface, as its fixed geometry is ([`Fixed::level`]).
+            let g = level.unwrap_or_else(|| Terrain::ground(terrain.as_ref(), mid.x, mid.z, y0));
             if y1 <= g {
                 continue;
             }
@@ -332,11 +338,7 @@ fn bounds_box(solids: &Value, load: &Load) -> bool {
 
 /// `fixed` with the boxes of the parts seated on its ground (#5571): what a carried load must not meet.
 fn with_seated(fixed: &Fixed, seated: &Seated) -> Fixed {
-    let mut quads = fixed.quads.clone();
-    let mut heights = fixed.heights.clone();
-    quads.extend(seated.fixed.quads.iter().copied());
-    heights.extend(seated.fixed.heights.iter().copied());
-    Fixed::with_heights(quads, heights)
+    fixed.with(&seated.fixed.quads, &seated.fixed.heights)
 }
 
 /// The fixed geometry of `ground` with the parts seated on it (#5571), and those parts alone.
@@ -346,7 +348,7 @@ fn fixed_seated(
     ground: Id,
 ) -> Result<(Fixed, Seated), String> {
     let fixed = Fixed::of(tree, ground)?;
-    let s = seated(tree, loads, ground)?;
+    let s = seated(tree, loads, ground, fixed.level())?;
     Ok((with_seated(&fixed, &s), s))
 }
 

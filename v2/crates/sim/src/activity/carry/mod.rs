@@ -1227,19 +1227,32 @@ fn floor_band(y0: i64, y1: i64, levels: impl Iterator<Item = i64> + Clone) -> Op
     Some([y0 - floor, y1 - floor])
 }
 
-/// The fixed geometry a carried board must not overlap, on the open ground's plan (µm): boxes above the open
-/// ground and on the lowest floor of each building on it, indexed by 4 m cells.
+/// The fixed geometry a carried board must not overlap, on its ground's plan (µm), indexed by 4 m cells: on the open
+/// ground, the boxes above it and on the lowest floor of each building on it; on a floor, the boxes of its building
+/// that rise above it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fixed {
     pub quads: Vec<Quad>,
     /// Each outline's height span above the floor or ground under it, µm (0.135 C7: a load carried over a low box
     /// passes it).
     pub heights: Vec<[i64; 2]>,
+    /// On a floor: the height in its frame (its building's, the same on every storey) its boxes are measured from, its
+    /// own surface's; a reader standing at another height takes them from there ([`Fixed::seen_from`], #8766). None on
+    /// the open ground, where each box is measured from the ground under it.
+    level: Option<i64>,
+    /// On a floor: its building's boxes that do not rise above [`Fixed::level`] (a storey below, a footing), each with
+    /// its span from that level. No reader at that level meets them; one standing lower may.
+    under: Vec<(Quad, [i64; 2])>,
     cells: BTreeMap<(i64, i64), Vec<u32>>,
 }
 
 impl Fixed {
-    /// The fixed geometry of the open ground `ground` and the lowest floor of each building standing on it.
+    /// The fixed geometry of `ground`, the one reading every check of a carry takes (#8766: its steps and turns, its
+    /// set-down, the place beside, a lay-down). The open ground's: the boxes above it, each measured from the ground
+    /// under it, and those on the lowest floor of each building standing on it. A floor's: its building's boxes, each
+    /// measured from the floor's own surface, never from the building's origin, so on any storey a box is as high as
+    /// it stands over that storey, and one that stands on another is not on this one. Readers whose carriers stand at
+    /// another height of that building (a stair, the next storey) take it from there ([`Fixed::seen_from`]).
     pub fn of(tree: &Tree, ground: Id) -> Result<Fixed, String> {
         let gh = tree.handle(ground).ok_or("no such ground")?;
         // A node that is neither an open ground nor a floor has no ground of its own, so nothing on it is cut out of
@@ -1248,8 +1261,17 @@ impl Fixed {
         if kind != GROUND && kind != FLOOR {
             return Ok(Fixed::new(Vec::new()));
         }
-        // On the open ground a box is read against the ground's height under it (its terrain's, raised or sloped).
         let scene = Scene::of(tree, ground)?;
+        if kind == FLOOR {
+            // A floor's own surfaces come first in its scene (the treads up to a low one after them).
+            let level = scene.surfaces.first().map_or(0, |s| s.y);
+            let boxes = scene
+                .solids
+                .iter()
+                .map(|s| (s.ring, [s.y0 - level, s.y1 - level]));
+            return Ok(Fixed::on_floor(boxes, level));
+        }
+        // On the open ground a box is read against the ground's height under it (its terrain's, raised or sloped).
         let t = scene.terrain.as_ref();
         let mut quads: Vec<Quad> = Vec::new();
         let mut heights = Vec::new();
@@ -1311,21 +1333,54 @@ impl Fixed {
         Ok(Fixed::with_heights(quads, heights))
     }
 
-    /// The fixed geometry a load set down on `node` at the height `y` of its frame may rest on: [`Fixed::of`], but a
-    /// floor's boxes each by its heights above `y`. A floor's frame is its building's on every storey, so there a box
-    /// is as high as it stands over the floor its carriers stand on, and one wholly below that floor is none (#8741).
-    fn above(tree: &Tree, node: Id, y: i64) -> Result<Fixed, String> {
-        let h = tree.handle(node).ok_or("no such ground")?;
-        if plain(tree.node(h).ok_or("no such ground")?.kind().as_str()) != FLOOR {
-            return Fixed::of(tree, node);
+    /// The boxes of a floor whose own surface is `level` up in its frame, each with its span from there: those that
+    /// rise above it are its outlines, the rest are kept for a reader standing lower ([`Fixed::seen_from`]).
+    fn on_floor(boxes: impl Iterator<Item = (Quad, [i64; 2])>, level: i64) -> Fixed {
+        let (over, under): (Vec<_>, Vec<_>) = boxes.partition(|(_, h)| h[1] > 0);
+        let (quads, heights) = over.into_iter().unzip();
+        Fixed {
+            level: Some(level),
+            under,
+            ..Fixed::with_heights(quads, heights)
         }
-        let (quads, heights) = Scene::of(tree, node)?
-            .solids
-            .iter()
-            .filter(|s| s.y1 > y)
-            .map(|s| (s.ring, [s.y0 - y, s.y1 - y]))
-            .unzip();
-        Ok(Fixed::with_heights(quads, heights))
+    }
+
+    /// The height its boxes are measured from, when it is a floor's: the floor's own surface in its building's frame.
+    pub fn level(&self) -> Option<i64> {
+        self.level
+    }
+
+    /// This geometry as carriers whose floor is `floor` up in its ground's frame meet it (their feet's height, µm): a
+    /// floor's boxes each as high as it stands over their feet, and one that does not rise above them is none; so a
+    /// crew that has walked up a stair of its building, or onto its next storey, reads the boxes there and not those
+    /// it left below (#8766). Itself at its own level, and on the open ground, whose boxes follow the ground under
+    /// them.
+    pub fn seen_from(&self, floor: i64) -> std::borrow::Cow<'_, Fixed> {
+        use std::borrow::Cow;
+        match self.level {
+            Some(level) if level != floor => {
+                let d = level - floor;
+                let all = (self.quads.iter().copied().zip(self.heights.iter().copied()))
+                    .chain(self.under.iter().copied())
+                    .map(|(q, [lo, hi])| (q, [lo.saturating_add(d), hi.saturating_add(d)]));
+                Cow::Owned(Fixed::on_floor(all, floor))
+            }
+            _ => Cow::Borrowed(self),
+        }
+    }
+
+    /// This geometry with more outlines on its ground, each with its height span measured as its own are (from the
+    /// floor's own surface on a floor, [`Fixed::level`]): they are read from another height with them.
+    pub fn with(&self, quads: &[Quad], heights: &[[i64; 2]]) -> Fixed {
+        let mut q = self.quads.clone();
+        let mut h = self.heights.clone();
+        q.extend_from_slice(quads);
+        h.extend_from_slice(heights);
+        Fixed {
+            level: self.level,
+            under: self.under.clone(),
+            ..Fixed::with_heights(q, h)
+        }
     }
 
     /// Outlines of any height.
@@ -1348,6 +1403,8 @@ impl Fixed {
         Fixed {
             quads,
             heights,
+            level: None,
+            under: Vec::new(),
             cells,
         }
     }
@@ -2677,6 +2734,10 @@ impl Carry {
         if self.lowering() {
             return refuse("carry-setting-down", "the load is on its way down");
         }
+        // #8766: its ground's boxes as they stand over its carriers' feet now (between them, when they stand on two
+        // floors), whichever floor of its building they have walked to.
+        let fixed = fixed.seen_from((front.y + back.y) / 2);
+        let fixed = &*fixed;
         // #6152: the node held off its carriers as it was at the take, never re-centred on them.
         let (c, q) = self.node_at(front, back)?;
         let to = self.ends_at((c, q))?;
@@ -2893,6 +2954,9 @@ impl Carry {
         ) else {
             return Ok(Vec::new());
         };
+        // #8766: its ground's boxes as they stand over its carriers' floor, as its landing reads them.
+        let fixed = fixed.seen_from(under.y);
+        let fixed = &*fixed;
         // The heights it spans resting `d` aside, as [`Carry::lower_from`] sets it there: from its carriers' floor, or
         // the top of a low box of `fixed` under it ([`rest_top`]), up its upright side. As [`Carry::rests_on`] on its
         // ground: `fixed` is that ground's, and a held load is carried, never among its boxes, so none are its own.
@@ -2987,7 +3051,7 @@ impl Carry {
     /// the step refused at this very place found ([`Carry::stopped`]); refused elsewhere or never, nothing is known but
     /// the floor its carriers stand on.
     pub fn rests_on(&self, tree: &Tree, node: Id, c: Vec3, q: Quat) -> R<i64> {
-        let Ok(fixed) = Fixed::above(tree, node, c.y) else {
+        let Ok(fixed) = Fixed::of(tree, node) else {
             let here = self
                 .stopped
                 .filter(|(at, _)| node == self.ground && *at == (c, q));
@@ -3000,7 +3064,7 @@ impl Carry {
                 .unwrap_or_default(),
             _ => Vec::new(),
         };
-        self.up_on(&fixed, &own, c, q)
+        self.up_on(&fixed.seen_from(c.y), &own, c, q)
     }
 
     /// How far above the floor at `c` its load comes to rest turned `q` among `fixed`'s boxes but `own`
