@@ -1,0 +1,24 @@
+{
+  "schema": "souls-library-addition/1",
+  "note": "#8645: eight kinds for a test world only, never part of content/kinds. Each is an old kind's record under another name, with words near the old one's and some of its acts renamed (`acts`: old name to new; an act not listed is left out). `things` puts one beside the old kind's own thing, in the same room of Eden.",
+  "kinds": [
+    { "kind": "trial:garden_bench", "from": "eden:bench", "acts": { "sit": "sit" }, "card": "A slatted garden bench with room for two to sit.", "category": "seating", "synonyms": ["garden seat", "seat", "rest"] },
+    { "kind": "trial:go_table", "from": "eden:chess_table", "acts": { "play_white": "play_white", "play_black": "play_black", "begin": "start_game", "leave_white": "leave_white", "leave_black": "leave_black" }, "card": "A go table for two: take white or black, then start the game.", "category": "game", "synonyms": ["go", "board game"] },
+    { "kind": "trial:travel_cup", "from": "eden:cup", "acts": { "take": "take", "sip": "drink" }, "card": "A travel cup: take it, have tea poured into it, and drink.", "category": "kitchen", "synonyms": ["mug", "drink"] },
+    { "kind": "trial:reading_lamp", "from": "eden:floor_lamp", "acts": { "switch_on": "turn_on", "switch_off": "turn_off", "dim": "dim", "brighten": "brighten" }, "card": "A standing reading lamp: turn it on or off, or dim it a step at a time.", "category": "light", "synonyms": ["lamp", "standard lamp"] },
+    { "kind": "trial:kitchen_radio", "from": "eden:radio", "acts": { "switch_on": "turn_on", "switch_off": "turn_off", "tune_dance_band": "tune_dance_band" }, "card": "A kitchen radio: turn it on, then tune a station.", "category": "instrument", "synonyms": ["wireless", "music"] },
+    { "kind": "trial:low_bookcase", "from": "eden:bookcase", "acts": { "read": "read", "straighten": "tidy", "dust": "dust" }, "card": "A low bookcase full of books: read one there, tidy it or dust it.", "category": "storage", "synonyms": ["bookshelf", "shelves", "books"] },
+    { "kind": "trial:camp_kettle", "from": "eden:kettle", "acts": { "take": "take", "fill": "fill", "switch_on": "turn_on", "boiled": "boiled", "pour": "pour" }, "card": "A camp kettle: fill it, turn it on, and it boils water for tea.", "category": "kitchen", "synonyms": ["heat", "brew"] },
+    { "kind": "trial:swivel_stool", "from": "eden:stool", "acts": { "sit": "sit", "spin": "spin", "stop": "stop" }, "card": "A round swivel stool with one seat that spins.", "category": "furniture", "synonyms": ["bar stool", "seat"] }
+  ],
+  "things": [
+    {"name":"trial-garden-bench","kind":"trial:garden_bench","in":"ground","at":[9.5,0,14],"title":"Garden bench"},
+    {"name":"trial-go-table","kind":"trial:go_table","in":"ground","at":[14,0,18.5],"title":"Go table"},
+    {"name":"trial-travel-cup","kind":"trial:travel_cup","in":"eden-house-1-counter","at":[0.3,0.9,0],"title":"Travel cup"},
+    {"name":"trial-reading-lamp","kind":"trial:reading_lamp","in":"eden-house-1/Living","at":[-2,0,-1],"title":"Reading lamp"},
+    {"name":"trial-kitchen-radio","kind":"trial:kitchen_radio","in":"eden-house-1/Living","at":[3.5,0,1.1],"yaw":3.1416,"title":"Kitchen radio"},
+    {"name":"trial-low-bookcase","kind":"trial:low_bookcase","in":"eden-house-1/Living","at":[-1.7,0,1.15],"yaw":3.1416,"title":"Low bookcase"},
+    {"name":"trial-camp-kettle","kind":"trial:camp_kettle","in":"int-cafe/cafe-counter-1","at":[0.3,0.9,0],"title":"Camp kettle"},
+    {"name":"trial-swivel-stool","kind":"trial:swivel_stool","in":"int-cafe/Cafe","at":[0.9,0,-0.85],"title":"Swivel stool","yaw":3.1416}
+  ]
+}

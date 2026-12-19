@@ -56,7 +56,9 @@ export async function runEval(o) {
   if (!GENESIS[template]) throw new Error(`unknown local world ${template}`);
   const { runBatteryV2 } = await import('../arena/new-engine/battery.mjs');
   const out = resolve(o.out ?? join(REPO, '.local/soul-eval', `${battery.battery}-v2-${new Date().toISOString().replace(/[:.]/g, '-')}`));
-  const r = await runBatteryV2({ battery, seatCfg, genesis: GENESIS[template], out, items: o.items ? new Set(String(o.items).split(',')) : null, repeats: Number(o.repeats ?? 1), maxUsd: Number(o['max-usd'] ?? 0), log });
+  // `--add <file>`: kinds and things each world's creator adds before the seat joins (client-eval/library-growth, #8645)
+  const setup = o.add ? (await import('../../client-eval/library-growth/addition.mjs')).adding(resolve(String(o.add))) : null;
+  const r = await runBatteryV2({ setup, battery, seatCfg, genesis: GENESIS[template], out, items: o.items ? new Set(String(o.items).split(',')) : null, repeats: Number(o.repeats ?? 1), maxUsd: Number(o['max-usd'] ?? 0), log });
   process.stdout.write(r.report);
   log(`wrote ${relative(process.cwd(), out)}/result.json and REPORT.md`);
   return { out, result: r.result };
