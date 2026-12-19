@@ -698,6 +698,17 @@ impl EditStages {
             buildings,
         }));
     }
+
+    /// [`EditStages::ground`], read from the ground `r` itself.
+    pub fn ground_of(&self, r: &sim::walk::town::Rebuilt) {
+        let classes = r.whole_classes();
+        self.ground(
+            r.whole() || !classes.is_empty(),
+            r.why.or_else(|| classes.iter().find_map(|(_, w)| *w)),
+            r.squares(),
+            r.buildings(),
+        );
+    }
 }
 
 /// The edit checker's thread (#5216): the edits on it now (waiting or being checked) against the most it takes, the
@@ -712,7 +723,8 @@ pub struct EditChecks {
     checked: AtomicU64,
     last_us: [AtomicU64; 6],
     longest_us: AtomicU64,
-    /// The times the checker's thread has cut the ground (#8714): its guards', the maps' and its own town's.
+    /// The times the checker's thread has cut the ground (#8714), as [`sim::edit::safety::cuts`] counts them: its
+    /// guards', the maps' and its own town's.
     cuts: AtomicU64,
     /// The last edit's ground, and the last reason a whole ground was built.
     last: Mutex<(Option<EditGround>, Option<&'static str>)>,
@@ -749,8 +761,9 @@ impl EditChecks {
         self.cuts.store(n, Ordering::Relaxed);
     }
 
-    /// The checker's thread: an edit's check ended, committed or refused.
+    /// The checker's thread: an edit's or an undo's check ended, passed or refused; the cuts a refused one made count.
     pub fn checked(&self, stages: &EditStages) {
+        self.cuts(sim::edit::safety::cuts());
         let mut total = 0;
         for (last, us) in self.last_us.iter().zip(&stages.us) {
             last.store(us.get(), Ordering::Relaxed);

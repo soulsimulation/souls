@@ -3045,6 +3045,149 @@ fn a_pond_dug_in_a_tile_a_building_stands_in_squares_away_equals_the_whole() {
     );
 }
 
+/// Each difference between two towns in how they number what they hold, in every class: each surface's pieces in their
+/// order, the open ground's layout, the route map's pieces, portals and links, and the pieces each link's ends lie on.
+fn numbered_differently(a: &mut Town, b: &mut Town) -> Vec<String> {
+    let mut out = Vec::new();
+    let sizes: Vec<Size> = std::iter::once(Size::Standard)
+        .chain(a.classes.keys().copied())
+        .collect();
+    for size in sizes {
+        let (x, y) = (class_of(a, size), class_of(b, size));
+        let surfaces = |c: &Class<'_>| -> Vec<(Id, String)> {
+            let of = c.surfaces.iter();
+            of.map(|(n, s)| (*n, format!("{:?}", s.pieces()))).collect()
+        };
+        if surfaces(&x) != surfaces(&y) {
+            out.push(format!("{size:?}: a surface's pieces"));
+        }
+        let (l, m) = (&x.basis.layout, &y.basis.layout);
+        if (l.count, &l.squares) != (m.count, &m.squares) {
+            out.push(format!("{size:?}: the open ground's layout"));
+        }
+        let pieces = |m: &Map| -> Vec<String> {
+            let each = (0..m.counts().0 as u32).map(|q| {
+                let at = m.patch_of(q);
+                format!(
+                    "{:?} {:?} {} {:?}",
+                    at.node,
+                    at.square,
+                    at.version,
+                    m.piece(q)
+                )
+            });
+            each.collect()
+        };
+        if x.map.counts() != y.map.counts() || pieces(x.map) != pieces(y.map) {
+            out.push(format!("{size:?}: the map's pieces"));
+        }
+        let links = |m: &Map| -> Vec<String> {
+            let rows = m.links().into_iter().zip(m.link_pieces());
+            rows.map(|(l, on)| format!("{:?} {on:?}", l.id)).collect()
+        };
+        if links(x.map) != links(y.map) {
+            out.push(format!("{size:?}: the pieces the links' ends lie on"));
+        }
+    }
+    out
+}
+
+/// `p` on the walkers' town `t` and the edit checker's `checker`, two towns on one basis: the ground the guard cut on
+/// the checker's, handed on to both as an edit's and an undo's is (#3743, #8714). Each then holds what a third, with
+/// the same part cut afresh, holds, under the same numbers, and what a town built whole holds.
+fn handed_on(t: &mut Town, checker: &mut Town, p: &Part, what: &str) -> Vec<(i32, i32)> {
+    use crate::edit::{PlannedMap, safety};
+    let known = safety::Known::of(checker);
+    let (_, _, r) =
+        safety::guard_kept_classes(&checker.tree, &checker.doors.header, p, &known, CLASSES)
+            .expect("the guard");
+    let kept = PlannedMap::of(p.clone(), &known, r)
+        .reuse(p, t.ground, &t.versions, &t.basis())
+        .expect("the guard's ground is for this part on this basis");
+    let squares = kept.cut_squares();
+    let (fresh, _) = rebuilt(t, p);
+    let mut other = t.duplicate();
+    other.install(fresh, p).unwrap();
+    let mine = kept.copy();
+    t.install(kept, p).unwrap();
+    checker.install(mine, p).unwrap();
+    for (who, town) in [("the walkers'", &mut *t), ("the checker's", &mut *checker)] {
+        let mut d = numbered_differently(town, &mut other);
+        d.extend(differences(town, &mut other, 300));
+        assert!(d.is_empty(), "{what}: {who} town and a fresh cut: {d:?}");
+    }
+    let d = differences(t, &mut whole_of(t), 300);
+    assert!(d.is_empty(), "{what}: the town equals the whole: {d:?}");
+    assert!(
+        t.basis().same(&checker.basis()) && !t.basis().same(&other.basis()),
+        "{what}: the two towns share the ground handed on, and it is not the fresh one"
+    );
+    squares
+}
+
+/// #8714: the ground an undo's guard cut, handed on to the walkers' town and the checker's, is the one a fresh cut
+/// gives: the same pieces under the same numbers, the same joins between squares, headroom, flags and routes, in every
+/// class. Beside a building and under a roof, each across a seam between squares, where a cut reads its neighbours; and
+/// the edit right after the undo, on the basis the undo handed on, too.
+#[test]
+fn a_ground_handed_on_by_an_undo_is_the_one_a_fresh_cut_gives() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&with_terrain(&w.text, &|_, _| 0));
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    let seam = (x + 8).div_euclid(16) * 16 + 16;
+    let p = building_turned(&t, Vec3::new((seam - 2) * M, 0, (z + 4) * M), 20_000);
+    apply(&mut t, &p);
+    // A roof 1.9 m up from x 7 to 19 m, over the seam at 16 m.
+    let roof = Change::Create {
+        node: new_id(&t, 712),
+        kind: box_kind(&t),
+        pose: on_ground(&t, Vec3::new(7 * M, 0, -88 * M)),
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(
+            F_SOLIDS,
+            Value::Array(vec![row(&[6000, 0, 6000, 1200, 0, 1900, 2000, 1, 0])]),
+        )]),
+    };
+    let p = part(&t, vec![roof]);
+    apply(&mut t, &p);
+    let mut checker = t.duplicate();
+    let under = (13, -88);
+    let spots = [
+        ("beside a building", (seam + 9, z + 4), 8, 1_500, seam + 16),
+        ("under a roof", under, 5, 400, 16),
+    ];
+    for (k, (what, at, r, h, edge)) in spots.into_iter().enumerate() {
+        let n = 80 + 2 * k as u64;
+        let (_, rows) = tile_rows(&t);
+        let (hill, _) = landform(&t, n, at, r, h, None);
+        let holds = |t: &Town| t.surfaces[&t.ground].holds([at.0 * M, at.1 * M]);
+        assert!(
+            holds(&t),
+            "{what}: a body stands at the hill's middle before"
+        );
+        handed_on(&mut t, &mut checker, &hill, &format!("a hill {what}"));
+        // Under the roof the hill leaves a body no headroom, and its undo gives it back.
+        assert_eq!(holds(&t), at != under, "{what}: on the hill");
+        let undo = unlandform(&t, new_id(&t, n), rows);
+        let cut = handed_on(
+            &mut t,
+            &mut checker,
+            &undo,
+            &format!("a hill {what} undone"),
+        );
+        assert!(holds(&t), "{what}: where the hill stood, undone");
+        let east = edge.div_euclid(16) as i32;
+        assert!(
+            cut.iter().any(|sq| sq.0 == east) && cut.iter().any(|sq| sq.0 == east - 1),
+            "{what}: the undo cuts both sides of the seam: {cut:?}"
+        );
+        let (pond, _) = landform(&t, n + 1, at, 3, -900, Some(-200));
+        let what = format!("a pond {what} right after the undo");
+        handed_on(&mut t, &mut checker, &pond, &what);
+    }
+}
+
 #[test]
 fn headroom_recut_across_a_roof_keeps_the_distant_square_clear() {
     let w = testworld::generate(1, 0).unwrap();
