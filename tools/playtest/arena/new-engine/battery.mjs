@@ -129,7 +129,7 @@ async function placeOthers({ mods, dir, others, log }) {
 const turnOf = async (seatCfg) => (seatCfg.turnModule ? (await import(pathToFileURL(resolve(REPO_ROOT, seatCfg.turnModule)).href)).turn : undefined);
 
 /** One item on its own world. `cap`: the run's paid cap (live.mjs `runCap`), for a live seat. → the old run's episode record */
-export async function episodeV2({ dir, genesis, item, seatCfg, cap = null, sampleMs = 500, holdSec = 15, graceSec = 10, log = () => {} }) {
+export async function episodeV2({ dir, genesis, item, seatCfg, cap = null, setup = null, sampleMs = 500, holdSec = 15, graceSec = 10, log = () => {} }) {
   const mods = newEngineModules({ log });
   mkdirSync(dir, { recursive: true });
   const t0 = Date.now();
@@ -140,6 +140,8 @@ export async function episodeV2({ dir, genesis, item, seatCfg, cap = null, sampl
   }
   await mods.provision.startWorld({ genesis, facts, dataDir: join(dir, 'world') });
   const bootMs = Date.now() - t0;
+  // `setup({world, dir, log})`: what the world's creator does before any seat joins (kinds and things added, #8645)
+  try { await setup?.({ world: mods.world(), dir, log }); } catch (e) { await mods.provision.stopWorld(); throw e; }
   // the kind of each named place, from the facts the world was seeded with
   const placeKinds = placeKindsOf(JSON.parse(readFileSync(mods.world().facts, 'utf8')));
   // 0.133 Q1: a live seat (claude-headless) is a real agent through the same client (live.mjs); else the scripted one
@@ -237,7 +239,7 @@ export async function episodeV2({ dir, genesis, item, seatCfg, cap = null, sampl
 export const kindName = (k) => (k ? `core-${String(k).split('@')[0].split(':').at(-1)}` : null);
 
 /** `maxUsd`: the run's paid cap, required for a live seat (as the old run's `--max-usd`). `episode`: the episode runner. */
-export async function runBatteryV2({ battery, seatCfg, genesis, out, items: pick = null, repeats = 1, maxUsd = 0, episode = episodeV2, log = () => {} }) {
+export async function runBatteryV2({ battery, seatCfg, genesis, out, items: pick = null, repeats = 1, maxUsd = 0, setup = null, episode = episodeV2, log = () => {} }) {
   if (!['scripted-owner', 'claude-headless'].includes(seatCfg.adapter)) throw new Error('a battery on the new engine runs the scripted seat or a live claude-headless one');
   const live = seatCfg.adapter === 'claude-headless', cap = live ? runCap(Number(maxUsd)) : null;
   out = resolve(out); mkdirSync(out, { recursive: true });
@@ -252,7 +254,7 @@ export async function runBatteryV2({ battery, seatCfg, genesis, out, items: pick
     if (cap && !cap.fitsFirstTurn()) { stoppedBy = `paid cap $${cap.maxUsd} reached ($${cap.spentUsd.toFixed(3)} spent; a first turn reserves more than is left)`; break; }
     const dir = join(out, 'episodes', `${String(++n).padStart(3, '0')}-${item.id}-r${rep}`);
     try {
-      const rec = await episode({ dir, genesis, item, seatCfg, cap, log });
+      const rec = await episode({ dir, genesis, item, seatCfg, cap, setup, log });
       rec.repeat = rep; episodes.push(rec);
       log(`${item.id} r${rep}: ${rec.succeeded ? 'PASS' : 'FAIL'} (${rec.why})${rec.skipped.length ? `; skipped: ${rec.skipped.join('; ')}` : ''}${cap ? ` spent=$${cap.spentUsd.toFixed(3)}` : ''}`);
     } catch (e) {

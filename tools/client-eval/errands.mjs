@@ -9,6 +9,7 @@
 //   node tools/client-eval/errands.mjs run --site https://soul.game|local --names <prefix> --max-usd <n> [--items bench,hello]
 //     the errand walk (#8124): fresh seats that know only the page's pasted line, in a shared Eden (site-walk.mjs)
 //   node tools/client-eval/errands.mjs score <out> [--write <results.json>]
+//   add --add <addition.json> (with --engine v2) to add those kinds and things to each world first (library-growth/, #8645)
 //   add --engine v2 to run on the new engine (soul-eval.mjs --engine v2: tools/playtest/arena/new-engine/battery.mjs);
 //   `score` reads either engine's run
 //
@@ -231,7 +232,7 @@ export function runErrands(o, { spawn = spawnSync, preflightFn = preflight } = {
   if (o.engine != null && o.engine !== 'v2') throw new Error('--engine v2, or none (the old server)');
   const live = cfg.adapter !== 'scripted-owner', v2 = o.engine === 'v2', standIn = !!cfg.turnModule;
   const out = resolve(o.out ?? join(REPO, '.local/client-eval', `errands-v1-${seatName.replace(/\W+/g, '-')}${v2 ? '-v2' : ''}-${new Date().toISOString().replace(/[:.]/g, '-')}`));
-  const args = [...(v2 ? ['--engine', 'v2'] : ['--server-root', REPO, '--port', String(o.port ?? 18795)]), '--battery', o.battery ? resolve(String(o.battery)) : BATTERY, '--seat', seat, '--out', out, '--repeats', String(o.repeats ?? 1), ...(o.items ? ['--items', String(o.items)] : [])];
+  const args = [...(v2 ? ['--engine', 'v2'] : ['--server-root', REPO, '--port', String(o.port ?? 18795)]), '--battery', o.battery ? resolve(String(o.battery)) : BATTERY, '--seat', seat, '--out', out, '--repeats', String(o.repeats ?? 1), ...(o.items ? ['--items', String(o.items)] : []), ...(o.add ? ['--add', resolve(String(o.add))] : [])];
   if (live) {
     if (!(Number(o['max-usd']) > 0)) throw new Error('a live seat needs --max-usd (the run\'s paid cap)');
     if (!standIn) {
