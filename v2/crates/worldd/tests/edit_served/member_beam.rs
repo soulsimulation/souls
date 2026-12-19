@@ -50,6 +50,18 @@ fn supported_for(
     right: bool,
     before_frames: impl FnOnce(&mut Yard),
 ) -> (Yard, Id, Id, u64) {
+    supported_sized(tag, shade, floating, right, None, before_frames)
+}
+
+/// [`supported_for`], the world given `bodies` as its catalogue of body presets when named (#8486).
+fn supported_sized(
+    tag: &str,
+    shade: bool,
+    floating: bool,
+    right: bool,
+    bodies: Option<&str>,
+    before_frames: impl FnOnce(&mut Yard),
+) -> (Yard, Id, Id, u64) {
     let d = scratch(tag);
     let (facts, slots) = if shade {
         super::super::shade::shade_world(&d, true)
@@ -102,6 +114,9 @@ fn supported_for(
         ((x - 4_000) / 1000, (z - 5_000) / 1000),
         Some(&entries),
     );
+    if let Some(bodies) = bodies {
+        std::fs::write(w.dir.join("bodies.json"), bodies).unwrap();
+    }
     if floating {
         let hash = "31".repeat(32);
         let bodies = format!(
@@ -1555,3 +1570,6 @@ fn holding_stance_blocked_fit_refuses_until_spare_releases() {
     assert_eq!(where_is(&y.w, stock).1, Some(slot));
     assert_eq!(y.joined(stock), frames(&y));
 }
+
+#[path = "clear_of_carriers.rs"]
+mod clear_of_carriers;
