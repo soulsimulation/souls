@@ -24,7 +24,9 @@
 // or script) or `defect` (the world or the client did what its contract forbids); `classify` holds the rule.
 //
 // Written to --dir: `rehearsal-private.json` (every command and answer; private, never attach it), `steps.json` and
-// `steps.md` (the step record: names, words, outcomes and checks only). Prints `{complete, first, failed, steps}`.
+// `steps.md` (the step record: names, words, outcomes and checks only). Prints `{complete, steps, failed, byClass,
+// first, firstDefect}`. It exits 0 when the script ran to its end, failed steps or not: the record is the result.
+// Near its end one Soul sits on and rises from a bench nobody moved, as the control for the `moved` check.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -401,6 +403,7 @@ if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   if (!args.includes('--dir')) { console.error('usage: rehearse.mjs --dir .local/<fresh folder>'); process.exit(2); }
   const report = await rehearse({ directory: args[args.indexOf('--dir') + 1] });
-  console.log(JSON.stringify({ complete: report.complete, steps: report.summary.steps, failed: report.summary.failed, byClass: report.summary.byClass, first: report.summary.first }));
+  const { steps, failed: count, byClass, first, firstDefect } = report.summary;
+  console.log(JSON.stringify({ complete: report.complete, steps, failed: count, byClass, first, firstDefect }));
   process.exit(0);
 }
