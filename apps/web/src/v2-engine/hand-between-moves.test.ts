@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { V2Bridge } from './bridge.ts';
+import { setKindEntries } from './kind-entries.ts';
 import { seededLooksReady } from './take-bodies.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
@@ -41,7 +42,7 @@ const TAKE = T0 + 3_500_000;
 /** How high the bench's places are, mm. */
 const TOP = 760;
 /** How often the page asked for the held thing only to work out the pose a fade starts from, in the last `play`. */
-let probes = 0, takesPlayed: Take[] = [];
+let probes = 0, takesPlayed: Take[] = [], wholeReads = 0;
 type Frame = { at: number; activity: string; palm: Record<'left' | 'right', THREE.Vector3>; cup: THREE.Vector3 | null; low: number };
 /** The lowest point of the left hand's own drawn surface (its skin, posed), m up. */
 function handLow(body: THREE.Object3D): number {
@@ -72,12 +73,14 @@ function play(tpl: Awaited<ReturnType<typeof template>>, again: number, contact 
       carryChanges: here(TAKE) ? [{ at: TAKE, node: 'c.1', pose: hand }] : here(PUT) ? [{ at: PUT, node: 'c.1', pose: rest }] : [] } } as never);
   }
   const takes = b.view.takes.chunks.map((c) => c.take as unknown as Take).sort((x, y) => x.startTick - y.startTick);
-  probes = 0; takesPlayed = takes;
+  probes = 0; wholeReads = 0; takesPlayed = takes;
+  // (a read of every body in a window lists them; a read of one does not)
+  const counted = new Map(takes.map((take) => [take, { ...take, tracks: new Proxy(take.tracks, { ownKeys: (of) => { wholeReads++; return Reflect.ownKeys(of); } }) } as Take]));
   // the page's order in a frame: the people are posed, then its world layer gives up the cup it drew at the place (from
   // then on a hand's picture is made), then the people are asked again
   let inLayer = true;
   const picture = (_entry?: unknown, mode?: string) => { if (mode === 'probe') probes++; else if (inLayer) return null; const object = new THREE.Mesh(new THREE.BoxGeometry(.08, .08, .08), new THREE.MeshBasicMaterial()); return { object, grip: [0, .04, 0] as [number, number, number], bounds: { min: [-.04, 0, -.04] as [number, number, number], max: [.04, .08, .04] as [number, number, number] }, dispose() { object.geometry.dispose(); } }; };
-  const people = new TakePeople(takes[0], { heldPicture: picture as never }), views = (people as unknown as { humans: HumanViews }).humans, out: Frame[] = [];
+  const people = new TakePeople(counted.get(takes[0])!, { heldPicture: picture as never }), views = (people as unknown as { humans: HumanViews }).humans, out: Frame[] = [];
   const setFrame = views.setFrame.bind(views); let off = 0;
   views.setFrame = (s, ...more) => setFrame(s.map(({ bodyModel: _, ...p }) => ({ ...p, p: [p.p[0], p.p[1], p.p[2] + off] }) as never), ...more); // each rig in turn, whatever look the id picks
   people.setTemplates([tpl]);
@@ -86,7 +89,7 @@ function play(tpl: Awaited<ReturnType<typeof template>>, again: number, contact 
       const tick = t / 50_000, take = takes.find((x) => x.startTick <= tick && tick < x.startTick + x.ticks);
       assert.ok(take, 'a window holds each frame');
       off = drift(t);
-      people.setTake(take); people.setWaterHistory(takes.filter((x) => x.startTick <= take.startTick && x.startTick + x.ticks >= tick - 80)); // the four seconds the live page keeps (WorldMotionHistory)
+      people.setTake(counted.get(take)!); people.setWaterHistory(takes.filter((x) => x.startTick <= take.startTick && x.startTick + x.ticks >= tick - 80).map((x) => counted.get(x)!)); // the four seconds the live page keeps (WorldMotionHistory)
       people.show((tick - take.startTick) * 0.05, t / 1e6 + phase);
       inLayer = !people.heldEntriesOf(Object.keys(views.bones())[0])?.entries.length; people.heldAgain();
       const [id, bones] = Object.entries(views.bones())[0], arms = (bones as unknown as { arms: { side: 'left' | 'right'; palm: [number, number, number] }[] }).arms;
@@ -101,6 +104,8 @@ const steps = (f: Frame[], side: 'left' | 'right') => f.slice(1).map((x, i) => (
 /** The farthest a hand goes in one frame at 60 a second, m: 4.8 m/s. The reach itself, 0.5 m eased over 0.4 s, peaks below
  *  half of it; the jumps this guards against were 0.2 to 0.5 m. */
 const ONE_FRAME = 0.08;
+/** Reads of a whole window a picture may take, on average (20 when a fade's look back read everybody). */
+const WHOLE = 2;
 const s = (t: number) => ((t - T0) / 1e6).toFixed(2);
 
 test('#8653: a hand that takes or puts a thing while the body\'s other move begins again never jumps, and the thing is in view while held', async (t) => {
@@ -196,4 +201,59 @@ test('#8653: one body read alone is the same body read with all the others, and 
   for (const take of takesPlayed) for (const id of Object.keys(take.tracks)) for (let t = 0; t <= take.ticks; t += .37) { assert.deepEqual(sampleOne(take, id, t * take.dt), sampleTake(take, t * take.dt).entities[id]); read++; }
   assert.ok(read > 100);
   assert.equal(sampleOne(takesPlayed[0], 'nobody', 0), undefined); assert.equal(sampleOne(takesPlayed[0], 'toString', 0), undefined);
+});
+
+test('#8653: each picture reads every body of its window once; what a body did before is read for that body alone', async () => {
+  const f = play(await template('casual'), 350_000);
+  assert.ok(wholeReads / f.length < WHOLE, `${(wholeReads / f.length).toFixed(2)} whole reads a frame`);
+});
+
+/** A thing 40 mm up its grip (`kind`, its entry in the stream or not) on a place 0.76 m up, before a standing body. */
+function stand(kind: string, inStream: boolean, grip = 40) {
+  const b = new V2Bridge({ rulesVersion: 'hand-between-moves/2' }), rot = [Q, 0, 0, 0] as const;
+  const node = (id: string, parent: string | null, of: string, pos: number[], extra = {}) => ({ id, parent, kind: of, pos, slot: null as number | null, rot, at: null, ...extra });
+  const thing = node('c.1', 't.1', kind, [0, 0, 0], { slot: 2 }), entry = enc({ owner: 'thing', points: { grip: { role: 'grip', at_mm: [0, grip, 0] } } });
+  b.receive({ t: 'snapshot', s: { nodes: [node('w.0', null, 'souls:place@1', [0, 0, 0], { family }), ...(inStream ? [node('k.1', null, 'souls:kind@1', [0, 0, 0], { defines: kind, entry })] : []),
+    node('t.1', 'w.0', BENCH, [0, 0, 0], { slots: [[2, 0, TOP, 300, 0, 1]] }), node('b.7', 'w.0', BODY, [0, 0, 0], { soul: 'fixture-soul' }), thing], removed: [] } } as never);
+  let n = 0;
+  /** Windows up to world µs `until`, with what changes hands in them. */
+  const run = (until: number, changes: { at: number; into: boolean }[]) => { for (; T0 + n * PART < until; n++) { const from = T0 + n * PART, c = changes.filter((x) => x.at >= from && x.at < from + PART);
+    b.receive({ t: 'part', p: { number: n, from, to: from + PART, removed: [], samples: [], moves: [], runEnds: [], nodes: c.map((x) => ({ ...thing, parent: x.into ? 'b.7' : 't.1', slot: x.into ? 1 : 2 })),
+      carryChanges: c.map((x) => ({ at: x.at, node: 'c.1', pose: { parent: x.into ? 'b.7' : 't.1', slot: x.into ? 1 : 2, pos: [0, 0, 0], rot } })) } } as never); } };
+  return { b, run, entry, takes: () => b.view.takes.chunks.map((c) => c.take as unknown as Take).sort((x, y) => x.startTick - y.startTick) };
+}
+
+// At full stretch a hand held level adds no length to the arm: levelled all the same, it stopped 0.16 to 0.21 m short of the place.
+test('#8653: a standing body that just gets to the thing is not kept from it, and its hand rises to it no faster than it reaches', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) for (const [grip, short, fast] of [[40, .105, .08], [305, .01, .095]] as const) await t.test(`${name}, a grip ${grip} mm up`, async () => {
+      const w = stand('fixture:late@1', true, grip); w.run(T0 + 6_000_000, [{ at: TAKE, into: true }]);
+      const takes = w.takes(), people = new TakePeople(takes[0], {}), views = (people as unknown as { humans: HumanViews }).humans, setFrame = views.setFrame.bind(views);
+      views.setFrame = (s, ...more) => setFrame(s.map(({ bodyModel: _, ...p }) => p as never), ...more); people.setTemplates([await template(name)]);
+      let before: THREE.Vector3 | null = null, most = 0, miss = Infinity;
+      try {
+        for (let at = TAKE - 60 * FRAME; at < TAKE + 1; at += FRAME) {
+          const tick = at / 50_000, take = takes.find((x) => x.startTick <= tick && tick < x.startTick + x.ticks)!;
+          people.setTake(take); people.setWaterHistory(takes.filter((x) => x.startTick <= take.startTick)); people.show((tick - take.startTick) * 0.05, at / 1e6);
+          const arms = (Object.values(views.bones())[0] as unknown as { arms: { side: string; palm: [number, number, number] }[] }).arms, palm = new THREE.Vector3(...arms.find((a) => a.side === 'left')!.palm);
+          // (from the arm's second frame: in its first it leaves whatever this body's idle turn had it at)
+          if (before && at > TAKE - 390_000) most = Math.max(most, palm.distanceTo(before)); before = palm; miss = palm.distanceTo(new THREE.Vector3(0, (TOP + grip) / 1000, .3));
+        }
+      } finally { people.dispose(); }
+      assert.ok(miss < short, `the palm is ${miss.toFixed(3)} m from the grip at the take`);
+      assert.ok(most < fast, `its largest step in one frame: ${most.toFixed(3)} m`);
+    });
+  } finally { setHumanGround(null); }
+});
+
+test('#8653: a thing taken before the page has its kind is reached for by its grip once the page has it', () => {
+  const kind = 'fixture:unread@1', w = stand(kind, false), heights = () => [...new Set(w.takes().flatMap((x) => x.changes).filter((c) => c[2] === 'handAt' && c[3]).map((c) => Math.round((c[3] as number[])[1] * 1000)))];
+  try {
+    w.run(T0 + 5_000_000, [{ at: TAKE, into: true }]);
+    assert.deepEqual(heights(), [TOP], 'not known yet: the place itself');
+    setKindEntries(new Map([['fixture:unread', w.entry]]));
+    w.run(T0 + 9_000_000, [{ at: T0 + 7_000_000, into: false }]);
+    assert.ok(heights().includes(TOP + 40), `the hand's heights: ${heights()} mm`);
+  } finally { setKindEntries(new Map()); }
 });

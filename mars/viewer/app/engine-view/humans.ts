@@ -3326,27 +3326,39 @@ function openFingers(arm: Arm, w: number) {
   }
 }
 
-/** #8653: the share of a reach over which the hand comes up to the height of the place it reaches for, and over which it
- *  goes down again from it (listed stand-ins: the world says where the hand is at the moment, not its way there). */
-const REACH_UP = 0.2, REACH_DOWN = 0.5;
+/** #8653: the share of a reach over which the hand comes up to the height of the place it reaches for (REACH_UP, and for a
+ *  rise of more than REACH_RISE m as much more as it is higher, so that it goes up no faster), and over which it goes down
+ *  again from it (listed stand-ins: the world says where the hand is at the moment, not its way there). It is
+ *  lifted no more than REACH_LIFT m over its own way: where the grip is far above the thing's foot the way itself clears it. */
+const REACH_UP = 0.2, REACH_RISE = 0.17, REACH_DOWN = 0.5, REACH_LIFT = 0.25;
 /**
  * #8653: a hand on its way to or from the place the world names (`at`: where the palm is with the thing at rest there) stays
  * over the surface the thing lies on, whatever the pose before and the fades made of the way: the palm no lower than at that
  * place, and, where the thing is turned in the hand so that more of it hangs below the palm, higher by that. A hand that
- * points down at the place lies level there, palm down; its fingers open, since bent as they rest they reach into the surface. Drawn last, over the
- * attained pose, in by the reach's own share, so nothing jumps; at the place itself the palm is where the world says.
+ * points down at the place lies level there, palm down; its fingers open, since bent as they rest they reach into the surface.
+ * Neither takes the palm away from the place: at full stretch a level hand adds no length to the arm, and it stays as it was.
+ * Drawn last, over the attained pose, in by the reach's own share, so nothing jumps; at the place itself the palm is where
+ * the world says.
  */
 function reachOver(v: View, arm: Arm, at: readonly [number, number, number], reach: number, back: boolean, held?: { current: { picture: HeldPicture }; entry: Parameters<typeof heldGripBounds>[1] }) {
-  const t = palm(arm, V()), w = smooth(reach / (back ? REACH_DOWN : REACH_UP));
+  const t = palm(arm, V());
   const hangs = held && heldGripBounds(held.current.picture, held.entry)?.min.y, rests = held && heldGripBounds(held.current.picture, { ...held.entry, rot: [1, 0, 0, 0] })?.min.y;
-  const up = at[1] + (hangs !== undefined && rests !== undefined ? Math.max(0, rests - hangs) : 0) - t.y;
+  const goal = V().set(at[0], at[1] + (hangs !== undefined && rests !== undefined ? Math.max(0, rests - hangs) : 0), at[2]), up = goal.y - t.y;
+  // (what is left to rise at this share of the way gives the whole of it)
+  const rise = Math.max(0, up) / Math.max(0.2, 1 - reach), w = smooth(reach / (back ? REACH_DOWN : Math.min(1, REACH_UP * Math.max(1, rise / REACH_RISE))));
   const down = arm.hand.getWorldPosition(V()).sub(t).normalize().y, level = smooth(down / 0.3);
   if (w <= 0) return;
   const bones = [arm.upper, arm.lower, arm.hand, ...arm.fingers], saved = bones.map(o => o.quaternion.clone());
-  if (up > 0) t.y += up;
+  const noFarther = (from: THREE.Vector3, change: () => void) => {
+    const miss = () => palm(arm, V()).distanceTo(from), before = miss(), plain = bones.map(o => o.quaternion.clone());
+    change();
+    const less = smooth((miss() - before) / 0.02);
+    if (less > 0) bones.forEach((o, k) => o.quaternion.slerp(plain[k], less));
+  };
+  if (up > 0) t.y += Math.min(up, REACH_LIFT);
   const pole = V().copy(_right).multiplyScalar(-arm.side * .6).addScaledVector(UP, -.5).addScaledVector(_fwd, -.2);
-  armTo(arm, t, 1, .98, v.rig.holder, pole);
-  if (level > 0) flatHand(v, arm, t, -Infinity, level, pole);
+  noFarther(goal, () => armTo(arm, t, 1, .98, v.rig.holder, pole));
+  if (level > 0) noFarther(t, () => flatHand(v, arm, t, -Infinity, level, pole));
   openFingers(arm, 1);
   bones.forEach((o, k) => o.quaternion.slerpQuaternions(saved[k], o.quaternion.clone(), w));
   v.rig.holder.updateMatrixWorld(true);
