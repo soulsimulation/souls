@@ -433,6 +433,18 @@ within it behind or beside the seat's place is in the way too. No timeout is add
   held.
   `slots::clear_spot` finds the nearest clear point for a body that walks there. It never appears there.
 
+**A place nobody can stand at is not offered** (#8794). Where no body the world has a walk map for finds ground that a
+walk reaches within a sit's reach of a place's stand point (`places::ground_at`: that point already stepped clear,
+moved to its own side of a doorway or to ground it is boarded from), the place is not offered, not counted free and not
+chosen (`Slots::set_ground`); its thing's other places stay as they are. Named, it is refused at once
+`place-no-ground`, with the next step: move the thing away from the wall or the door. What could not be looked at (a
+floor no map holds, a place whose thing moves on a course) stays offered, and so does a place whose ground is sealed
+off from the world's entry, as a body in there can use it. Who sits there keeps the seat and leaves it
+as any, and a body seated in another place of the thing moves over to it, as it stands nowhere on the way (#7265). It is judged at the world's first tick for every place, then when its thing is moved or edited, and when a
+commit cut the ground it is taken from again (`Town::take_recut`), so it is offered again as soon as the thing, or what
+stood in the way, has moved. The places on that ground are looked up by its squares and floors (`Slots::on_ground`),
+never by going through all of them. Nothing of it is stored: a world opened again works out the same.
+
 **Which classes cannot take a seat** (#7671, `v2/crates/worldd/src/place_classes.rs`). A seat's stand point is placed
 for a standard body; a larger class keeps its radius from every solid, so a stand point between a table and a wall can
 have places to stand for a medium body and none for a large one, and a large body sent there is refused

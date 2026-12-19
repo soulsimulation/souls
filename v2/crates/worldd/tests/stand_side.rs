@@ -20,6 +20,9 @@ const TABLE: &str = r#"[[0,0,840,840,0,0,940,0,0]]"#;
 const BENCH: &str =
     r#"[[-720,0,20,235,0,15,425,0,0],[720,0,20,235,0,15,425,0,0],[0,-240,772,52,0,369,871,0,0]]"#;
 
+/// A bed: its headboard alone is solid, its mattress is not (#8794).
+const BED: &str = r#"[[0,-1030,735,20,0,240,960,0,0]]"#;
+
 /// Where a thing is set down: the building and its room (none: the open ground), its place in the building's frame
 /// (or the ground's), mm, and its turn, millidegrees.
 #[derive(Clone, Copy, Debug)]
@@ -70,6 +73,7 @@ fn inside(ring: &[[i64; 2]], [x, z]: [i64; 2]) -> bool {
 fn judged(kind: &str, site: Site) -> (Vec<String>, Vec<PlaceAt>) {
     let (file, solids) = match kind {
         "card_table" => ("games/card_table", TABLE),
+        "bed" => ("rest/bed", BED),
         _ => ("seating/bench", BENCH),
     };
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds");
@@ -149,6 +153,10 @@ fn judged(kind: &str, site: Site) -> (Vec<String>, Vec<PlaceAt>) {
         }
         if view.sealed(floor, to) {
             say("sealed off");
+        }
+        // The bed's stand points are 675 mm from where the body lies, its mattress no solid: nobody stands in it.
+        if kind == "bed" && sim::spots::flat(to, p.point) < 674_000 {
+            say("in the bed");
         }
         if (floor == ground) != site.room.is_none() {
             say("on the other side's floor");
