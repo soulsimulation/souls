@@ -219,6 +219,8 @@ fn ground_point(x: i64, z: i64) -> BTreeMap<u64, Value> {
 const FIRST: (i64, i64) = (-8_000, 31_000);
 const SECOND: (i64, i64) = (16_000, 31_000);
 const STILL: (i64, i64) = (4_000, 18_000);
+/// A chair on the square: a thing that offers a place, unlike the cup.
+const CHAIR: (i64, i64) = (-12_000, 24_000);
 
 fn world() -> String {
     let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
@@ -249,15 +251,23 @@ fn world() -> String {
         ))
         .unwrap()
     };
+    let (x, z) = CHAIR;
+    let chair = json::parse(&format!(
+        r#"{{"id": "chair", "def": "core-chair@1", "ref": "core-chair@1", "parent": null,
+            "pose": [{x}, 0, {z}, 0], "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "chair",
+            "solids": [[0, -180, 200, 20, 0, 0, 900, 0, 0], [0, 0, 200, 200, 0, 400, 450, 0, 0]]}}"#
+    ))
+    .unwrap();
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
-            ("kinds", Json::Arr(a)) => a.extend(["table", "cup"].map(kind)),
+            ("kinds", Json::Arr(a)) => a.extend(["table", "cup", "chair"].map(kind)),
             ("things", Json::Arr(a)) => {
                 a.push(table("first", FIRST));
                 a.push(table("second", SECOND));
                 a.push(table("still", STILL));
                 a.push(cup("cup", "first"));
                 a.push(cup("control", "still"));
+                a.push(chair.clone());
             }
             _ => {}
         }
@@ -473,25 +483,46 @@ fn a_walk_to_a_thing_taken_while_it_walks_is_not_done_where_the_thing_was() {
     );
 }
 
-/// Held: the first Soul has the cup in its hand, 20 m from where it took it. The second's walk to the cup is never
-/// answered done away from the body that holds it.
-#[test]
-fn a_walk_to_a_thing_in_a_hand_is_not_done_where_the_thing_was() {
-    let mut r = Run::open("held");
-    let (cup, second, ground) = (r.id("cup"), r.id("second"), r.id("ground"));
-    r.a.done("eden:walk", cup, BTreeMap::new());
-    r.a.done("eden:take", cup, BTreeMap::new());
+/// Held: the first Soul took `thing` by `take` and stands with it at the second table, more than 20 m from where it
+/// was. The second's walk to the thing is never answered done away from the body that holds it.
+fn held(name: &str, thing: &str, take: impl FnOnce(&mut Client, Id, Id)) {
+    let mut r = Run::open(name);
+    let (thing, second, ground) = (r.id(thing), r.id("second"), r.id("ground"));
+    r.a.done("eden:walk", thing, BTreeMap::new());
+    take(&mut r.a, r.me, thing);
+    assert_eq!(placed(&r.dir, thing).0, r.me, "in the body's hands");
     r.a.done("eden:walk", second, BTreeMap::new());
     let holder = last_end(&r.dir, &r.im.tree, r.me).at;
     r.b.done("eden:walk", ground, ground_point(0, 22_000));
-    let answer = r.b.act("eden:walk", Some(cup), BTreeMap::new());
+    let answer = r.b.act("eden:walk", Some(thing), BTreeMap::new());
     let end = last_end(&r.dir, &r.im.tree, r.other);
     let off = flat(end.at, holder);
-    println!("held: {answer:?}; {end:?}; {off} um from the body that holds it");
+    println!("{name}: {answer:?}; {end:?}; {off} um from the body that holds it");
     assert!(
         answer.is_err() || off < NEAR,
         "done {off} um from the body that holds the thing: {end:?}"
     );
+}
+
+/// A thing with no place of its own, in a hand.
+#[test]
+fn a_walk_to_a_thing_in_a_hand_is_not_done_where_the_thing_was() {
+    held("held", "cup", |a, _, cup| {
+        a.done("eden:take", cup, BTreeMap::new())
+    });
+}
+
+/// A thing that offers a place (a seat), in two hands: its place is taken back while it is carried (#8726), so a walk
+/// to it never goes to that place's old stand point.
+#[test]
+fn a_walk_to_a_thing_with_a_place_in_the_hands_is_not_done_where_the_thing_was() {
+    held("held-place", "chair", |a, me, chair| {
+        let thing = Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"thing".to_vec()),
+            chair.to_value(),
+        ])]);
+        a.done("eden:pick_up", me, BTreeMap::from([(1, thing)]));
+    });
 }
 
 /// The cup on the coffee table in Mimos and the projector table in the dojo, today's ids on the Mars template.
