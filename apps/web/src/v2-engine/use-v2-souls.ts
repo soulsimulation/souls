@@ -10,7 +10,8 @@ import { apiPath } from '../world-path.ts';
 import type { Souls } from '../useSouls.ts';
 import { watchCameraStream } from '../camera/stream-tap.ts'; // C08: the new camera reads the same stream (?camera=new)
 import type { V2Bridge } from './bridge.ts';
-import { handOver } from './hand-over.ts';
+import { followsConnection, PlayDelay } from '../play-delay.ts';
+import { framesAt, handOver } from './hand-over.ts';
 import { StreamLife, streamNotice } from './stream-health.ts';
 import { EdgeLog, setKindFields, WorldState, type LayerLike } from './world-state.ts';
 import { CreatorKinds, setHeldKinds } from './creator-kinds.ts';
@@ -21,8 +22,7 @@ import { oldViews } from './source/scene-offer.ts';
 import { KIND_BOUNDS, KIND_LOOKS_URL, KIND_PLANS, KIND_STATE_URL } from './source/kind-bounds.ts';
 import { setKindEntries } from './kind-entries.ts';
 import {setCarryPage,setNativeBodyEntities} from './carry-page.ts';
-import { bundledEntries, CarriedParts, HAND_AHEAD } from './take-parts.ts';
-import { TICK_US } from './takes.ts';
+import { bundledEntries, CarriedParts } from './take-parts.ts';
 import { setAssetSource } from '../gen-mesh/gltf-assets.ts';
 import { historyBase, setV2History, V2History } from './history.ts';
 import { streamReadUrl } from './stream-cdn.ts';
@@ -97,12 +97,13 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const modules = Promise.all([import('./bridge.ts'), import('./reader.ts')]); modules.catch(() => {});
       const early = takeEarlyScene();
       const scene = !oldViews() ? null : await (early ?? fetch(apiPath('/v1/scene')).then((r) => (r.ok ? r.json() : null)).catch(() => null)) as { renderSceneRef?: { rulesVersion?: string } } | null;
-      const [{ V2Bridge }, { makeReader, makeHistoryReader }] = await modules;
+      const [{ V2Bridge, PLAY_DELAY }, { makeReader, makeHistoryReader }] = await modules;
       if (stopped) return;
       // `hour=HH:MM`, as on the v2 page: the light of the picture only, the world's clock unchanged
       const hour = /^([01]\d|2[0-3]):[0-5]\d$/.exec(new URLSearchParams(location.search).get('hour') ?? '')?.[0];
       const frame = { rulesVersion: scene?.renderSceneRef?.rulesVersion ?? 'souls-v2/1', ...(scene?.renderSceneRef ? { renderSceneRef: scene.renderSceneRef } : {}) };
       const made = bridge = new V2Bridge(frame, hour);
+      if (followsConnection(location.search)) made.view.follow = new PlayDelay(PLAY_DELAY); // #8093
       made.onTakes = () => handOver(made, st, setNativeBodyEntities); // #8088: before start, a reader started early has parts in hand
       // K4: a thing on a course (a balloon) and its riders move where its course has them: the reader's worker posts the
       // places with each part (course-samples.ts), so the page never loads the replica itself
@@ -173,9 +174,9 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
         // a new part, a still world's pointer moving its time on (B2-3) or a catch-up's word (#4684): the stream alive
         life.see(v, performance.now());
         if (paused && life.lastPartAt !== null) life.lastPartAt = performance.now();
-        // K1, K5: the moving frames where the page draws now (the newest chunk's end, less the play delay, and the time
-        // since): the creator's kinds and the world's own things both move with them
-        const moving = parts.frames((v.takes.serverTick - v.takes.playDelay) * TICK_US + (performance.now() - v.takes.receivedAt) * 1000, HAND_AHEAD);
+        // K1, K5: the moving frames where the page draws now (hand-over.ts framesAt): the creator's kinds and the world's
+        // own things both move with them
+        const when = framesAt(v.takes, performance.now()), moving = parts.frames(when.at, when.ahead);
         world.frames(moving);
         const diff = world.next((window as unknown as { __soulsEntity?: { layer?: LayerLike } }).__soulsEntity?.layer, Date.now());
         // what the Souls said aloud (take-speech.ts; the speech layer and dialogue dock read it as public) and the world
