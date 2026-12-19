@@ -76,7 +76,7 @@ export type V2View = {
   /** The last frames (node ids) a sample could not be placed in, and the slot it named, newest last: for checks. */
   unplacedFrames: string[];
   /** `playDelay`: the ticks the page plays behind serverTick (LiveWorld's live delay for this source, B3-4). */
-  takes: { serverTick: number; chunks: RecordedChunk[]; receivedAt: number; playDelay: number; follow?: PlayDelay };
+  takes: { serverTick: number; chunks: RecordedChunk[]; receivedAt: number; playDelay: number; follow?: PlayDelay; quiet?: boolean };
   /** #8093, counted, never sent: the delay this viewer's page plays at now, and how often it has changed. */
   follow?: PlayDelay;
   souls: Map<string, V2Soul>;
@@ -299,7 +299,7 @@ export class V2Bridge {
       // and things are drawn where they are, not when something next moves
       if (this.liveFrom === null) { if (!this.nodes.size) return; this.liveFrom = (chunkEnd(q - BEHIND_US, this.chunk) - this.chunk) * TICK_US; }
       this.view.newestTo = q;
-      this.publish();
+      this.publish(true);
       return;
     }
     if (m.t === 'snapshot') { delete this.view.catching; delete this.view.outOfStep; this.nodesChanged(m.s.nodes, m.s.removed, this.view.newestTo ?? 0); this.standingChanged(m.s.nodes, this.view.newestTo ?? 0); this.publish(); return; }
@@ -855,8 +855,9 @@ export class V2Bridge {
     return out;
   }
 
-  /** Rebuilds the chunks the parts now cover in full; a chunk once whole is kept as it is. */
-  private publish(): void {
+  /** Rebuilds the chunks the parts now cover in full; a chunk once whole is kept as it is. `quiet`: a still world's pointer
+   *  moved its time on, not a part (#8093). */
+  private publish(quiet = false): void {
     const to = this.view.newestTo;
     if (to === null) return;
     // A body's samples come at its turns and steps, not every tick: a chunk is made once the world is BEHIND_US past its
@@ -922,7 +923,7 @@ export class V2Bridge {
       // the newest climb before the cut still says which holds a body standing at the top holds
       if (t.holdClimbs) { let c = 0; while (c + 1 < t.holdClimbs.length && t.holdClimbs[c + 1].start < cut) c++; if (c) t.holdClimbs.splice(0, c); }
     }
-    this.take({ serverTick: end, chunks: [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick), receivedAt: performance.now(), playDelay: PLAY_DELAY, ...(this.view.follow ? { follow: this.view.follow } : {}) });
+    this.take({ serverTick: end, chunks: [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick), receivedAt: performance.now(), playDelay: PLAY_DELAY, ...(this.view.follow ? { follow: this.view.follow } : {}), ...(quiet ? { quiet } : {}) });
   }
 
   private take(takes: V2View['takes']): void { this.view.takes = takes; this.onTakes?.(takes); }

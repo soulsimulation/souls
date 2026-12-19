@@ -5,7 +5,8 @@ import type { LiveClock } from './live-clock.ts';
 import type { PlayDelay } from './play-delay.ts';
 
 /** What the rule reads of a source's takes (WorldGeometry.ts `LiveTakes`). `receivedAt` is performance.now(). */
-export type TargetTakes = { serverTick: number; receivedAt: number; playDelay?: number; follow?: PlayDelay };
+/** `quiet`: the newest chunk was completed by a still world's pointer, not by a part. */
+export type TargetTakes = { serverTick: number; receivedAt: number; playDelay?: number; follow?: PlayDelay; quiet?: boolean };
 
 /** Live playback sits this many ticks behind the server, so the next chunk has arrived before it is needed; a source
  *  with shorter chunks says how far (`playDelay`, the v2 bridge's, B3-4), or (#8093) has it follow the viewer's own
@@ -29,6 +30,6 @@ export function stepLive(clock: LiveClock, realS: number, t: TargetTakes | null,
   // frame is caught up at most MAX_RATE fast, never skipped; only far off (a hidden tab) is it one cut
   if (clock.tick === null) t?.follow?.start(now);
   const tick = clock.step(realS, target, tps, chunks.length ? chunks[0].fromTick : null, newest);
-  if (t?.follow) t.follow.frame(now, tick, newest, t.receivedAt);
+  if (t?.follow) t.follow.frame(now, tick, newest, t.receivedAt, t.quiet);
   return { tick, target, newest };
 }

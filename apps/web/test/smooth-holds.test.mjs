@@ -28,13 +28,41 @@ test('#8093 a page that follows its connection: fewer freezes on a poor line, no
   assert.ok(edge.delay < 13, `${edge.delay} ticks on average`);
 });
 
-test('#8093 the picture is slowed for a moment at most: below 0.9 of its rate 3 % of the time or less on every line, never below 0.75, and on a good line as at 12 ticks', () => {
+test('#8093 the picture never plays below 0.9 of its rate, on any line, and on a good line as at 12 ticks', () => {
   for (const [name, line] of [...Object.entries(TRACES), ['asked', askedDirectly]]) {
     const m = measure(line(), { runs: 4 });
-    assert.ok(m.slowShare <= 0.03 && m.slowest >= 0.75, `${name}: ${(m.slowShare * 100).toFixed(2)} % of the time, ${m.slowest.toFixed(3)} at the lowest`);
+    assert.ok(m.slowest >= 0.9 && m.slowShare === 0, `${name}: ${m.slowest.toFixed(3)} at the lowest`);
     if (!['on-time', 'lab', 'jitter', 'asked'].includes(name)) continue;
     const fixed = measure(line(), { runs: 4, delay: 12 });
-    for (const k of ['slowest', 'fastest', 'latencyMs', 'freezesPer10s', 'slowShare']) assert.equal(m[k], fixed[k], `${name}: ${k}`);
+    for (const k of ['slowest', 'fastest', 'latencyMs', 'freezesPer10s', 'handsLateMs']) assert.equal(m[k], fixed[k], `${name}: ${k}`);
+  }
+});
+
+test('#8093 a thing taken or put down by hand changes as the picture reaches it, also while the delay is raised', () => {
+  for (const name of ['poor', 'stall', 'edge']) {
+    const m = measure(TRACES[name](), { runs: 8 });
+    assert.equal(m.handsLateShare, 0, `${name}: ${(m.handsLateShare * 100).toFixed(1)} % late, by ${m.handsLateMs.toFixed(0)} ms at most`);
+  }
+  assert.ok(measure(TRACES.poor(), { runs: 2 }).longestDelay >= 14, 'the delay was raised');
+});
+
+test('#8093 a world that stands still raises no delay: pauses of 1, 15 and 120 s on a steady line', () => {
+  // a part each half second, in hand 150 ms after it ends. Once the world is still the page reads its pointer each 1.3 s, as
+  // the real worker does (#8096): that says up to when nothing moved, and the first parts after the pause come with the next
+  const HALF = 500, READ = 1300, parts = [];
+  let n = 0, from = 0, read = 0;
+  const part = (end, t) => { parts.push({ t, n: n++, from: (end - HALF) * 1000, to: end * 1000 }); from = end; };
+  for (const [stops, goesOn] of [[40_000, 41_000], [80_000, 95_000], [140_000, 260_000], [400_000, 400_000]]) {
+    for (let end = from + HALF; end <= stops; end += HALF) part(end, Math.max(end + 150, read));
+    for (read = stops + 150 + READ; read - 150 < goesOn + HALF; read += READ) {
+      const to = Math.min(goesOn, Math.floor((read - 150) / HALF) * HALF);
+      if (to > from) { parts.push({ t: read, n: null, from: from * 1000, to: to * 1000 }); from = to; }
+    }
+    from = goesOn;
+  }
+  for (const frameAt of [0, 5, 11]) {
+    const follow = new PlayDelay(12), frames = play(arrivalsOf({ parts }), { follow, frameAt });
+    assert.equal(follow.changes, 0, `${follow.changes} changes, up to ${Math.max(...frames.map((f) => f.delay))} ticks`);
   }
 });
 
@@ -53,9 +81,13 @@ test('#8093 what a crew carries stays with its carriers: a change of the delay t
 });
 
 test('a held frame is one the walker stands still in, and no other is', () => {
-  const frames = play(arrivalsOf(TRACES.edge()), { walker: true }).slice(600), firsts = new Set(holdsOf(frames).map(([i]) => i));
-  // the first frame of a hold still moves, up to the end of the data
-  for (let i = 1; i < frames.length; i++) if (!firsts.has(i)) assert.equal(Math.abs(frames[i].x - frames[i - 1].x) < 1.4 * FRAME / 1000 / 100, frames[i].held, `frame ${i}`);
+  // `poor`, at a raised delay: the clock is ahead of its target at times, and stands at the newest chunk's end all the same
+  for (const name of ['edge', 'poor']) {
+    const frames = play(arrivalsOf(TRACES[name]()), { walker: true }).slice(600), firsts = new Set(holdsOf(frames).map(([i]) => i));
+    if (name === 'poor') assert.ok(frames.some((f) => f.held && f.apart < 0), 'the clock was ahead of its target at a hold');
+    // the first frame of a hold still moves, up to the end of the data
+    for (let i = 1; i < frames.length; i++) if (!firsts.has(i)) assert.equal(Math.abs(frames[i].x - frames[i - 1].x) < 1.4 * FRAME / 1000 / 100, frames[i].held, `${name}: frame ${i}`);
+  }
 });
 
 test('a recorded trace is read as it was written, and a still world\'s lines move its time on', () => {

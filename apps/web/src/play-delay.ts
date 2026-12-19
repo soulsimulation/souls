@@ -58,21 +58,24 @@ export class PlayDelay {
   /** The newest chunk's end at the last frame (ticks), when the playhead reaches it or reached it (ms), and that frame's time. */
   private newest: number | null = null;
   private dry = Infinity;
+  private quiet = false;
   private last = -Infinity;
   constructor(base: number) { this.base = this.ticks = this.want = base; }
 
   /** The page plays live from `now` (ms), for the first time or again: what came before says nothing of what comes. */
   start(now: number): void { this.want = this.ticks; this.since = now + SETTLE_MS; this.least = Infinity; this.newest = null; this.last = now; this.froze = []; }
 
-  /** One drawn frame at `now` (ms): the clock drew `tick`, the newest chunk, come at `receivedAt`,
-   *  ends at `newest`. */
-  frame(now: number, tick: number, newest: number | null, receivedAt: number): void {
+  /** One drawn frame at `now` (ms): the clock drew `tick`, the newest chunk, come at `receivedAt`, ends at `newest`. `quiet`:
+   *  a still world's pointer completed it. That comes when the pointer is read, about once a second, and says nothing of how
+   *  late parts are; nor does the first part after it, which finds the picture waiting at that chunk's end. */
+  frame(now: number, tick: number, newest: number | null, receivedAt: number, quiet = false): void {
     const gap = now - this.last;
     if (gap > AWAY_MS) this.start(now);
     if (newest !== null && newest !== this.newest) {
       // after a frame that long the page was busy, and a chunk's time is the page's own lateness, not the connection's
-      if (this.newest !== null && gap <= LONG_FRAME_MS) this.arrived(receivedAt, (this.dry - receivedAt) / 1000);
+      if (this.newest !== null && !quiet && !this.quiet && gap <= LONG_FRAME_MS) this.arrived(receivedAt, (this.dry - receivedAt) / 1000);
       this.newest = newest;
+      this.quiet = quiet;
       this.dry = Infinity;
     }
     if (newest !== null && (tick < newest || this.dry === Infinity)) this.dry = now + (newest - tick) * TICK * 1000;

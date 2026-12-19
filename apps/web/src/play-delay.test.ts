@@ -17,7 +17,7 @@ function run(seconds: number, late: (end: number) => number, poke?: (d: PlayDela
     const was = d.ticks, f = stepLive(clock, (now - last) / 1000, takes, [{ fromTick: 0, toTick: end / 50 }], 20, now);
     last = now;
     if (d.ticks !== was) said.push({ at: now, ticks: d.ticks });
-    if (f.tick >= f.newest! && f.target > f.newest!) held++; else if (now > 10_000) rates.push(clock.rate);
+    if (f.tick >= f.newest!) held++; else if (now > 10_000) rates.push(clock.rate);
   }
   return { d, said, held, slowest: Math.min(...rates), steps: said.map((x, i) => x.ticks - (said[i - 1]?.ticks ?? BASE)) };
 }
