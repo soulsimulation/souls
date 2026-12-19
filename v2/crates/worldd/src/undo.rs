@@ -160,3 +160,6 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
         maps,
     })
 }
+
+#[cfg(test)]
+mod tests;

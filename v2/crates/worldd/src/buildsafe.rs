@@ -1047,6 +1047,19 @@ impl PreparedMaps {
         Self::prepare_rebuilt(copy, part, source, movers, kept)
     }
 
+    /// The same preparation for an undo's or a redo's part, whose guard on the checker's town built the ground `kept`
+    /// (#8714): installed when it is for this part on this basis ([`sim::edit::PlannedMap::reuse`]), else built here.
+    pub fn prepare_undo(
+        copy: &Replica,
+        part: Arc<Part>,
+        kept: Option<sim::edit::PlannedMap>,
+        source: &MapBasis,
+        movers: &[sim::controller::BuildBasis],
+    ) -> Result<Self, replica::edit::Refused> {
+        let kept = kept.and_then(|k| k.reuse(&part, source.ground, &source.stamp, &source.basis));
+        Self::prepare_rebuilt(copy, part, source, movers, kept)
+    }
+
     /// The same preparation for a part already made off the clock (a set-down's, #3604), not an edit's plan.
     pub fn prepare_part(
         copy: &Replica,
@@ -1067,8 +1080,8 @@ impl PreparedMaps {
     ) -> Result<Self, replica::edit::Refused> {
         let rebuilt = match kept {
             Some(r) => r,
-            None => Town::rebuild(
-                copy.tree().frozen(),
+            None => sim::edit::safety::cut(
+                &mut copy.tree().frozen(),
                 copy.header(),
                 source.ground,
                 &source.stamp,
@@ -1081,6 +1094,7 @@ impl PreparedMaps {
                 detail,
             })?,
         };
+        crate::measures::EDIT_CHECKS.cuts(sim::edit::safety::cuts());
         let (surfaces, rebinds) = rebuilt
             .prepare_rebind_surfaces(movers, source.ground)
             .map_err(|r| replica::edit::Refused {
@@ -1415,8 +1429,8 @@ impl TownCopy {
                 // numbered on from the town's own, as `Town::install` numbers them.
                 let header = town.doors.header.clone();
                 let installed = renumbered(&p, town.doors.next).and_then(|p| {
-                    let r = Town::rebuild(
-                        town.tree.frozen(),
+                    let r = sim::edit::safety::cut(
+                        &mut town.tree.frozen(),
                         &header,
                         town.ground,
                         &town.versions,
@@ -1447,6 +1461,7 @@ impl TownCopy {
             });
             self.built = Some((copy.version(), ground, town));
         }
+        crate::measures::EDIT_CHECKS.cuts(sim::edit::safety::cuts());
         self.built.as_mut().and_then(|(_, _, t)| t.as_mut())
     }
 }
