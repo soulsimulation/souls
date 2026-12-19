@@ -2809,12 +2809,12 @@ fn i8380_rows_that_change_nothing_write_nothing() {
         panic!("a map")
     };
     none.insert(9, Value::Bytes(vec![0; 32 * 32]));
-    let state = state_hash(w.live.tree()).expect("a hash");
     for (what, rows) in [
         ("a whole row the field holds", vec![row(2, 100)]),
         ("a cells row of no amounts", vec![Value::Map(none.clone())]),
     ] {
         let v = w.live.version();
+        let state = state_hash(w.live.tree()).expect("a hash");
         let planned = i8380_planned(
             &mut w,
             v,
