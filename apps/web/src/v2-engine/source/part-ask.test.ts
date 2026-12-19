@@ -79,8 +79,8 @@ test('a still world, or one whose newest part is 1.5 s old, is asked for nothing
     a.named(at(10), end(10) + 100 + skew);
     assert.notEqual(a.at(at(10), end(10) + 1500 + skew), null, 'still within three periods');
     assert.equal(a.at(at(10), end(10) + 1600 + skew), null);
-    assert.equal(a.at(at(10, 11 * HALF), end(10) + 200 + skew), null, 'quiet past it');
-    assert.notEqual(a.at(at(10, 10 * HALF), end(10) + 200 + skew), null, 'quiet only up to it');
+    assert.equal(a.at(at(10, 11 * HALF), end(10) + 200 + skew), null, 'quiet for all of the next half second');
+    assert.notEqual(a.at(at(10, 10 * HALF + 400_000), end(10) + 500 + skew), null, 'quiet for part of the next half second: it may still have something in it');
   }
 });
 

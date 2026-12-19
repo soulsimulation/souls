@@ -61,7 +61,8 @@ price are the owner's (C4 on #2636).
    that part's half second plus a lag it learns, and reads the pointer about once a second beside that. The 404 to an
    early ask is `no-store`: no cache may keep it, and every early ask reaches the origin. So the lag settles where
    about one ask in thirty is early, a part gets at most five asks (60, 120, 240 and 480 ms apart, each varied by a
-   fifth), and after them the page waits for the pointer. A still world gets none. A cache that does keep a 404 hides
+   fifth), and after them the page waits for the pointer. A still world, one whose pointer
+   says quiet for the whole of the next half second, gets none. A cache that does keep a 404 hides
    that part from its readers for as long: the page then stops asking ahead until it is loaded again, and counts it
    (`askFallbacks`). The words of a part got this way may not be there yet: their 404 is final only once the pointer
    names the part. `?ask=pointer` on a world's page keeps to the parts the pointer names, as the pilot's readers do.

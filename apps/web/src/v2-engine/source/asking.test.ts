@@ -64,6 +64,8 @@ type Plan = {
   seconds: number;
   /** World ms at which no part is written (a half second the world is still for). */
   still?: (end: number) => boolean;
+  /** Few Souls: the pointer says it is quiet up to 100 ms past the newest part, the world moving all the same. */
+  sparse?: boolean;
   /** Ms a part is later than usual, by when its half second ends; and its words than it (Infinity: lost, and the pointer
    *  names the part all the same). */
   late?: (end: number) => number;
@@ -100,7 +102,7 @@ async function watch(plan: Plan) {
   const pointerAt = (t: number) => {
     const there = parts.filter((p) => (p.words === Infinity ? p.at : p.words) + 3 <= t), p = there.at(-1)!, h = handoffs.get(p.gen.id);
     // the world says it is quiet up to a half second it has ended with nothing in it
-    const ended = Math.floor((t - NAMED) / PERIOD) * PERIOD, quiet = ended > p.end && plan.still?.(ended) ? ended : null;
+    const ended = Math.floor((t - NAMED) / PERIOD) * PERIOD, quiet = ended > p.end && plan.still?.(ended) ? ended : plan.sparse && t >= p.at + 100 ? p.end + 100 : null;
     return JSON.stringify({ newest: p.n, newestTo: p.end * 1000, period: PERIOD_US, anchorWorld: 0, anchorWallMs: ZERO, quietUntil: quiet === null ? null : quiet * 1000, header: 'h', baseline: p.gen.id, generation: p.gen.id,
       ...(h ? { legacyVersion: h.v, legacyNext: h.count, legacyHash: `d${h.v}`, handoffFrom: h.from.id } : {}) });
   };
@@ -205,6 +207,12 @@ test('A1: through an edge the page has each part within 250 ms of its being writ
   // counted on the page
   assert.ok(asked.view.directAsks > 100);
   assert.equal(asked.view.askFallbacks, 0);
+});
+
+test('a few Souls walking: a pointer that says quiet for a moment past the newest part stops no ask', async () => {
+  const r = await watch({ seconds: 80, sparse: true });
+  whole(r, 80);
+  assert.ok(Math.max(...gaps(r, SETTLED)) < EVEN, `two parts are ${Math.max(...gaps(r, SETTLED))} ms apart`);
 });
 
 test('?ask=pointer: nothing is asked for before the pointer names it', async () => {

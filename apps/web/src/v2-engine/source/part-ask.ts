@@ -79,8 +79,10 @@ export class PartAsk {
   /** When to ask for the part after `p`'s newest (wall ms, in the past when it is overdue); null: not by its number now. */
   at(p: AskPointer, now: number): number | null {
     if (this.off || this.stopped || this.lag === null || p.newestTo === null || !(p.period > 0)) return null;
-    // still: no part is coming, and the first after it comes by the pointer
-    if (p.quietUntil !== null && p.quietUntil > p.newestTo) { this.tries = 0; return null; }
+    // still: nothing happened in the whole of the next half second, so no part is coming for it, and the first after it
+    // comes by the pointer. Quiet for less is no stillness: with few Souls the world says so many times a second, whenever
+    // the half second it is in has nothing in it yet (worldd view_out PUBLIC_QUIET_EVERY_US), and an edge keeps that
+    if (p.quietUntil !== null && p.quietUntil >= p.newestTo + p.period) { this.tries = 0; return null; }
     if (this.tries) return this.again;
     const period = p.period / 1000;
     if (this.ended(p, now) >= MOVING * period) return null;
