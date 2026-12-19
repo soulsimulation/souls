@@ -2631,11 +2631,7 @@ mod resting_footprint {
         let top = load.as_held().unwrap().1[0] - 15_000;
         for side in [1, -1] {
             for (gap, rests) in [(2_000, 0), (-2_000, top)] {
-                let strip = square(
-                    p.x + 700_000,
-                    p.z + side * (450_000 + 25_000 + gap),
-                    50_000,
-                );
+                let strip = square(p.x + 700_000, p.z + side * (450_000 + 25_000 + gap), 50_000);
                 let fixed = Fixed::with_heights(vec![strip], vec![[0, top]]);
                 assert_eq!(rest_top(&fixed, &load, (p, crew), &[]).unwrap(), rests);
             }
