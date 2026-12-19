@@ -119,7 +119,12 @@ fn stop(y: &mut Yard, crews: &[Id]) -> Stopped {
     y._s.child.wait().unwrap();
     let holds: Vec<(Id, Hold)> = crews
         .iter()
-        .map(|c| (*c, hold(&y.w, *c).expect("SETUP: a hold before the restart")))
+        .map(|c| {
+            (
+                *c,
+                hold(&y.w, *c).expect("SETUP: a hold before the restart"),
+            )
+        })
         .collect();
     let feet = holds
         .iter()
@@ -185,9 +190,7 @@ fn compare(y: &Yard, s: &Stopped, what: &str) -> Vec<String> {
         let place = where_is(&y.w, before.part);
         let crews = crews_on(&y.w, before.part).0;
         let joints = joints_at(&y.w, before.part);
-        println!(
-            "K7773 {what}: hold {k} part {place:?}, {crews} crew(s) on it, {joints} joint(s)"
-        );
+        println!("K7773 {what}: hold {k} part {place:?}, {crews} crew(s) on it, {joints} joint(s)");
         if before.place.0 != Some(*crew) && place.0 == before.place.0 && crews == 0 && joints == 0 {
             wrong.push(format!(
                 "hold {k}'s part stands in its place held by nobody and joined to nothing"

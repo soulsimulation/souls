@@ -539,6 +539,71 @@ fn a3_6940_a_walk_to_where_a_holder_stands_takes_another_place() {
     );
 }
 
+/// #7773, the read of cut 2f: [`a3_6940_a_walk_to_where_a_holder_stands_takes_another_place`] with a holder whose claim
+/// does not run, as a crew restored after a restart without its claims: the world's contacts say it holds
+/// ([`sim::host::Runner::holders`]), so it keeps the same room.
+#[test]
+fn i7773_a_walk_to_where_a_holder_with_no_claim_stands_takes_another_place() {
+    let (town, ground) = town();
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let held_at = Vec3::new(at1().x + 3_000_000, 0, at1().z);
+    let p1 = town.surfaces[&ground]
+        .place(w1(), frame, at1(), Quat::IDENTITY)
+        .expect("on the ground");
+    let ph = town.surfaces[&ground]
+        .place(still(), frame, held_at, Quat::IDENTITY)
+        .expect("on the ground");
+    let mut b = Bodies::new(town, 50_000).expect("the bodies");
+    b.add_body(humanoid(), p1).expect("a body");
+    b.add_body(humanoid(), ph).expect("a body");
+    b.runner.crews(BTreeSet::from([still()]));
+    b.runner.holders(BTreeSet::from([still()]));
+    assert!(
+        b.runner
+            .controller
+            .claims(still())
+            .is_some_and(|k| k.running().is_empty()),
+        "no claim of the holder's runs"
+    );
+    let (mut ended, mut entries) = (Vec::new(), Vec::new());
+    send(&mut b, w1(), id(6940), held_at);
+    let mut moved = 0;
+    for _ in 0..400 {
+        tick(&mut b, &mut ended, &mut entries);
+        moved = moved.max(gap_of(place(&b, still()), held_at));
+        if ended.iter().any(|(i, _)| *i == id(6940)) {
+            break;
+        }
+    }
+    let end = place(&b, w1());
+    let aside = entries
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|v| v.name.as_str() == "souls:step-aside")
+        .count();
+    println!(
+        "i7773: the walk ended {ended:?} at {} us, {} um from the holder; the holder moved {moved} um; step asides \
+         {aside}",
+        b.runner.now,
+        gap_of(end, held_at)
+    );
+    assert_eq!(moved, 0, "the holder never moves");
+    assert_eq!(aside, 0, "nobody is stepped aside");
+    assert_eq!(
+        ended,
+        vec![(id(6940), Ok(()))],
+        "the walk ends done, at another place"
+    );
+    assert!(
+        gap_of(end, held_at) >= APART,
+        "it stands clear of the holder: {} um",
+        gap_of(end, held_at)
+    );
+}
+
 /// #6940's co-member scene, not a rack: the ringed walker's walk is stalled behind the still body in the gap, its only
 /// way ([`stalled`]). The two are members of one started activity, both in its crew, and the still body then takes a
 /// hold with one hand. With `shares`, the two hold each other ([`sim::host::Runner::holding_each_other`]). The world
