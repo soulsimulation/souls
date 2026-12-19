@@ -3186,6 +3186,11 @@ impl Engine {
                 || c.body(h.body).is_none_or(|p| p.linear != Vec3::ZERO)
                 || c.input(h.body).is_none_or(|v| v.velocity != Vec3::ZERO)
         }) {
+            for h in hands.iter() {
+                eprintln!("DIAG {now} not still: {} busy {} asking {} moving {} linear {:?} input {:?}", show(h.body),
+                    busy(crew, h.body), b.asking(h.body), b.moving(h.body).is_some(),
+                    c.body(h.body).map(|p| p.linear), c.input(h.body).map(|v| v.velocity));
+            }
             // #8717: the crew holds its part, its leader's walk is over, and a carrier is still on its way to its
             // place by the part. Past [`SETTLING_SAID`] the build says so, the reason alone. The carrier goes on all
             // the same: saying is not giving up. Whenever that is not so, nothing is kept of it.
@@ -3290,6 +3295,7 @@ impl Engine {
             asm.unstate(crew);
             let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
             let Err(r) = act(self, Verb::Put, put) else {
+                eprintln!("DIAG {now} put answered Ok");
                 if let Some(asm) = self.asm.as_mut() {
                     asm.unstalled(crew);
                 }
@@ -3317,7 +3323,10 @@ impl Engine {
                 Some(crate::assembly::STALLED_AT_REST),
             ));
             if asm.stalls(crew, now, cause, off, skills::route::AT_SPOT) {
-                act(self, Verb::SetDown, BTreeMap::new())?;
+                let down = act(self, Verb::SetDown, BTreeMap::new());
+                eprintln!("DIAG {now} set-down asked: {down:?}, lowering {:?}, front {front:?} back {back:?}",
+                    self.carries.get(&crew).map(|k| k.lowering()));
+                down?;
                 // Taken is not yet going down: where the part would rest is judged off the clock first, and a member's
                 // join is no open request, so nothing runs that set-down again but this pass, which asks it again.
                 if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {

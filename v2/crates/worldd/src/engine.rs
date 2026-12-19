@@ -7959,6 +7959,7 @@ impl Engine {
             }
         };
         let probes = self.probes.entry(activity).or_default();
+        eprintln!("DIAG {now} judge: rest {rest:?}, kept {probes:?}");
         probes.retain(|p| {
             p.answer
                 .as_ref()
@@ -8070,6 +8071,7 @@ impl Engine {
         answer: Option<Result<(), Vec<replica::edit::Unsafe>>>,
         now: Micros,
     ) {
+        eprintln!("DIAG {now} probe answered {:?}", answer.as_ref().map(|a| a.is_ok()));
         if let Some(probes) = self.probes.get_mut(&r.activity) {
             match answer {
                 Some(a) => {
