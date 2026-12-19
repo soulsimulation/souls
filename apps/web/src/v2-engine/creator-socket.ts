@@ -50,11 +50,18 @@ const EXPIRY = 9223372036854775807n;
 /** G4's undo parameter (`replica::edit::wire`): `{5: 1}` undoes the newest edit, `{5: 2}` redoes. */
 const UNDO = 5;
 /** #8862: `{8: first}` asks for the kept edits; a world before it refuses the bytes unread, under no sequence. */
-const KEPT = 8, UNREAD = 'edit-not-a-batch';
+const KEPT = 8, UNREAD = 'intent.edit-not-a-batch';
 /** The most pages of kept edits one read of the list asks for (64 each). */
 const KEPT_PAGES = 16;
-/** How long an undo's note waits to be told what it took back: the undo itself is done by then. */
+/** How long one question for the kept edits waits: the list and an undo's note go on without the answer. */
 const TOLD_WITHIN_MS = 3_000;
+/** One page of the kept edits, or null: a world that does not tell them, or none told in time. */
+async function keptPage(s: CreatorSession, before: number): Promise<Extract<Frame, { t: 'kept' }> | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((ok) => { timer = setTimeout(() => ok(null), TOLD_WITHIN_MS); });
+  const a = await Promise.race([s.edit({ kept: before }).catch(() => null), late]).finally(() => clearTimeout(timer));
+  return a?.t === 'kept' ? a : null;
+}
 export const ZERO: Version = [new Uint8Array(16), [new Uint8Array(16), 0], 0, 0];
 
 const bytes = (h: string) => Uint8Array.from(h.match(/../g) ?? [], (x) => parseInt(x, 16));
@@ -402,10 +409,7 @@ export class V2Creator {
   async undo(which: 'undo' | 'redo'): Promise<string> {
     const s = await this.open(), f = await s.edit({ undo: which }), done = which === 'undo' ? 'Undid the newest edit.' : 'Redid the newest undone edit.';
     if (f.t !== 'receipt') throw new Error(f.t === 'refused' ? refusalText(f.reason) : 'The world did not answer.');
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<null>((ok) => { timer = setTimeout(() => ok(null), TOLD_WITHIN_MS); });
-    const a = await Promise.race([s.edit({ kept: 0 }).catch(() => null), late]).finally(() => clearTimeout(timer));
-    const e = a?.t === 'kept' ? turnedBy(a.edits, which, sequenceOf(f.version)) : null;
+    const a = await keptPage(s, 0), e = a ? turnedBy(a.edits, which, sequenceOf(f.version)) : null;
     return e ? turnedNote(e, which, buildNodes()) : done;
   }
 
@@ -414,8 +418,8 @@ export class V2Creator {
   async kept(from: number): Promise<KeptEdit[] | null> {
     const s = await this.open(), out: KeptEdit[] = [];
     for (let page = 0, before = 0; page < KEPT_PAGES; page++) {
-      const a = await s.edit({ kept: before });
-      if (a.t !== 'kept') { if (page) break; return null; }
+      const a = await keptPage(s, before);
+      if (!a) { if (page) break; return null; }
       out.push(...a.edits);
       const last = a.edits.at(-1);
       if (!a.older || !last || last.at < from) break;
