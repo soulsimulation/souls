@@ -546,19 +546,33 @@ fn each_event_of_a_part_is_judged_as_the_world_stands_at_it() {
     }
     // In and gone within one part, and out and gone.
     for (to, seen) in [((chest, None), false), ((ground, None), true)] {
-        let cup = l.make("souls:cup", if seen { chest } else { ground }, everyone, world);
+        let cup = l.make(
+            "souls:cup",
+            if seen { chest } else { ground },
+            everyone,
+            world,
+        );
         let t = l.id();
         l.part(vec![
             (cup, ada, everyone, leave(t, cup, to), None),
             (to.0, ada, everyone, arrive(t), None),
-            entry(cup, ada, "souls:removed", vec![Change::Remove { node: cup }]),
+            entry(
+                cup,
+                ada,
+                "souls:removed",
+                vec![Change::Remove { node: cup }],
+            ),
         ]);
         shown.extend(seen.then_some(("souls:removed", cup, ada)));
     }
     // On its way over the end of a part, with what it holds: into the chest, back to where it was in there, and out.
     let bag = l.make("souls:cup", ground, everyone, world);
     let coin = l.make("souls:cup", bag, everyone, world);
-    for (to, lands, seen) in [(chest, true, false), (ground, false, false), (ground, true, true)] {
+    for (to, lands, seen) in [
+        (chest, true, false),
+        (ground, false, false),
+        (ground, true, true),
+    ] {
         let t = l.id();
         l.part(vec![(bag, ada, everyone, leave(t, bag, (to, None)), None)]);
         let (writer, ends) = if lands {

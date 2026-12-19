@@ -276,13 +276,14 @@ impl Places<'_> {
                 self.land(*transfer, true);
                 carried.iter().for_each(|c| self.make(&c.change));
             }
-            Body::Transfer(TransferRec::Return { transfer, .. }) => match self.flights.get(transfer)
-            {
-                Some((node, Some(was))) => {
-                    self.moved.insert(*node, *was);
+            Body::Transfer(TransferRec::Return { transfer, .. }) => {
+                match self.flights.get(transfer) {
+                    Some((node, Some(was))) => {
+                        self.moved.insert(*node, *was);
+                    }
+                    _ => self.land(*transfer, false),
                 }
-                _ => self.land(*transfer, false),
-            },
+            }
             _ => {}
         }
     }
