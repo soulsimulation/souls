@@ -125,6 +125,8 @@ fn kinds() -> Vec<(&'static str, String)> {
         "test:sorter",
         "test:tag",
         "test:locker",
+        "test:cup_rail",
+        "test:tray",
     ]
     .iter()
     .enumerate()
@@ -320,6 +322,13 @@ fn tree_rules() -> TreeRules {
         hands,
         fields: Default::default(),
     };
+    let only = |slots: &[&[&str]]| Kind {
+        slots: (1..)
+            .zip(slots)
+            .map(|(s, l)| (s, l.iter().map(|k| (*k).to_owned()).collect()))
+            .collect(),
+        ..k("thing", &[], &[], None)
+    };
     TreeRules {
         kinds: BTreeMap::from([
             (
@@ -373,6 +382,9 @@ fn tree_rules() -> TreeRules {
             (fullname("test:sorter"), k("thing", &[], &[], None)),
             (fullname("test:tag"), k("thing", &[], &[], Some(1))),
             (fullname("test:locker"), k("thing", &[], &[1], None)),
+            // Places that take some kinds alone: no tag on the rail, and one in a tray's second place.
+            (fullname("test:cup_rail"), only(&[&["test:cup"]])),
+            (fullname("test:tray"), only(&[&["test:cup"], &["test:tag"]])),
             (
                 fullname(WHEEL),
                 Kind {

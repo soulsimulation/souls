@@ -709,12 +709,14 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   A `slot` argument the act leaves out whose selector is `free_slots` `in` `this` and that no body takes (a rack's
   stand) is bound after the things: the free slot its selector ranks, by the slot's own point; none free is
   `place.none-free`. A thing so chosen that the form puts into such a place with no take first (a bicycle wheeled in)
-  must be held or within reach, else `out-of-reach` by its name, before any walk (#7196).
+  must be held or within reach, else `out-of-reach` by its name, before any walk (#7196). A slot whose kinds do not
+  take the thing the form puts there is passed over; when none of them takes it, `child-not-admitted` (#8745).
   One whose selector is `free_slots` `in` `here` or `parent` and that no body takes (a board's patch a held sheet is
   mounted in) is bound after the things too: of the things its selector ranks, none private to someone else, carried
-  by a body or inside a closed container the Soul may not see in, the first with a free place, and that thing's free slot nearest the anchor; two things that rank the same go to the one whose
-  stand point is nearer the body, else `arg-ambiguous`; none free is `thing.none-selected`. What is put there is
-  checked as for a place the caller names (#8745).
+  by a body or inside a closed container the Soul may not see in, the first with a free place whose kinds take the
+  thing, and that thing's such slot nearest the anchor; two things that rank the same go to the one whose stand point
+  is nearer the body, else `arg-ambiguous`; none is `thing.none-selected`, whose words say whether the places that take
+  it are taken or none takes it. What is put there is checked again as for a place the caller names (#8745).
   Anywhere a point, slot or value is expected, `{"arg": <name>}` uses an argument. Two more types are a **choice from
   the form's own closed list**, `of`: `field` (two or more of this kind's state fields, of one type) and `value` (two
   or more values). A `set` or a `state` need may name a field argument as its `field`, and a value argument as its

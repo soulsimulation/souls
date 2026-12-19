@@ -12,10 +12,13 @@ const SORTER: &str = "test:sorter";
 const TAG: &str = "test:tag";
 /// A closed container, whose one shelf nobody but its owner sees, and nobody owns.
 const LOCKER: &str = "test:locker";
+/// A rail whose one place takes cups alone, and a tray whose first place takes cups and whose second takes tags.
+const RAIL: &str = "test:cup_rail";
+const TRAY: &str = "test:tray";
 
 /// The made-up rail of two hooks with a body's place beside them, the table near it that sorts a held tag onto a hook
 /// or onto a locker's shelf, the tag and the locker.
-fn made_up() -> [(&'static str, Json); 4] {
+fn made_up() -> [(&'static str, Json); 6] {
     let select = r#""select": { "of": "free_slots", "kind": "test:pegs", "in": "parent", "anchor": "me",
         "order": "nearest", "rank": 1 }"#;
     let sort = |take: &str| {
@@ -31,13 +34,37 @@ fn made_up() -> [(&'static str, Json); 4] {
     };
     let sorter = format!(
         r#"{{ "format": "souls-entry/1", "kind": "test:sorter", "owner": "thing",
-      "forms": {{ "sort": {}, "sort_unsaid": {}, "sort_away": {} }} }}"#,
+      "forms": {{ "sort": {}, "sort_unsaid": {}, "sort_away": {},
+        "sort_out": {} }} }}"#,
         sort(&format!(r#""type": "slot", {select}"#)),
         sort(r#""type": "slot""#),
         sort(
             r#""type": "slot", "select": { "of": "free_slots", "kind": "test:locker", "in": "here", "anchor": "me",
         "order": "nearest", "rank": 1 }"#
         ),
+        sort(
+            r#""type": "slot", "select": { "of": "free_slots", "kind": ["test:cup_rail", "test:tray"], "in": "here",
+        "anchor": "me", "order": "nearest", "rank": 1 }"#
+        ),
+    );
+    // The rail's and the tray's own act, over their own places (`in` `this`).
+    let stow = sort(
+        r#""type": "slot", "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest",
+        "rank": 1 }"#,
+    );
+    let front = r#""points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
+      "geometry": { "bounds_mm": [1000, 900, 400] }"#;
+    let rail = format!(
+        r#"{{ "format": "souls-entry/1", "kind": "test:cup_rail", "owner": "thing", {front},
+      "slots": {{ "peg": {{ "admits": "thing", "kinds": ["test:cup"], "most": 1, "at_mm": [0, 800, 0],
+        "stand": "front" }} }}, "forms": {{ "stow": {stow} }} }}"#
+    );
+    let tray = format!(
+        r#"{{ "format": "souls-entry/1", "kind": "test:tray", "owner": "thing", {front},
+      "slots": {{ "cups": {{ "admits": "thing", "kinds": ["test:cup"], "most": 1, "at_mm": [300, 800, 0],
+          "stand": "front" }},
+        "tags": {{ "admits": "thing", "kinds": ["test:tag"], "most": 1, "at_mm": [-300, 800, 0],
+          "stand": "front" }} }}, "forms": {{ "stow": {stow} }} }}"#
     );
     [
         (
@@ -71,6 +98,8 @@ fn made_up() -> [(&'static str, Json); 4] {
             .unwrap(),
         ),
         (SORTER, parse(&sorter).unwrap()),
+        (RAIL, parse(&rail).unwrap()),
+        (TRAY, parse(&tray).unwrap()),
         (
             TAG,
             parse(
@@ -636,5 +665,108 @@ fn i8745_a_thing_somebody_uses_still_takes_what_is_put_on_it() {
         assert_eq!(parent(&w.now(), tags()[0]), (Some(pegs()), Some(1)));
         assert_eq!(parent(&w.now(), w2()), (Some(pegs()), Some(3)));
         w.run.stop();
+    }
+}
+
+/// A place whose kinds do not take the thing is passed over: the put would refuse it (`child-not-admitted`) and, asked
+/// again, be given it again for ever. The nearer place of one tray takes cups alone; the rail, nearer still, has no
+/// other. Left out, the tag goes into the tray's second place. With nothing that takes it, and with the one place that
+/// does taken, the refusal says which of the two it is, and the tag stays in the hand. Each world reads back from its
+/// log by its hash.
+#[test]
+fn i8745_a_place_that_does_not_take_the_thing_is_passed_over() {
+    use replica::hash::state_hash;
+    let (rail, tray) = (id(160), id(161));
+    let near_rail = || create(rail, RAIL, ground(), spot(-2_500_000, 3_500_000));
+    let far_tray = || create(tray, TRAY, ground(), spot(-2_500_000, 6_000_000));
+    let tag = tags()[0];
+    let shown = replica::world_model::show;
+    let taken = [(id(162), TAG, tray, 2)];
+    let sought = |what: &str, next: &str| {
+        (
+            "thing.none-selected",
+            format!(
+                "hook: no test:cup_rail or test:tray with a place {what} {} within 20 m; next: {next}",
+                shown(tag)
+            ),
+        )
+    };
+    let none_takes = "put it somewhere else, or ask with a thing one of them takes";
+    type Case<'a> = (
+        &'a str,
+        Vec<(Id, Change)>,
+        &'a [(Id, &'a str, Id, u64)],
+        Result<(), (&'a str, String)>,
+    );
+    let cases: [Case; 7] = [
+        ("sort_out", vec![far_tray()], &[], Ok(())),
+        ("sort_out", vec![near_rail(), far_tray()], &[], Ok(())),
+        (
+            "sort_out",
+            vec![near_rail()],
+            &[],
+            Err(sought("open to you that takes", none_takes)),
+        ),
+        (
+            "sort_out",
+            vec![near_rail(), far_tray()],
+            &taken,
+            Err(sought(
+                "free to you that takes",
+                "empty a place that takes it, or stand within 20 m of one with a free place",
+            )),
+        ),
+        ("stow", vec![far_tray()], &[], Ok(())),
+        (
+            "stow",
+            vec![near_rail()],
+            &[],
+            Err((
+                "child-not-admitted",
+                format!(
+                    "hook: no place of {} takes {}; next: {none_takes}",
+                    shown(rail),
+                    shown(tag)
+                ),
+            )),
+        ),
+        (
+            "stow",
+            vec![far_tray()],
+            &taken,
+            Err((
+                "place.none-free",
+                "hook; next: wait until one is free, or ask for another place".to_owned(),
+            )),
+        ),
+    ];
+    for (n, (form, things, full, then)) in cases.into_iter().enumerate() {
+        let on = match (form, &things[0]) {
+            ("stow", (_, Change::Create { node, .. })) => *node,
+            _ => sorter(),
+        };
+        let made = laid_out(false, full, things);
+        let mut w = Laid::from(made, Mem::with(Vec::new()));
+        let got = take_then(&mut w, w1(), tag, &format!("test:{form}"), on, none());
+        let r = w.now();
+        let at = parent(&r, tag);
+        match then {
+            Ok(()) => {
+                got.unwrap_or_else(|e| panic!("{n}: {e:?}"));
+                assert_eq!(at, (Some(tray), Some(2)), "{n}");
+            }
+            Err((name, words)) => {
+                assert_eq!(got, Err((name.to_owned(), words)), "{n}");
+                assert_eq!(at.0, Some(w1()), "{n}: still in the hand");
+            }
+        }
+        let hash = state_hash(r.tree()).expect("a hash");
+        let Laid { run, made, .. } = w;
+        let store = run.store.clone();
+        run.stop();
+        let again = Laid::from(made, store);
+        let read = state_hash(again.now().tree()).expect("a hash");
+        again.run.stop();
+        assert_eq!(hash, read, "{n}: the log reads back to the same world");
     }
 }
