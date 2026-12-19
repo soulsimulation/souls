@@ -23,12 +23,12 @@ async function fixture() {
   let now = 1000, seq = 10;
   const frame = (ms = 16) => { now += ms; layer.update(ms / 1000, now); scene.updateMatrixWorld(); };
   /** `n` things placed by `by` in one edit (the records, in the edit's order), then sent to the layer as one diff. */
-  const place = (n: number, by: 'god' | 'engine', def = 'core/chair@2', handed = false) => {
+  const place = (n: number, by: 'god' | 'engine', def = 'core/chair@2', handed = false, inPlace = false) => {
     const r = applyBatch(model, { ops: Array.from({ length: n }, (_, i) => ({ op: 'place', def, name: `t${seq}-${i}`, p: [(i % 10) * 2 - 10, 4 + Math.floor(i / 10) * 2] })) }, by, seq);
     assert.equal(r.result.accepted, true, JSON.stringify(r.result));
     const made = Array.from({ length: n }, (_, i) => structuredClone(model.get(`t${seq}-${i}`)!));
     for (const e of made) model.delete(e.id);
-    layer.applyEdge([{ type: 'edge', kind: 'world-diff', seq: ++seq, by, ...(handed ? { handed: made.map((e) => e.id) } : {}), diff: { upserts: made, removes: [], defs: [], tiles: [] } } as never]);
+    layer.applyEdge([{ type: 'edge', kind: 'world-diff', seq: ++seq, by, ...(handed ? { handed: made.map((e) => e.id) } : {}), ...(inPlace ? { inPlace: made.map((e) => e.id) } : {}), diff: { upserts: made, removes: [], defs: [], tiles: [] } } as never]);
     return made;
   };
   const remove = (ids: string[], handed: string[] = []) => layer.applyEdge([{ type: 'edge', kind: 'world-diff', seq: ++seq, by: 'god', ...(handed.length ? { handed } : {}), diff: { upserts: [], removes: ids, defs: [], tiles: [] } } as never]);
@@ -115,4 +115,11 @@ test('a hand\'s diff waits for the tick the world hands the thing over on, as th
   for (const tick of [480, 499.5]) { show(tick); f.frame(); assert.ok(f.d(e.id) && !f.d(e.id)!.removing, `still drawn where it rests at tick ${tick}`); }
   show(500); f.frame();
   assert.equal(f.d(e.id), undefined, 'gone on the take\'s own tick');
+});
+
+test('#8653: a thing made in a place of a thing already there (`inPlace`) is on its place from its first frame, with no drop', async (t) => {
+  const f = await fixture(); t.after(() => f.layer.dispose());
+  const [e] = f.place(1, 'engine', 'core/chair@2', false, true), d = f.d(e.id)!, at = f.model.worldPose(e);
+  f.frame();
+  assert.ok(f.shown(d)); assert.deepEqual(d.obj.position.toArray(), [at.x, at.y, at.z]); assert.equal(d.obj.scale.x, at.s);
 });

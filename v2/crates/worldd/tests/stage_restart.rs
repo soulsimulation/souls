@@ -392,6 +392,26 @@ fn i8827_a_soul_in_a_place_its_thing_lists_no_point_for_sets_a_thing_down() {
         assert!(off[0].0 < 1_200, "{} mm from the Soul", off[0].0);
         assert!(off[1].0 > 1_300, "a next spot would be told apart: {off:?}");
     }
+    // What one holds as it leaves is put at the same point, on the stage (#8813).
+    let (stage, bowl) = (things["stage_turned"], things["bowl_3"]);
+    let (mut soul, body) = born(&dir, 3, lineage);
+    soul.act("eden:pick_up", Some(body), item(bowl))
+        .expect("the bowl in hand");
+    soul.act("eden:step_up", Some(stage), BTreeMap::new())
+        .expect("up on the stage");
+    let slot = last_rows(&dir)[&body].1.expect("in a spot");
+    soul.act(answers::LEAVE, None, BTreeMap::new())
+        .expect("it leaves");
+    let spots = entry.get("slots").and_then(Json::obj).expect("its spots");
+    let spot = spots[usize::try_from(slot).unwrap() - 1].1.get("at_mm");
+    let Some([Json::Int(x), _, Json::Int(z)]) = spot.and_then(Json::arr) else {
+        panic!("the spot's point")
+    };
+    let (on, p) = last_put(&dir, bowl).expect("it was put somewhere");
+    println!("#8827 left from spot {slot} at ({x}, {z}) mm: {p:?}");
+    assert_eq!(on, stage);
+    let off = [p.x / 1000 - *x as i64, p.z / 1000 - *z as i64];
+    assert!(off.iter().all(|o| o.abs() < 50), "in its spot: {off:?}");
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
 }

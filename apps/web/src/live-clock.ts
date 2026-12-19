@@ -1,11 +1,14 @@
 // The live page's clock (LiveWorld's live tick): the tick the page draws while live, a set delay behind the server.
 // It runs at the world's rate by real time, not by frames, so slow frames never leave it behind. Behind its target it
-// plays faster, at most MAX_RATE; ahead of it, slower: a late chunk or a stalled frame is caught up smoothly, never
+// plays faster, at most MAX_RATE; ahead of it, slower, at least MIN_RATE: a late chunk or a stalled frame is caught up smoothly, never
 // skipped. Only when it is more than CUT_S behind or ahead (a hidden tab, a reconnect) does it cut, once, to the
 // target. It never draws past the newest chunk or before the oldest.
 
 /** At most this much faster than the world while catching up. */
 export const MAX_RATE = 2;
+/** And at least this much of the world's rate while it waits for its target (#8093): slower is seen. The
+ *  furthest ahead measured is 0.41 s (a world that stood, at 18 ticks): within a tick again after 5.6 s, 4.9 without it. */
+export const MIN_RATE = 0.9;
 /** The seconds of lag at which it plays at MAX_RATE; less lag, proportionally less fast. */
 export const CATCH_S = 2;
 /** Further than this from its target, s: one cut to it. */
@@ -37,7 +40,7 @@ export class LiveClock {
     } else {
       // how far it would be from the target after this frame at the world's own rate
       const lag = (target - (this.tick + dt * tps)) / tps;
-      this.rate = Math.max(0, Math.min(MAX_RATE, 1 + (lag / CATCH_S) * (MAX_RATE - 1)));
+      this.rate = Math.max(MIN_RATE, Math.min(MAX_RATE, 1 + (lag / CATCH_S) * (MAX_RATE - 1)));
       this.tick += dt * tps * this.rate;
     }
     if (first !== null && last !== null) this.tick = Math.max(first, Math.min(last, this.tick));

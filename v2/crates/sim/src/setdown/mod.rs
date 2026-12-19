@@ -899,37 +899,59 @@ pub fn rests(tree: &Tree, frame: Frame, points: &Points, at: Micros) -> bool {
     slot_now(tree, frame, points, at).is_none_or(|(_, off)| off)
 }
 
-/// Where a body at `position` of frame `frame` is at world time `at` in the axes of the frame's own thing: its position
-/// from its slot's point ([`slot_now`]). Refused, with what to do next, when nothing gives that point, or while what it
-/// is on is under way ([`rests`]): a body is never taken to be at the thing's origin, nor where a ride was placed.
+/// Where a body at `position` of frame `frame` is at world time `at` in the axes of the frame's own thing: [`body_on`],
+/// refused too while the thing is away on its course ([`rests`]): a body is never taken to be where a ride was placed.
 pub fn in_thing(tree: &Tree, frame: Frame, position: Vec3, points: &Points, at: Micros) -> R<Vec3> {
-    let refused = |why: &str, next: &str| Refusal {
-        name: "setdown.frame",
-        detail: format!("{} {why}; next: {next}, then ask again", show(frame.node)),
-    };
     if !rests(tree, frame, points, at) {
-        let stand = frame.slot.and_then(|slot| {
-            let g = points(frame.node, slot)?;
-            root_of(tree, frame.node).ok()?.point(g.stand).ok()
-        });
-        let next = match stand {
-            Some(p) => format!(
-                "get off at its stop, by ({}, {}) mm",
-                p.x / 1000,
-                p.z / 1000
-            ),
-            None => "get off at its stop".to_owned(),
-        };
-        return Err(refused("is under way with you on it", &next));
+        return Err(under_way(tree, frame, points));
+    }
+    body_on(tree, frame, position, points, at)
+}
+
+/// Where a body at `position` of frame `frame` is at world time `at`, µm in the axes of the frame's node, wherever that
+/// node itself is by now (a punt under way carries who sits in it): its position from its slot's point ([`slot_now`]).
+/// Refused, with what to do next, when nothing gives that point, or while the slot itself is under way about its thing:
+/// a body is never taken to be at the thing's origin.
+pub fn body_on(tree: &Tree, frame: Frame, position: Vec3, points: &Points, at: Micros) -> R<Vec3> {
+    if tree.handle(frame.node).is_none() {
+        return Err(err(show(frame.node)));
     }
     let Some(slot) = frame.slot else {
         return Ok(position);
     };
-    let (point, _) = slot_now(tree, frame, points, at).ok_or_else(|| {
-        let why = format!("holds you in place {slot}, and where that is is not known");
-        refused(&why, "stand up")
-    })?;
-    position.plus(point).map_err(err)
+    match slot_now(tree, frame, points, at) {
+        Some((point, true)) => position.plus(point).map_err(err),
+        Some((_, false)) => Err(under_way(tree, frame, points)),
+        None => {
+            let why = format!("holds you in place {slot}, and where that is is not known");
+            Err(refused_on(frame, &why, "stand up"))
+        }
+    }
+}
+
+/// `setdown.frame` for a body in `frame`: why its place is not told, and what to do next.
+fn refused_on(frame: Frame, why: &str, next: &str) -> Refusal {
+    Refusal {
+        name: "setdown.frame",
+        detail: format!("{} {why}; next: {next}, then ask again", show(frame.node)),
+    }
+}
+
+/// The refusal of a body on a ride under way, with where one gets off.
+fn under_way(tree: &Tree, frame: Frame, points: &Points) -> Refusal {
+    let stand = frame.slot.and_then(|slot| {
+        let g = points(frame.node, slot)?;
+        root_of(tree, frame.node).ok()?.point(g.stand).ok()
+    });
+    let next = match stand {
+        Some(p) => format!(
+            "get off at its stop, by ({}, {}) mm",
+            p.x / 1000,
+            p.z / 1000
+        ),
+        None => "get off at its stop".to_owned(),
+    };
+    refused_on(frame, "is under way with you on it", &next)
 }
 
 /// Whole millimetres of `um`, rounded up.

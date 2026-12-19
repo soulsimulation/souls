@@ -1,3 +1,4 @@
+import type { PlayDelay } from './play-delay.ts';
 import {parseBackdropHide,applyBackdropVisibility,type BackdropHide} from './WorldBackdropVisibility.ts';
 // Static parts of the live world view: the camp's ground, walls and stairs straight from the engine's
 // SpatialScene (doors are the gaps the engine leaves), optional decorative building GLBs, the daylight
@@ -35,8 +36,9 @@ import { isMarsCamp, MarsDesert } from './WorldMarsDesert.ts';
 export type Chunk = { fromTick: number; toTick: number; take: Take };
 export type RawChunk = { fromTick: number; toTick: number; take: unknown };
 /** What the server streams over the socket (useSouls keeps the latest). `receivedAt` is performance.now(). */
-/** `playDelay`: ticks to play behind serverTick, when the source says (the v2 bridge's half-second chunks, B3-4). */
-export type LiveTakes = { serverTick: number; chunks: RawChunk[]; receivedAt: number; playDelay?: number };
+/** `playDelay`: ticks to play behind serverTick, when the source says (the v2 bridge's half-second chunks, B3-4);
+ *  `follow`: what says it instead where it follows the viewer's connection (#8093). Read it with live-target.ts liveDelay. */
+export type LiveTakes = { serverTick: number; chunks: RawChunk[]; receivedAt: number; playDelay?: number; follow?: PlayDelay; quiet?: boolean };
 export type BuildingPlacement = { file: string; p: [number, number, number]; yaw?: number;scale?:number|[number,number,number] };
 export type MarsBackdrop={contract:'mars-campus-backdrop/1';url:string;at:[number,number,number];hide?:BackdropHide};
 export type SceneInfo = { scene: SpatialScene | null; buildings: BuildingPlacement[]; kin: KinPlacement[]; backdrop?:MarsBackdrop;assetRoot?:string;platforms?:PlatformFloor[]; clock?: { origin: number; dayTicks: number } | null; ground?: 'grass'; commons?: CommonsSceneMetadataV1; shore?:WorldShore };
