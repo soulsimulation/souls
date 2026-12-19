@@ -2405,6 +2405,8 @@ mod ready;
 mod slot_points;
 #[path = "carry_served/walk_goal.rs"]
 mod walk_goal;
+#[path = "carry_served/upstairs.rs"]
+mod upstairs;
 
 #[path = "carry_served/inverse.rs"]
 mod inverse;
