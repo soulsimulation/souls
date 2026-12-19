@@ -923,8 +923,8 @@ fn i8799_a_place_the_put_cannot_reach_from_is_passed_over_before_the_walk() {
 }
 
 /// #8799, a measurement run by hand: what an ask costs the world in a hall of 1,029 trays, two places each, all within 20 m
-/// of the Soul and none near enough to the table that sorts onto them, so every place is read in each of the three
-/// looks. Against an ask refused before any place is read, in the same world.
+/// of the Soul and none near enough to the table that sorts onto them, so every place is read in both looks.
+/// Against an ask refused before any place is read, in the same world.
 #[test]
 #[ignore = "a measurement, run by hand with nothing else running"]
 #[allow(clippy::disallowed_methods)] // It measures real time, which no rule of the world reads.
