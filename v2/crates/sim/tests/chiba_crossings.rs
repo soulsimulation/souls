@@ -297,7 +297,10 @@ fn chiba_trace(room: bool) {
                             "{name} {dir}, {at:?} to {goal_name} {to:?}: refused {}: {}",
                             e.name, e.detail
                         );
-                        assert!(!room, "{name} {dir}: read with room, {goal_name} is reached");
+                        assert!(
+                            !room,
+                            "{name} {dir}: read with room, {goal_name} is reached"
+                        );
                         break;
                     }
                 };
