@@ -282,11 +282,15 @@ test('#8132: the card table: four sit in, one deals, four cards in turn round th
   // of cards a creator placed is another kind, kept for ever, which the table neither makes nor takes
   assert.ok(e.forms.sit_in.effects.some((x) => x.change === 'create' && x.kind === c.holds && x.into === 'actor_hand'), 'sitting in deals a hand of cards into a hand');
   assert.ok(e.forms.sit_in.needs.some((n) => n.need === 'hand' && n.free === true), 'with both hands full, sitting in is refused with a reason');
-  assert.ok(!e.forms.sit_in.effects.some((x) => x.change === 'set' && x.field === 'cards'), 'sitting in takes nothing from the pack');
+  // #8854: every card is in one place: the hand comes out of the pack, and what is left of it goes back first
+  const dealt = e.forms.sit_in.effects.find((x) => x.change === 'create').set.find((x) => x.field === 'cards').to;
+  assert.equal(e.forms.sit_in.effects.find((x) => x.change === 'set' && x.field === 'cards')?.by, -dealt, 'sitting in takes the hand out of the pack');
+  const out = e.forms.leave.effects, back = out.findIndex((x) => x.change === 'transfer' && x.from?.held === c.holds && x.into === 'this');
+  assert.ok(back >= 0 && back < out.findIndex((x) => x.change === 'remove'), 'leaving puts the cards back in the pack before the hand is taken');
   assert.ok(e.forms.leave.effects.some((x) => x.change === 'remove' && x.what?.held === c.holds), 'leaving gives the hand back');
   const kindAt = (f) => JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds/games', f), 'utf8'));
   assert.equal(kindAt('table_hand.json').kind, c.holds);
-  assert.deepEqual(kindAt('table_hand.json').loose, { us: 60_000_000 }, 'a table hand put down is gone after a minute');
+  assert.deepEqual(kindAt('table_hand.json').loose, { ever: true }, 'a table hand put down stays: its cards came out of the pack (#8854)');
   assert.deepEqual(kindAt('card_hand.json').loose, { ever: true }, 'a placed hand of cards is kept for ever, however it is taken up');
   assert.ok(!JSON.stringify(e.forms).includes('eden:card_hand'), 'the table names no placed hand of cards');
   assert.deepEqual(heldOf({ holding: [{ id: 'n1', kind: `${c.holds}@3` }, { id: 'n2', kind: 'eden:cup@1' }] }, c.holds).map((h) => h.id), ['n1']);

@@ -3338,12 +3338,18 @@ fn more_than_unlinks(
             let only_out = effects.iter().all(|e| {
                 matches!(
                     e,
-                    E::Unlink { all: false, .. } | E::Here | E::RemoveHeld { .. }
+                    E::Unlink { all: false, .. }
+                        | E::Here
+                        | E::RemoveHeld { .. }
+                        | E::TransferHeld { .. }
                 )
             });
-            let more = effects
-                .iter()
-                .any(|e| matches!(e, E::Unlink { to: Some(_), .. } | E::RemoveHeld { .. }));
+            let more = effects.iter().any(|e| {
+                matches!(
+                    e,
+                    E::Unlink { to: Some(_), .. } | E::RemoveHeld { .. } | E::TransferHeld { .. }
+                )
+            });
             (rises && only_out && more).then_some(effects)
         })
 }
@@ -4757,6 +4763,7 @@ impl Acts {
             soul,
             body,
             &effects,
+            self.forms.amounts(),
             in_use,
             written,
             &mut self.mint,
@@ -4894,6 +4901,7 @@ impl Acts {
                 soul,
                 body,
                 &effects,
+                self.forms.amounts(),
                 &in_use,
                 &mut out,
                 &mut self.mint,

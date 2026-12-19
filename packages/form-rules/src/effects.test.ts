@@ -206,3 +206,36 @@ test('T0 values: a missing text argument is left out, and a set without a value 
 test('event names are namespace:name, the declaring kind\'s namespace before the name the entry writes', () => {
   for (const r of results()) for (const e of r.events) assert.match(e.event, /^[a-z0-9_]+:[a-z0-9_]+$/, e.event);
 });
+
+test('#8854: between two card tables no card is lost and neither can be emptied: what a leave has no room for stays in the hand', () => {
+  let state = { actor: 'b1', nodes: { room: { loose: ['a', 'b', 'b1'] }, a: { kind: 'eden:card_table' }, b: { kind: 'eden:card_table' }, b1: { hands: { left: null, right: null } } } } as unknown as State;
+  const count = (id: string, field: string, or: number) => (state.nodes[id].fields?.[field] as number | undefined) ?? or;
+  const hands = () => Object.keys(state.nodes).filter((id) => state.nodes[id].kind === 'eden:table_hand').sort();
+  const all = () => ['a', 'b'].reduce((n, t) => n + count(t, 'cards', 52) + count(t, 'pile', 0), 0) + hands().reduce((n, h) => n + count(h, 'cards', 0), 0);
+  let n = 0;
+  const act = (t: string, form: string, args?: Record<string, unknown>) => {
+    const result = effects({ kinds, act: { this: t, form, ...(args ? { args } : {}) }, state, receipt: `two${n++}` });
+    assert.equal(result.verdict, 'yes', `${form} at ${t}: ${JSON.stringify(result)}`);
+    const done = apply(state, result);
+    assert.ok(done.ok);
+    state = done.state;
+    assert.equal(all(), 104, `after ${form} at ${t}`);
+  };
+  // putting a hand down on the ground and picking it up are the body's own acts, not the table's
+  const held = () => state.nodes.b1.hands as Record<string, string | null>;
+  const loose = () => (state.nodes.room as unknown as { loose: string[] }).loose;
+  for (let trip = 0; trip < 10; trip++) {
+    act('b', 'sit_in', { seat: 'south' });
+    const side = Object.keys(held()).find((k) => held()[k])!, down = held()[side]!;
+    held()[side] = null;
+    loose().push(down);
+    act('b', 'leave');
+    held()[Object.keys(held()).find((k) => !held()[k])!] = down;
+    loose().splice(loose().indexOf(down), 1);
+    act('a', 'sit_in', { seat: 'south' });
+    act('a', 'leave');
+    assert.deepEqual([count('a', 'cards', 52), count('b', 'cards', 52), hands().length], [52, 47, 1], `trip ${trip}`);
+  }
+  act('b', 'give_back');
+  assert.deepEqual([count('a', 'cards', 52), count('b', 'cards', 52), hands().length], [52, 52, 0], 'all of it can be given back');
+});

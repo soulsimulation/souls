@@ -843,6 +843,17 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   room is its `max` less that, and it is written with what landed and its rate kept, set at that time; the amount lands
   times the units' scale, and `"room"` is counted in the source's unit, rounded down. Its two `set`s carry no `by`. A
   timed field is never a transfer's source.
+  `from` may instead be `{"held": <kind>}` ([#8854](https://github.com/soulsimulation/soulsimulation/issues/8854)): out of
+  what the actor holds of that kind, into `"this"`, the same field. Everything of the kind in its hands counts as one
+  amount, drawn in order of their ids. In a **leave** (a form that takes the actor out of exactly one role) holding none
+  moves nothing and what does not fit stays behind, so a leave is never refused for it and the target never goes over
+  its `max`. Any other form must have the need `{"need": "hand", "holds": <kind>}`, so that holding none is refused with
+  that need's reason, and more than there is room for is refused whole. `room`, `enough` and `after_moves` do not count
+  it: a form that needs those takes the thing as an argument (`"in": "held"`). A Soul that leaves another way (it rises,
+  goes away or is retired) gives the amount back as the thing's own leave would. A `remove` of `{"held": <kind>}` in a
+  form that moves an amount out of that kind keeps each thing that still holds some of it: what did not fit is never
+  deleted. The card table's `leave` puts the cards
+  left in the hand back in the pack and then removes the hand if it is empty.
 - **draw** (SA-F13, [#2852](https://github.com/soulsimulation/soulsimulation/issues/2852)): an outcome nobody chose.
   `{"change": "draw", "outcomes": [{"name", "weight", "event", "set": [{"field", "to"}]}]}`. Each `weight` is a whole
   number from 0 or `{"field": <an int field of this kind>}` (a practice count); names differ. The world draws a whole
