@@ -548,7 +548,168 @@ fn risen_through(line: &[Vec3], solids: &[Solid]) -> Vec<(usize, i64)> {
 ///   every approach from the lower level to the first upper level (#8413).
 /// - Eden's cottages: the flight's top corner lies on the end wall's face, half the body in the wall.
 /// - Eden's towers and lighthouse: each flight's arrival passes through the first block of the next flight up.
-const REFUSED: &[(&str, &str)] = &[];
+const REFUSED: &[(&str, &str)] = &[
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (-60915, 0, -81575): Some([-130, 100, -1630]) to Some([2730, 3500, -1595])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (-66317, 0, -117544): Some([-130, 100, -1630]) to Some([2730, 3500, -1595])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (-87904, 0, -82262): Some([-130, 100, -1630]) to Some([2730, 3500, -1595])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (178111, 48, 18221): Some([-100, 100, -1857]) to Some([2551, 2900, -1822])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (181517, 9, -70769): Some([198, 100, -1507]) to Some([2402, 2900, -1472])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (249907, 7319, -49157): Some([-89, 100, -1309]) to Some([2562, 2900, -1274])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (251929, 8256, -1584): Some([101, 100, -1801]) to Some([2501, 2900, -1767])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (263118, 1420, 120278): Some([-1407, 100, -756]) to Some([1243, 2800, -721])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (263188, 1476, 114088): Some([-1143, 100, -630]) to Some([1493, 2800, -595])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (269069, 1400, 127180): Some([423, 100, -962]) to Some([2173, 2800, -927])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (277211, 1946, 114004): Some([158, 100, -630]) to Some([2442, 2800, -595])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (291267, 2907, 107292): Some([315, 100, -909]) to Some([2035, 2800, -874])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (297918, 2348, 99759): Some([376, 100, -901]) to Some([2224, 2800, -866])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (298582, 2593, 113080): Some([305, 100, -880]) to Some([2055, 2800, -845])",
+    ),
+    (
+        "Eden",
+        "eden:lighthouse core-lighthouse@3 at (96000, 100, 188000): Some([-1148, 5300, 919]) to Some([-1456, 7900, -34])",
+    ),
+    (
+        "Eden",
+        "eden:lighthouse core-lighthouse@3 at (96000, 100, 188000): Some([-292, 2700, 1455]) to Some([-1148, 5300, 919])",
+    ),
+    (
+        "Eden",
+        "eden:lighthouse core-lighthouse@3 at (96000, 100, 188000): Some([734, 100, 1343]) to Some([-292, 2700, 1455])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-1000, 0, -78000): Some([-210, 3100, 1048]) to Some([-827, 6100, 662])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-1000, 0, -78000): Some([-827, 6100, 662]) to Some([-1049, 9100, -24])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-1000, 0, -78000): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-161018, 0, -198570): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-165000, 0, -185000): Some([-389, 3100, 1939]) to Some([-1530, 6100, 1224])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-165000, 0, -185000): Some([973, 100, 1781]) to Some([-389, 3100, 1939])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-168982, 0, -171430): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-178570, 0, -188982): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-88000, 0, -158000): Some([-210, 2700, 1048]) to Some([-827, 5300, 662])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-88000, 0, -158000): Some([-827, 5300, 662]) to Some([-1049, 7900, -24])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-88000, 0, -158000): Some([532, 100, 973]) to Some([-210, 2700, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (114000, 0, 73000): Some([-210, 3100, 1048]) to Some([-827, 6100, 662])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (114000, 0, 73000): Some([-827, 6100, 662]) to Some([-1049, 9100, -24])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (114000, 0, 73000): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (69000, 0, 20000): Some([-210, 2900, 1048]) to Some([-827, 5700, 662])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (69000, 0, 20000): Some([532, 100, 973]) to Some([-210, 2900, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (82600, 9810, -150000): Some([-210, 3100, 1048]) to Some([-827, 6100, 662])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (82600, 9810, -150000): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
+    ),
+    (
+        "the Mars campus",
+        "eden:mars_fidelity_chiba mars-fidelity-chiba@1 at (-14643, 0, -28174): Some([10255, 374, 1425]) to Some([8330, 743, 1425])",
+    ),
+    (
+        "the Mars campus",
+        "eden:mars_fidelity_chiba mars-fidelity-chiba@1 at (-14643, 0, -28174): Some([10510, 374, 225]) to Some([8330, 743, 225])",
+    ),
+    (
+        "the Mars campus",
+        "eden:mars_fidelity_chiba mars-fidelity-chiba@1 at (-14643, 0, -28174): Some([10510, 374, 825]) to Some([8330, 743, 825])",
+    ),
+    (
+        "the Mars campus",
+        "eden:mars_fidelity_chiba mars-fidelity-chiba@1 at (-14643, 0, -28174): Some([8400, 374, -2600]) to Some([8400, 743, -304])",
+    ),
+    (
+        "the Mars campus",
+        "eden:mars_fidelity_chiba mars-fidelity-chiba@1 at (-14643, 0, -28174): Some([8400, 374, 3050]) to Some([8400, 743, 1430])",
+    ),
+];
 
 /// [`REFUSED`]'s crossings of `world`, as [`sweep`] names them.
 fn listed(world: &str) -> BTreeSet<String> {
