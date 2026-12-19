@@ -15,7 +15,6 @@
 .bring-agent-open{display:inline-flex;align-items:center;justify-content:center;gap:7px}.bring-agent-open svg{width:18px;height:18px;flex:none}
 
 /* #8100: the Node sentence, right below the prompt it is about */
-.bring-agent .bring-agent-node{margin:-6px 0 12px}.bring-agent-node a{color:inherit;text-decoration:underline;text-underline-offset:2px}
 .bring-agent-prompt{overflow-wrap:anywhere}.bring-agent-prompt a{text-decoration:underline;text-underline-offset:2px}
 .bring-agent-later{padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--fg);font:600 14px system-ui,sans-serif;cursor:pointer}
 /* #6565: the Soul's name, optional, above the prompt it goes into; 16px so a phone does not zoom on focus */

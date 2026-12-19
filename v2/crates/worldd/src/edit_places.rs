@@ -93,6 +93,158 @@ fn on_floor(
     None
 }
 
+/// The entry a thing of `kind` with `fields` reads its places from: the one it names in field 27 (a Mars seat borrows
+/// `eden:chair`), else its kind's, so a moved seat keeps its places as start-up gave them, at its own slots. A
+/// creator's kind (#6877), defined in `tree`, gives its record's, as start-up reads it ([`crate::places::register`]).
+fn entry_of<'a>(
+    tree: &Tree,
+    entries: &'a Json,
+    kind: &str,
+    fields: &BTreeMap<u64, replica::encode::Value>,
+) -> Option<std::borrow::Cow<'a, Json>> {
+    use std::borrow::Cow;
+    match entries.get(import_eden::entry_name(kind, fields)) {
+        Some(entry) => Some(Cow::Borrowed(entry)),
+        None => replica::kinds::defined::entry_named(tree, kind).map(Cow::Owned),
+    }
+}
+
+/// Each place's slot with its line of holds and its grips ([`declared`]).
+type Lines = Vec<(u64, Vec<Vec3>, Vec<Vec3>)>;
+
+/// The places `thing` (of `kind`, with `fields`) declares by `entry`, each where it is now on the floor above the
+/// thing in `tree` (its point, its facing and that floor), with the thing's own boxes on that floor (E11d) and each
+/// place's line of holds and grips. A place under no floor is left out. The one reading of a thing's pose into its
+/// places: a creator's edit ([`Projection::prepare`]) and an ordinary move ([`follow`]) both ask it.
+fn declared(
+    tree: &Tree,
+    ground: Option<Id>,
+    thing: Id,
+    kind: &str,
+    fields: &BTreeMap<u64, replica::encode::Value>,
+    entry: &Json,
+) -> (Vec<PlaceAt>, sim::slots::Footprint, Lines) {
+    let entry_kind = import_eden::entry_name(kind, fields);
+    let slots = import_eden::body_slots_of(
+        thing,
+        kind,
+        fields,
+        &[(entry_kind.to_owned(), entry.clone())],
+    );
+    let (mut places, mut own, mut holds) = (Vec::new(), Vec::new(), Vec::new());
+    for slot in slots {
+        let Some((floor, point, facing)) = on_floor(tree, ground, thing, slot.at) else {
+            continue;
+        };
+        if own.is_empty() {
+            own = crate::places::footprint(tree, thing, floor);
+        }
+        holds.push((slot.slot, slot.holds.clone(), slot.grips.clone()));
+        places.push(PlaceAt {
+            turns: slot.turns,
+            thing,
+            place: replica::moves::Place {
+                slot: slot.slot,
+                height: slot.at.y.max(0),
+                stand: [slot.stand.x - slot.at.x, slot.stand.z - slot.at.z],
+            },
+            point,
+            facing,
+            floor,
+            more: slot.more,
+        });
+    }
+    (places, own, holds)
+}
+
+/// Whether `thing` rests under a floor in `tree`: neither it nor any node between it and the floor it is over is in
+/// a slot (a hand's, a carry's frame's, a shelf's), so its pose is its own and no holder's.
+fn at_rest(tree: &Tree, ground: Option<Id>, mut node: Id) -> bool {
+    for _ in 0..64 {
+        let Some(n) = tree.handle(node).and_then(|h| tree.node(h)) else {
+            return false;
+        };
+        if Some(node) == ground || plain(n.kind().as_str()) == FLOOR {
+            return true;
+        }
+        let Some(parent) = n.parent() else {
+            return false;
+        };
+        if n.slot().is_some() || n.place().is_none() {
+            return false;
+        }
+        node = parent;
+    }
+    false
+}
+
+/// The places of things moved by ordinary acts follow them (#8385): each of `moved` that has places registered and
+/// now rests under a floor in `tree` (the live tree, after the commit that set it down) has them registered again
+/// from its pose there, read and installed as a creator's move of it is ([`Projection::prepare`] and
+/// [`Projection::install`]: [`declared`], then each stand point moved where a body can stand,
+/// `places::stand_clear`), with its own boxes and its lines of holds. So a sit, a rise, a join and a walk to it use
+/// the floor, point and facing it has now, never where it stood before.
+///
+/// What rests on a moved thing moved with it, so each node under one of `moved` is asked too.
+///
+/// Left as they are: a thing still held or riding a carry (its move is not done, or failed: the old places stay
+/// usable), one a body is in or climbs down (an occupied place is never changed), one that moves on a course or whose
+/// seats run with their cabin (a creator's edit registers its runs; [`Slots::follow`] passes both over), and one whose
+/// entry now places none of its slots under a floor. Returns the things registered again.
+pub fn follow(
+    slots: &mut Slots,
+    town: &mut sim::walk::town::Town,
+    c: &sim::controller::Controller,
+    tree: &Tree,
+    entries: &Json,
+    moved: &BTreeSet<Id>,
+) -> BTreeSet<Id> {
+    let ground = Some(town.ground);
+    let mut done = BTreeSet::new();
+    let mut buildings = None;
+    // What rests on a moved thing moved with it: every node under each, with its own places.
+    let mut all = BTreeSet::new();
+    for &node in moved {
+        subtree(tree, node, &mut all);
+    }
+    for thing in all {
+        if slots.place(thing).is_none()
+            || slots.climbing_on(c, thing).is_some()
+            || !at_rest(tree, ground, thing)
+        {
+            continue;
+        }
+        let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
+            continue;
+        };
+        let (kind, fields) = (n.kind().as_str(), n.fields());
+        let Some(entry) = entry_of(tree, entries, kind, fields) else {
+            continue;
+        };
+        let (mut places, own, holds) = declared(tree, ground, thing, kind, fields, entry.as_ref());
+        if places.is_empty() {
+            continue;
+        }
+        let buildings = buildings.get_or_insert_with(|| town.buildings.clone());
+        let on = town.ground;
+        let view = town.view();
+        for p in &mut places {
+            let floor_y = p.point.y - p.place.height;
+            crate::places::stand_clear(&view, buildings, on, p, floor_y);
+        }
+        if !slots.follow(thing, places) {
+            continue;
+        }
+        slots.footprint(thing, own);
+        for (slot, line, grips) in holds {
+            slots.set_holds(thing, slot, line);
+            slots.set_grips(thing, slot, grips);
+        }
+        done.insert(thing);
+    }
+    done
+}
+
 impl Projection {
     /// Only changed subtrees are visited. Canonical slot parsing sees one affected thing, never the whole world.
     pub fn prepare(
@@ -180,51 +332,20 @@ impl Projection {
                 .handle(thing)
                 .and_then(|h| preview.tree().node(h))
             {
-                // The entry the thing names in field 27 (a Mars seat borrows `eden:chair`), else its kind's: a moved
-                // seat keeps its places as start-up gave them, at its own slots. A creator's kind (#6877), defined in
-                // the world or in this edit, gives its record's, as start-up reads it ([`crate::places::register`]).
-                let entry_kind = import_eden::entry_name(n.kind().as_str(), n.fields());
-                let record = entries
-                    .get(entry_kind)
-                    .is_none()
-                    .then(|| {
-                        replica::kinds::defined::entry_named(preview.tree(), n.kind().as_str())
-                    })
-                    .flatten();
-                if let Some(entry) = entries.get(entry_kind).or(record.as_ref()) {
-                    let slots = import_eden::body_slots_of(
-                        thing,
-                        n.kind().as_str(),
-                        n.fields(),
-                        &[(entry_kind.to_owned(), entry.clone())],
-                    );
-                    for slot in slots {
-                        let Some((floor, point, facing)) =
-                            on_floor(preview.tree(), ground, thing, slot.at)
-                        else {
-                            continue;
-                        };
-                        if own.is_empty() {
-                            own = crate::places::footprint(preview.tree(), thing, floor);
-                        }
-                        holds.push((slot.slot, slot.holds.clone(), slot.grips.clone()));
-                        places.push((
-                            PlaceAt {
-                                turns: slot.turns,
-                                thing,
-                                place: replica::moves::Place {
-                                    slot: slot.slot,
-                                    height: slot.at.y.max(0),
-                                    stand: [slot.stand.x - slot.at.x, slot.stand.z - slot.at.z],
-                                },
-                                point,
-                                facing,
-                                floor,
-                                more: slot.more,
-                            },
-                            named(floor),
-                        ));
-                    }
+                let (kind, fields) = (n.kind().as_str(), n.fields());
+                if let Some(entry) = entry_of(preview.tree(), entries, kind, fields) {
+                    let entry = entry.as_ref();
+                    let found = declared(preview.tree(), ground, thing, kind, fields, entry);
+                    own = found.1;
+                    holds = found.2;
+                    places = found
+                        .0
+                        .into_iter()
+                        .map(|p| {
+                            let floor = named(p.floor);
+                            (p, floor)
+                        })
+                        .collect();
                     // A balloon on its course ends its trips at home again (`places::ride_trips`, as at start-up).
                     if !places.is_empty()
                         && n.fields().contains_key(&replica::schedule::F_COURSE)
@@ -1275,5 +1396,127 @@ mod tests {
             "the place's thing is near the crate beside it, so it was judged"
         );
         assert_eq!(beside, Ok(()), "a crate beside the stand point is accepted");
+    }
+
+    /// #8385: a thing moved by ordinary acts has its places where it rests now. A chair that stands in the hall while
+    /// its place is still registered on the open ground (where it stood before it was carried in) is registered again
+    /// on the hall's floor, at its point and facing there, exactly as a start registers it (`places::register`, so a
+    /// world opened again agrees). A chair still in a slot of another thing (held, not yet set down) keeps the places
+    /// it had, and so does a chair nobody moved.
+    #[test]
+    fn i8385_a_moved_things_places_are_where_it_rests_now_and_a_held_things_stay() {
+        use replica::rules::json;
+        let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let Json::Obj(top) = &mut f else {
+            panic!("facts")
+        };
+        let kind = |name: &str, n: u8| {
+            json::parse(&format!(
+                r#"{{"ref":"core-{name}@1","hash":"{}","name":"core:{name}","form":"point"}}"#,
+                format!("{n:02x}").repeat(32)
+            ))
+            .unwrap()
+        };
+        let on_ground = |id: &str, kind: &str, [x, z]: [i64; 2], more: &str| {
+            json::parse(&format!(
+                r#"{{"id":"{id}","def":"core-{kind}@1","ref":"core-{kind}@1","parent":null,"pose":[{x},0,{z},0],
+                    "world":[{x},0,{z},0],"scale_ppm":1000000,"name":"{id}"{more}}}"#
+            ))
+            .unwrap()
+        };
+        for (k, v) in top.iter_mut() {
+            match (k.as_str(), v) {
+                ("kinds", Json::Arr(a)) => {
+                    a.push(kind("chair", 0x85));
+                    a.push(kind("table", 0x86));
+                }
+                ("things", Json::Arr(a)) => {
+                    // In the hall's foyer, turned a quarter: where it was carried and set down.
+                    a.push(
+                        json::parse(
+                            r#"{"id":"chair-moved","def":"core-chair@1","ref":"core-chair@1","parent":"hall",
+                                "slot":{"room":"hall"},"pose":[5000,0,-14000,90000],"scale_ppm":1000000,
+                                "name":"chair-moved"}"#,
+                        )
+                        .unwrap(),
+                    );
+                    a.push(on_ground("chair-still", "chair", [-10_000, 10_000], ""));
+                    a.push(on_ground(
+                        "table",
+                        "table",
+                        [10_000, 10_000],
+                        r#","slots":[{"n":1,"id":"top","kind":"surface","at":[0,750,0],"yaw":0,"capacity":4}]"#,
+                    ));
+                    a.push(
+                        json::parse(
+                            r#"{"id":"chair-held","def":"core-chair@1","ref":"core-chair@1","parent":"table",
+                                "slot":{"n":1,"id":"top"},"pose":[0,750,0,0],"world":[10000,750,10000,0],
+                                "scale_ppm":1000000,"name":"chair-held"}"#,
+                        )
+                        .unwrap(),
+                    );
+                }
+                _ => {}
+            }
+        }
+        let im = import_eden::load(&f.to_json()).expect("the world loads");
+        let (ground, hall) = (im.nodes["ground"], im.nodes["hall/floor-0"]);
+        let (moved, still, held) = (
+            im.nodes["chair-moved"],
+            im.nodes["chair-still"],
+            im.nodes["chair-held"],
+        );
+        let live = im.tree.frozen();
+        assert!(at_rest(&live, Some(ground), moved) && at_rest(&live, Some(ground), still));
+        assert!(!at_rest(&live, Some(ground), held), "in a slot: held");
+        let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+        let next = im.tree.to_state().next;
+        let doors = sim::links::Doors::new(header, im.rules, next);
+        let mut town = sim::walk::town::Town::new(im.tree, ground, doors).unwrap();
+        let entry =
+            json::parse(include_str!("../../../../content/kinds/seating/chair.json")).unwrap();
+        let kinds = [("eden:chair".to_owned(), entry.clone())];
+        // What a start registers: each chair where it stands in the tree.
+        let (fresh, ..) = crate::places::register(&mut town, &kinds);
+        let fresh = |thing: Id| {
+            fresh
+                .iter()
+                .find(|p| p.thing == thing)
+                .unwrap_or_else(|| panic!("a start registers a place"))
+                .clone()
+        };
+        assert_eq!(fresh(moved).floor, hall, "the hall's floor");
+        assert_eq!(fresh(still).floor, ground);
+        // The table as it was before the carry: the moved chair and the held one each still registered on the open
+        // ground, 30 m and 40 m from the chair nobody moved.
+        let stale = |thing: Id, east: i64| {
+            let was = fresh(still);
+            PlaceAt {
+                thing,
+                point: Vec3::new(was.point.x + east, was.point.y, was.point.z),
+                ..was
+            }
+        };
+        let (moved_was, held_was) = (stale(moved, 30_000_000), stale(held, 40_000_000));
+        let mut slots = Slots::new();
+        for p in [fresh(still), moved_was.clone(), held_was.clone()] {
+            slots.add(p).expect("a place");
+        }
+        let c = sim::controller::Controller::new();
+        let entries = Json::Obj(kinds.to_vec());
+        let asked = BTreeSet::from([moved, held]);
+        let again = follow(&mut slots, &mut town, &c, &live, &entries, &asked);
+        assert_eq!(again, BTreeSet::from([moved]), "the one set down");
+        let now = slots.place(moved).expect("its place").clone();
+        assert_eq!(now.floor, hall, "on the floor it rests on now");
+        assert_ne!(now.point, moved_was.point);
+        assert_eq!(now, fresh(moved), "as a start registers it where it stands");
+        assert_eq!(slots.place(held), Some(&held_was), "held: as it was");
+        assert_eq!(slots.place(still), Some(&fresh(still)), "not moved");
+        assert_eq!(slots.places(), 3);
+        // Asked again, nothing changes: the places already follow the tree.
+        let again = follow(&mut slots, &mut town, &c, &live, &entries, &asked);
+        assert_eq!(again, BTreeSet::from([moved]));
+        assert_eq!(slots.place(moved), Some(&now));
     }
 }

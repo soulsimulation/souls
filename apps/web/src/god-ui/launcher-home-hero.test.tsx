@@ -77,10 +77,8 @@ test('Enter your agent into Eden opens Eden\'s own New Soul dialog: its name fie
   assert.match(html, />Copy prompt<\/button>/);
 });
 
-test('#8100: below the line, on the home page and in the New Soul dialog, the one sentence on Node', () => {
-  const sentence = 'Needs Node 22.18 or newer (<a href="https://nodejs.org" target="_blank" rel="noreferrer">nodejs.org</a>).';
+test('the home page and the New Soul dialog say nothing about Node', () => {
   const html = home([card('eden', 'Eden 2026')]);
-  assert.ok(html.includes(`</div><p class="lh-hero-node" data-node-needed="1">${sentence}</p>`), 'right below the prompt box');
   const dialog = renderToStaticMarkup(<NewSoulDialog worldUrl="https://sim.example/w/eden" worldName="Eden 2026" onClose={() => {}}/>);
-  assert.match(dialog, new RegExp(`in Eden 2026\\.</p><p class="bring-agent-fine bring-agent-node" data-node-needed="1">${sentence.replace(/[.()?]/g, '\\$&')}</p>`));
+  for (const page of [html, dialog]) assert.doesNotMatch(page, /Needs Node|nodejs\.org/);
 });

@@ -28,10 +28,26 @@ node -e 's=require("net").createServer().on("error",()=>process.exit(1)).listen(
   || { echo "two-machines: skipped (no second loopback address, $A2, on this system)"; exit 0; }
 # A short folder: a socket's path has at most 107 bytes.
 R=$(mktemp -d /tmp/tmXXXXXX); R=$(cd "$R" && pwd)
-# ports <address> <n>: n ports free on one address, chosen together. A port chosen and let go is free again: the next
-# port-0 bind on that address can be given it (Linux picks at random among about 7,000), and one listener of this run
-# then cannot start (EADDRINUSE). So every port a run listens on is chosen in one call per address, all held at once.
-ports() { node -e 'const n=+process.argv[2],h=process.argv[1],s=[];for(let i=0;i<n;i++)s.push(require("net").createServer().listen(0,h,()=>{if(s.every(x=>x.listening)){console.log(s.map(x=>x.address().port).join(" "));for(const x of s)x.close()}}))' "$1" "$2"; }
+# ports <addresses>...: one port for each argument, free on every address it lists (comma-separated), all chosen in one
+# call and held together. A port chosen and let go is free again: the next port-0 bind on that address can be given it
+# (Linux picks at random among about 7,000), and one listener of this run then cannot start (EADDRINUSE). Machine 2's
+# gateway listens on its own address and on loopback (stand-in.mjs, as place-world.sh), and here that loopback is
+# machine 1's address: its port must be free on both (#8669). A port drawn on the first address that is taken on another
+# is kept held, so it is not drawn again, and a new one is drawn.
+ports() { node -e '
+const net = require("net"), held = [], out = [];
+const hold = (port, host) => new Promise((yes, no) => { const s = net.createServer().once("error", no); s.listen(port, host, () => { held.push(s); yes(s.address().port); }); });
+(async () => {
+  for (const spec of process.argv.slice(1)) {
+    const [first, ...others] = spec.split(",");
+    for (let draw = 1; ; draw++) {
+      const port = await hold(0, first);
+      try { for (const at of others) await hold(port, at); out.push(port); break; } catch (e) { if (e.code !== "EADDRINUSE" || draw === 100) throw e; }
+    }
+  }
+  console.log(out.join(" "));
+  for (const s of held) s.close();
+})().catch((e) => { console.error(`ports: ${e.code ?? e.message}`); process.exit(1); });' "$@"; }
 PIDS=()
 finish() {
   status=$?
@@ -54,9 +70,9 @@ until_ready() {
   die "$what was not ready in 60 s: $(tail -n 3 "$log")"
 }
 
-# Machine 1's ports (its gateway, the front origin, the relay) and machine 2's (its origin, host agent and gateway).
-read -r GP1 O1 AG < <(ports "$A1" 3) && [ -n "$AG" ] || die "no three free ports on machine 1's address"
-read -r O2 HP2 GP2 < <(ports "$A2" 3) && [ -n "$GP2" ] || die "no three free ports on machine 2's address"
+# Machine 1's ports (its gateway, the front origin, the relay) and machine 2's (its origin, host agent and gateway; the
+# gateway's on machine 2's address and on the loopback machine 1 shares here), chosen together.
+read -r GP1 O1 AG O2 HP2 GP2 < <(ports "$A1" "$A1" "$A1" "$A2" "$A2" "$A2,$A1") && [ -n "$GP2" ] || die "no free ports for the two machines"
 
 # machine <n> <address> <world> <gateway port>: a seeded world with one Soul, served, its gateway and its public files
 machine() {

@@ -443,8 +443,8 @@ step client-pinned-walk bash -c 'npm install --no-save --no-package-lock --no-au
   cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked --quiet &&
   node --test client/test/compat/pinned/walk.test.mjs client/test/compat/pinned/meant.test.mjs'
 # Worlds on more than one machine (#6537): two loopback addresses stand in for two machines, each with a world, its
-# gateway and its own origin, behind one front origin and one relay.
-step two-machines bash -c 'cargo build -p gatewayd -p worldd -p testworld --locked --quiet && bash tools/ops/tests/two-machines.sh target/debug target/wasm-load/pkg'
+# gateway and its own origin, behind one front origin and one relay. First its port choice, with a forced draw (#8669).
+step two-machines bash -c 'node --test tools/ops/tests/two-machines-ports.test.mjs && cargo build -p gatewayd -p worldd -p testworld --locked --quiet && bash tools/ops/tests/two-machines.sh target/debug target/wasm-load/pkg'
 # A gateway reaches the directory from another machine (#6539): the directory at its machine's listed address answers
 # a world on another machine (an owner's message, a creator's sign-in) and refuses an address the list does not name.
 step directory-remote bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p testworld --locked --quiet && bash tools/ops/tests/directory-remote.sh target/debug target/wasm-load/pkg'

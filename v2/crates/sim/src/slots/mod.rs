@@ -1607,6 +1607,31 @@ impl Slots {
         Ok(())
     }
 
+    /// A thing moved by an ordinary act (#8385: set down from a hand, landed from a carry or a push): its places are
+    /// `places`, where it rests now, in place of those registered where it stood before. Only the places change: its
+    /// lines of holds, its boxes and every other thing's places and holds stay. Nothing changes, and `false`, when
+    /// a body holds or is taking one of its places (an occupied place is never moved under its body), when it moves
+    /// on a course, its seats run with their cabin or its trips end somewhere (a ride's places are registered with
+    /// its runs, by an edit), or when `places` is empty, names another thing or names one slot twice.
+    pub fn follow(&mut self, thing: Id, places: Vec<PlaceAt>) -> bool {
+        if places.is_empty()
+            || self.holder(thing).is_some()
+            || self.moves(thing)
+            || self.trips.contains_key(&thing)
+        {
+            return false;
+        }
+        let mut next = BTreeMap::new();
+        for p in places {
+            if p.thing != thing || next.insert((thing, p.place.slot), p).is_some() {
+                return false;
+            }
+        }
+        self.places.retain(|(id, _), _| *id != thing);
+        self.places.extend(next);
+        true
+    }
+
     /// Gives `thing`'s place in `slot` its line of holds (#7373): each hold's offset from the slot's point in the slot's
     /// frame, µm, foot to top; none takes it away. Kept by thing and slot, so it holds wherever the thing is placed.
     pub fn set_holds(&mut self, thing: Id, slot: u64, holds: Vec<Vec3>) {

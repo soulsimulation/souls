@@ -2,11 +2,15 @@
 // The setup of a live sitting (docs/release.md, "A world for a live sitting"), rehearsed on this machine: the prod-like
 // local stack (old-page.mjs --create), the world's owner its test person, fake minds, loopback only. Each command is the
 // operator's own and each approval goes through stage-world.mjs as the workflow runs it; only the sign-in differs.
+// The setup approved on #6392 (#8291): one client; the creator in a home of its own; the Foreman, Ada, Bo, Cy and Di in
+// one shared home; five approval runs, the creator with the Foreman, then each builder alone, each asked only once the
+// one before is approved and started; the three sites of #6499 placed; the clients quit and the Souls retired. Not
+// here: the real sign-in, the real directory's list and archive, and the agents.
 //
 //   node tools/release/stage-world.rehearsal.mjs       (needs what tools/playtest/rack-bay/site.mjs local needs)
 //
 // Prints one JSON line a step, then {"ok": true|false}. Everything it started is ended and its folder removed.
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { randomBytes, createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,7 +19,7 @@ import { REPO_ROOT } from '../lib/paths.mjs';
 import { startOldPage } from '../playtest/arena/new-engine/old-page.mjs';
 import { jsonLines, testOwner } from '../playtest/rack-bay/staged.mjs';
 import { sharedRun } from '../playtest/lib/served-run.mjs';
-import { main } from './stage-world.mjs';
+import { endWorld, main } from './stage-world.mjs';
 
 const SOULS = ['Foreman', 'Ada', 'Bo', 'Cy', 'Di'];
 const dir = realpathSync(mkdtempSync(join(tmpdir(), 'stage-')));
@@ -40,7 +44,7 @@ async function run() {
     return { ...owner, post: (path, body) => (path !== '/v1/worlds/mine' ? owner.post(path, body)
       : fetch(`${stack.made.url}${path}`, { method: 'POST', headers: { authorization: 'Bearer test:Ada' } }).then(async (r) => ({ status: r.status, body: await r.json() }))) };
   };
-  const said = [];
+  const said = [], signedIn = await signIn();
   // the local template is the same Empty plain, under its file's name
   const stage = async (argv, env = {}) => { const code = await main([...argv, '--site', stack.base], env, { signIn, template: 'genesis', say: (l) => said.push(String(l)) }); return { code, line: said.at(-1) }; };
 
@@ -59,61 +63,110 @@ async function run() {
   must((await open()).url === world.url, 'the second run sealed another world');
   step('the world', { made: 1, askedAgain: 'kept', onPublicList: false });
 
-  // one installation of the client the world serves; the operator's home holds the creator and the Foreman, and each
-  // builder has a home of its own, holding only its Soul (#6392)
-  const client = join(dir, 'soul.mjs'), god = join(dir, 'operator/.souls'), homeOf = (name) => (name === 'Foreman' ? god : join(dir, name, '.souls'));
-  for (const name of SOULS) mkdirSync(homeOf(name), { recursive: true });
-  sharedRun().home(god, () => Promise.all([node([client, 'god', 'quit'], god, 10_000), node([client, 'quit', '--soul', 'Foreman'], god, 10_000)]));
-  for (const name of SOULS.slice(1)) sharedRun().home(homeOf(name), () => node([client, 'quit', '--soul', name], homeOf(name), 10_000));
+  // one installation of the client the world serves; the creator in a home of its own, and one ordinary Soul home for
+  // all five Souls beside it, the Foreman and the four builders (#6392's approved setup, #6499's one-home rule)
+  const client = join(dir, 'soul.mjs'), god = join(dir, 'creator/.souls'), home = join(dir, 'souls/.souls');
+  for (const h of [god, home]) mkdirSync(h, { recursive: true });
+  const quitAll = async () => { for (const name of SOULS) await node([client, 'quit', '--soul', name], home, 10_000); };
+  sharedRun().home(god, () => node([client, 'god', 'quit'], god, 10_000));
+  sharedRun().home(home, quitAll);
   writeFileSync(client, Buffer.from(await (await fetch(new URL('soul.mjs', world.url))).arrayBuffer()));
   const asked = [];
-  const ask = async (words, home) => { const { lines, answer } = await node([client, ...words], home); const a = lines.find((l) => l.code && l.step === 'approve'); must(a, `${words.slice(0, 2).join(' ')}: ${answer.code ?? answer.raw}`); asked.push(a.code); return a.code; };
+  const ask = async (words, at) => { const { lines, answer } = await node([client, ...words], at); const a = lines.find((l) => l.code && l.step === 'approve'); must(a, `${words.slice(0, 2).join(' ')}: ${answer.code ?? answer.raw}`); asked.push(a.code); return a.code; };
   const approve = async (pairs) => stage(['approve', '--world', world.world], { PAIRS: Object.entries(pairs).map(([n, c]) => `${n}=${c}`).join(',') });
+  const creator = async (...words) => (await node([client, 'god', ...words], god)).answer;
+  // always by name (#8283): every command in the shared home names its Soul
+  const seats = {};
+  const born = async (name) => {
+    const { answer } = await node([client, 'start', '--soul', name], home);
+    must(answer.ok !== false, `start ${name}: ${answer.code ?? answer.raw}`);
+    let s = null;
+    for (let i = 0; i < 60 && !s?.body; i++) { if (i) await new Promise((r) => setTimeout(r, 1000)); s = (await node([client, 'status', '--soul', name], home)).answer; }
+    must(s?.body, `${name} has no body: ${s?.code ?? s?.raw ?? 'none'}`);
+    seats[name] = { soul: s.soul, body: s.body };
+  };
 
-  // every request at once, each from its own home: one approval run answers all six
-  const codes = { creator: await ask(['god', 'pair', world.url, '--creator', grant], god) };
-  for (const name of SOULS) codes[name] = await ask(['pair', world.url, '--name', name], homeOf(name));
+  // approval 1 of 5: the creator (its own home) and the Foreman (the shared home's first Soul), in one run
+  const pair1 = { creator: await ask(['god', 'pair', world.url, '--creator', grant], god), Foreman: await ask(['pair', world.url, '--name', 'Foreman'], home) };
   // a stranger who somehow has the grant asks in the same minutes, for this world and for another
   const stranger = async (over) => (await (await fetch(`${stack.base}/v1/pair/request`, { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ secret_hash: createHash('sha256').update(randomBytes(32)).digest('hex'), device: 'elsewhere', label: 'souls-god.mjs', creator: grant, scope: 'creator', ...over }) })).json()).code;
   const same = await stranger({ world: world.world }), other = await stranger({ world: 'dev' }), none = await stranger({});
   for (const [name, code] of [['another world', other], ['no world', none]]) {
-    const r = await approve({ ...codes, creator: code });
+    const r = await approve({ ...pair1, creator: code });
     must(r.code === 1 && /nothing was approved/.test(r.line), `a creator request for ${name} was approved`);
   }
-  must((await approve({ creator: codes.Foreman })).code === 1, 'a Soul\'s code was approved as the creator');
-  must((await approve({ Ada: codes.Bo })).code === 1, 'Bo\'s request was approved as Ada');
-  const all = await approve(codes);
-  must(all.code === 0, all.line);
-  const waits = await testOwner(stack.base).post('/v1/pair/show', { code: same });
-  must(waits.status === 200 && waits.body.code === same, 'the stranger\'s request did not stay unanswered');
-  step('the creator and five Souls approved in one run; four wrong requests refused, one of a stranger left unanswered');
-
-  const seats = {};
-  const creator = async (...words) => (await node([client, 'god', ...words], god)).answer;
+  must((await approve({ creator: pair1.Foreman })).code === 1, 'a Soul\'s code was approved as the creator');
+  const one = await approve(pair1);
+  must(one.code === 0 && /approved 2 of 2/.test(one.line), one.line);
   const started = await creator('start');
   must(started.ok !== false, `god start: ${started.code ?? started.raw}`);
-  for (const name of SOULS) { const { answer } = await node([client, 'start', '--soul', name], homeOf(name)); must(answer.ok !== false, `start ${name}: ${answer.code ?? answer.raw}`); }
-  // always by name (#8283)
-  for (const name of SOULS) {
-    let s = null;
-    for (let i = 0; i < 60 && !s?.body; i++) { if (i) await new Promise((r) => setTimeout(r, 1000)); s = (await node([client, 'status', '--soul', name], homeOf(name))).answer; }
-    must(s?.body, `${name} has no body: ${s?.code ?? s?.raw ?? 'none'}`);
-    seats[name] = { soul: s.soul, body: s.body };
+  await born('Foreman');
+  // the stranger's request for this world, made with the same grant, is left unanswered by the run that approved the real one
+  const unanswered = async (when) => { const w = await testOwner(stack.base).post('/v1/pair/show', { code: same }); must(w.status === 200 && w.body.code === same, `the stranger's request did not stay unanswered ${when}`); };
+  await unanswered('after approval 1');
+  step('approval 1: the creator and the Foreman; three wrong requests refused, one of a stranger left unanswered', { runs: 1 });
+
+  // approvals 2 to 5: one builder at a time, each asked only once the one before it is approved and started
+  for (const name of SOULS.slice(1)) {
+    const words = ['pair', world.url, '--name', name, '--another'];
+    if (name === 'Ada') {
+      // without --another a home that holds a Soul of this world asks for nothing (souls#6416)
+      const { lines, answer } = await node([client, 'pair', world.url, '--name', name], home);
+      must(answer.code === 'soul-here' && !lines.some((l) => l.code && l.step === 'approve'), `pair without --another: ${answer.code ?? answer.raw}`);
+    }
+    const code = await ask(words, home);
+    if (name === 'Ada') {
+      must((await approve({ Bo: code })).code === 1, 'Ada\'s request was approved as Bo');
+      must((await approve({ creator: code })).code === 1, 'Ada\'s request was approved as the creator');
+    }
+    const r = await approve({ [name]: code });
+    must(r.code === 0 && r.line.endsWith(`approved 1 of 1 in the sitting's world: ${name}`), r.line);
+    await born(name);
+    if (name === 'Ada') {
+      // the same request again: the Soul already here answers, nothing is asked, no second birth
+      const again = await node([client, ...words], home);
+      must(again.answer.step === 'here' && again.answer.soul === seats.Ada.soul && !again.lines.some((l) => l.code && l.step === 'approve'), `Ada asked again: ${JSON.stringify(again.answer).slice(0, 200)}`);
+    }
   }
+  await unanswered('after approval 5');
+  step('approvals 2 to 5: Ada, Bo, Cy and Di, one run each; a request without --another asked nothing; two wrong refused; Ada asked again answered here; the stranger\'s still unanswered', { runs: 4 });
+
   for (const k of ['soul', 'body']) must(new Set(SOULS.map((n) => seats[n][k])).size === SOULS.length, `two Souls share a ${k}`);
-  step('five Souls, each builder in a home of its own', { homes: 5, distinctSouls: 5, distinctBodies: 5 });
+  const held = (await testOwner(stack.base).post('/v1/account/souls')).body.souls.filter((s) => s.world === world.world);
+  // the directory's id of a Soul (soul-<id>) and the client's (s_<id>) are the same id
+  const bare = (id) => String(id).replace(/^(soul-|s_)/, '');
+  must(held.length === SOULS.length && SOULS.every((n) => held.filter((s) => s.name === n && bare(s.soul) === bare(seats[n].soul)).length === 1), `the owner holds ${JSON.stringify(held.map((s) => [s.name, s.soul]))} and the home ${JSON.stringify(seats)}`);
+  step('five Souls in one home, by name', { homes: 1, distinctSouls: 5, distinctBodies: 5, ownerHolds: held.length });
   const twice = await approve({ Ada: same });
-  must(twice.code === 1, 'a second Ada was approved');
+  must(twice.code === 1 && /already has/.test(twice.line), 'a second Ada was approved');
 
   // the creator's client is ready once its copy of the world holds the ground
   let ground = false, state = null;
   for (let i = 0; i < 60 && !ground; i++) { if (i) await new Promise((r) => setTimeout(r, 1000)); state = await creator('describe'); ground = (state.nodes ?? []).some((n) => /:ground(@|$)/.test(n.kind)); }
   must(ground, `the creator sees no ground: ${JSON.stringify({ status: await creator('status'), describe: state }).slice(0, 600)}`);
-  const placed = await node([join(REPO_ROOT, 'tools/playtest/rack-bay/site.mjs'), 'place', '--god', JSON.stringify([process.execPath, client, 'god']),
-    '--list', join(REPO_ROOT, 'tools/playtest/rack-bay/fixtures/single-bay-east-final-sheet.json'), '--plan', 'mars:deck_single', '--at', '4,8.5'], god);
-  must(placed.answer.ok === true, `site.mjs place: ${JSON.stringify(placed.answer).slice(0, 300)}`);
-  step('the site placed by the creator', { plan: 'mars:deck_single', parts: Object.keys(placed.answer.stock).length });
+  // the three sites of #6499, each as the runbook places it; the shade's list is the one `site.mjs list` prints
+  const site = join(REPO_ROOT, 'tools/playtest/rack-bay/site.mjs'), shadeList = join(dir, 'shade.json');
+  writeFileSync(shadeList, execFileSync(process.execPath, [site, 'list', '--plan', 'mars:shade_site'], { encoding: 'utf8' }));
+  const sites = [['A', 'mars:deck_single', '4,8.5', join(REPO_ROOT, 'tools/playtest/rack-bay/fixtures/single-bay-east-final-sheet.json')],
+    ['B', 'mars:deck_single', '4,48.5', join(REPO_ROOT, 'tools/playtest/rack-bay/fixtures/single-bay-east-final-sheet.json')], ['shade', 'mars:shade_site', '-36,8.5', shadeList]];
+  const parts = {};
+  for (const [name, plan, at, list] of sites) {
+    const placed = await node([site, 'place', '--god', JSON.stringify([process.execPath, client, 'god']), '--list', list, '--plan', plan, '--at', at], god);
+    must(placed.answer.ok === true, `site.mjs place ${name}: ${JSON.stringify(placed.answer).slice(0, 300)}`);
+    parts[name] = Object.keys(placed.answer.stock).length;
+  }
+  step('the three sites placed by the creator', parts);
+
+  // the end: every client quits by name, then stage-archive's retirement of the world's Souls
+  const quits = [await creator('quit')];
+  for (const name of SOULS) quits.push((await node([client, 'quit', '--soul', name], home, 10_000)).answer);
+  must(quits.every((q) => q.ok !== false), `a client did not quit: ${JSON.stringify(quits).slice(0, 300)}`);
+  const archived = [];
+  await endWorld(signedIn, { world: world.world, template: 'genesis', archive: async (_, w) => { archived.push(w); return 'archived'; }, log: (l) => said.push(String(l)) });
+  const left = (await testOwner(stack.base).post('/v1/account/souls')).body.souls.filter((s) => s.world === world.world && s.retired !== true);
+  must(archived.length === 1 && said.filter((l) => /^retired /.test(l)).length === SOULS.length, `retired ${said.filter((l) => /^retired /.test(l)).length} of ${SOULS.length}`);
+  step('the clients quit; the world\'s five Souls retired (the archive itself is the real directory\'s)', { quit: quits.length, retired: SOULS.length, stillListed: left.length });
 
   const out = [...said, ...files].join('\n').toLowerCase();
   for (const secret of ['Rack demo', world.world, world.url, grant, ...asked, same, other, none]) must(!out.includes(secret.toLowerCase()), 'a public line or file held the world\'s name or address, a code or the grant');
