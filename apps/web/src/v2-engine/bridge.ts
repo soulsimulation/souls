@@ -2,6 +2,7 @@
 // (v2/web/src/source/worker.ts: the stream's pointer and parts, played on the replica's WASM in a worker), keeps the
 // public nodes and body samples it hands on, and keeps the page's `takes` and Souls list as the old socket would: the
 // last chunks of every Soul's body (takes.ts) and one PublicSoul a body. Nothing here draws or decides; LiveWorld does.
+import type { PlayDelay } from '../play-delay.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, TICK_US, type BeatGesture, heldToBeat, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
 import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, seededLookOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
 import type { DefaultFamily } from './source/family-record.ts';
@@ -75,7 +76,9 @@ export type V2View = {
   /** The last frames (node ids) a sample could not be placed in, and the slot it named, newest last: for checks. */
   unplacedFrames: string[];
   /** `playDelay`: the ticks the page plays behind serverTick (LiveWorld's live delay for this source, B3-4). */
-  takes: { serverTick: number; chunks: RecordedChunk[]; receivedAt: number; playDelay: number };
+  takes: { serverTick: number; chunks: RecordedChunk[]; receivedAt: number; playDelay: number; follow?: PlayDelay };
+  /** #8093, counted, never sent: the delay this viewer's page plays at now, and how often it has changed. */
+  follow?: PlayDelay;
   souls: Map<string, V2Soul>;
   /** World time (µs) the parts reach. */
   newestTo: number | null;
@@ -915,7 +918,7 @@ export class V2Bridge {
       // the newest climb before the cut still says which holds a body standing at the top holds
       if (t.holdClimbs) { let c = 0; while (c + 1 < t.holdClimbs.length && t.holdClimbs[c + 1].start < cut) c++; if (c) t.holdClimbs.splice(0, c); }
     }
-    this.take({ serverTick: end, chunks: [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick), receivedAt: performance.now(), playDelay: PLAY_DELAY });
+    this.take({ serverTick: end, chunks: [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick), receivedAt: performance.now(), playDelay: PLAY_DELAY, ...(this.view.follow ? { follow: this.view.follow } : {}) });
   }
 
   private take(takes: V2View['takes']): void { this.view.takes = takes; this.onTakes?.(takes); }
