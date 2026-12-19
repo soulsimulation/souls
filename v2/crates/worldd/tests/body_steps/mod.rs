@@ -143,13 +143,20 @@ pub fn flat(a: Vec3, b: Vec3) -> i64 {
 /// The jumps in `rows`: each pair of rows one after the other more than [`STEP`] apart, in words; and the longest
 /// step between two rows in a row, µm.
 pub fn jumps(rows: &[Row]) -> (Vec<String>, i64) {
+    jumps_over(rows, STEP)
+}
+
+/// [`jumps`] with its own bound: for a thing so wide that its places are taken from farther than [`STEP`] from its
+/// middle, where a body in one of them is put.
+#[allow(dead_code)]
+pub fn jumps_over(rows: &[Row], step: i64) -> (Vec<String>, i64) {
     let (mut out, mut longest) = (Vec::new(), 0);
     let m = |v: Vec3| format!("({:.2}, {:.2})", v.x as f64 / 1e6, v.z as f64 / 1e6);
     for w in rows.windows(2) {
         let (a, b) = (&w[0], &w[1]);
         let d = flat(a.at, b.at);
         longest = longest.max(d);
-        if d > STEP {
+        if d > step {
             out.push(format!(
                 "tick {} to {}: {:.2} m at once, from {} to {}{}",
                 a.tick,

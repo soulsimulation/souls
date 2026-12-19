@@ -46,7 +46,7 @@ use replica::rules::json::{self, Value as Json};
 use worldd::answers::{self, JOIN};
 
 mod body_steps;
-use body_steps::{Row, STEP, flat, in_world, jumps, parts, rows};
+use body_steps::{Row, STEP, flat, in_world, jumps, jumps_over, parts, rows};
 mod world_child;
 use world_child::SpawnWorld;
 
@@ -540,12 +540,18 @@ fn reopened(
     play: impl FnOnce(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path),
     again: Option<impl FnOnce(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path)>,
 ) {
-    reopened_in(&world(), name, play, again);
+    reopened_in(
+        (&world(), &["chair", "table", "bench", "bicycle"], STEP),
+        name,
+        play,
+        again,
+    );
 }
 
-/// [`reopened`], in the world of the facts `text`.
+/// [`reopened`], in the world of the facts `text`, its bodies in the places of the things `used`, and no step of one
+/// longer than `most`, µm.
 fn reopened_in(
-    text: &str,
+    (text, used, most): (&str, &[&str], i64),
     name: &str,
     play: impl FnOnce(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path),
     again: Option<impl FnOnce(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path)>,
@@ -602,16 +608,16 @@ fn reopened_in(
         }
     }));
     let (me, other) = souls.get().expect("both Souls were born");
-    let things = ["chair", "table", "bench", "bicycle"].map(|n| im.nodes[n]);
+    let things: Vec<Id> = used.iter().map(|n| im.nodes[*n]).collect();
     let mut all = Vec::new();
     for (who, body) in [("the first Soul", me), ("the second Soul", other)] {
         let rows = rows(&dir, &im.tree, &things, body);
-        let (found, longest) = jumps(&rows);
+        let (found, longest) = jumps_over(&rows, most);
         println!(
             "{name}: {who}: {} rows; longest step {:.3} m (bound {:.1} m); jumps {}",
             rows.len(),
             longest as f64 / 1e6,
-            STEP as f64 / 1e6,
+            most as f64 / 1e6,
             found.len()
         );
         for j in &found {
@@ -878,8 +884,9 @@ fn a_place_nobody_can_stand_at_is_refused_by_name_until_the_table_is_moved_away(
         why
     };
     let before = std::cell::RefCell::new(None);
+    // A body at the table is put at its middle, up to 1.46 m from where this one's places are taken from.
     reopened_in(
-        &against_a_wall(),
+        (&against_a_wall(), &["walled"], 1_500_000),
         "against-a-wall",
         |a, _, _, _, im, _| *before.borrow_mut() = Some(refused(a, im)),
         Some(
