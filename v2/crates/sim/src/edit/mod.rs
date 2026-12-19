@@ -877,6 +877,11 @@ fn effects(
                         show(n)
                     ),
                 })?;
+                // #8380: rows that leave the field as it is write nothing. They once wrote the whole field as a set
+                // (a terrain's 5.4 MB for a cells row of no amounts, or for a whole row the field already holds).
+                if to == now {
+                    continue;
+                }
                 let change = match replica::edit::changed_rows(&now, &to) {
                     Some(rows) => {
                         fields.insert((n, *on), to);

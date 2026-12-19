@@ -4290,12 +4290,22 @@ mod field_rows_tests {
         let delta = context_delta(&before, &after).unwrap();
         let small = compacted(&before, delta.clone()).unwrap();
         let m = map(&small).unwrap();
+        // The two rows whole, or as their changed cells where this run writes cells rows
+        // (`crate::edit::cells::writing`, off unless a run turns it on by name).
+        let two = if crate::edit::cells::writing() {
+            let cells =
+                crate::edit::changed_rows_as(&tiles(&[1; 32]), &tiles(&changed), true).unwrap();
+            assert!(cells.len() == 2 && cells.iter().all(crate::edit::cells::in_place));
+            cells
+        } else {
+            vec![row(4, 2), row(20, 3)]
+        };
         assert_eq!(
             m[&FIELD_ROWS],
             Value::Array(vec![Value::Array(vec![
                 id(1).to_value(),
                 Value::Uint(25),
-                Value::Array(vec![row(4, 2), row(20, 3)]),
+                Value::Array(two),
             ])]),
             "node 1 as its two rows"
         );
@@ -4334,6 +4344,46 @@ mod field_rows_tests {
             ])]),
         )]));
         assert!(expanded(&before, &none).is_err());
+    }
+
+    /// #8380: field rows that hold cells rows read back whole on the state they were made on, and are refused on any
+    /// other: an amount is never added to bytes it was not made on, nor a second time.
+    #[test]
+    fn a_cells_delta_played_on_another_state_is_refused_and_never_applied() {
+        let ground = |b: &[u8]| BTreeMap::from([(25, tiles(b)), (7, Value::Uint(0))]);
+        let mut changed = [1u8; 32];
+        changed[4] = 2;
+        changed[20] = 3;
+        let before = projection(vec![(1, ground(&[1; 32]))]);
+        let after = projection(vec![(1, ground(&changed))]);
+        let cells = crate::edit::changed_rows_as(&tiles(&[1; 32]), &tiles(&changed), true).unwrap();
+        assert!(cells.iter().all(crate::edit::cells::in_place));
+        let whole = context_delta(&before, &after).unwrap();
+        let Value::Map(mut small) = whole.clone() else {
+            panic!("a delta is a map")
+        };
+        small.insert(2, Value::Array(Vec::new()));
+        small.insert(
+            FIELD_ROWS,
+            Value::Array(vec![Value::Array(vec![
+                id(1).to_value(),
+                Value::Uint(25),
+                Value::Array(cells),
+            ])]),
+        );
+        let small = Value::Map(small);
+        assert_eq!(expanded(&before, &small).unwrap(), whole, "read back whole");
+        // Another state: one of the two rows holds other bytes. The state after the delta: a second time.
+        let mut other = [1u8; 32];
+        other[20] = 9;
+        for (what, state) in [
+            ("another state", projection(vec![(1, ground(&other))])),
+            ("a second time", after.clone()),
+        ] {
+            let kept = state.clone();
+            assert!(expanded(&state, &small).is_err(), "{what}");
+            assert_eq!(state, kept, "{what}: the state is as it was");
+        }
     }
 
     /// The keyed rows of `delta` merged into `before`, as a whole cut's reader merges them, unvalidated.
