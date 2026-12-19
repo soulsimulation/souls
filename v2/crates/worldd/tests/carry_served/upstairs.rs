@@ -99,13 +99,17 @@ fn upstairs_world(d: &Path) -> String {
                     ]),
                 ),
             ]));
-            // The beam on the deck, its length (its own z) along the building's x.
-            a.push(part(
-                "upstairs-beam",
-                "testworld-rack-beam@1",
-                [-8_500, DECK, 0, 90_000],
-                None,
-            ));
+            // The beam on the deck, its length (its own z) along the building's x: a thing at the root, which the
+            // import puts on the floor it stands on.
+            a.push(obj(vec![
+                ("id", json::Value::s("upstairs-beam")),
+                ("def", json::Value::s("testworld-rack-beam@1")),
+                ("ref", json::Value::s("testworld-rack-beam@1")),
+                ("parent", json::Value::Null),
+                ("pose", nums(&[AT[0] - 8_500, DECK, AT[1], 90_000])),
+                ("scale_ppm", num(1_000_000)),
+                ("name", json::Value::s("a beam on the deck")),
+            ]));
             // Upstairs: the wall across the way, either side of its doorway.
             for (id, z) in [("upper-wall-north", 2_300), ("upper-wall-south", -2_300)] {
                 a.push(part(
