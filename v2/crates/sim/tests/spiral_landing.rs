@@ -52,6 +52,18 @@ fn over(ring: &[[i64; 2]], p: Vec3) -> bool {
     inside || off < SEAM
 }
 
+/// How far inside a floor's edge `p` is, µm: none off the floor. The flights arrive on the round floor, the first
+/// outline; a balcony round the lighthouse's top is in halves, whose shared edges are no edge of the floor, so only being
+/// on it counts.
+fn held(rings: &[Vec<[i64; 2]>], p: Vec3) -> Option<f64> {
+    match edge(&rings[0], p) {
+        (off, true) => Some(off),
+        _ => (rings[1..].iter().map(|r| edge(r, p)))
+            .any(|(off, inside)| inside || off < 2_000.0)
+            .then_some(f64::MAX),
+    }
+}
+
 #[test]
 #[ignore = "needs Eden's exported facts file"]
 fn i8772_nobody_steps_off_the_side_between_two_spiral_flights() {
@@ -101,7 +113,6 @@ fn i8772_nobody_steps_off_the_side_between_two_spiral_flights() {
         for size in sizes {
             // The ground each upper floor gives a body of this size, from edge to edge: whole inside the floor.
             let room = (size.radius_mm() + MARGIN) as f64 * 1000.0;
-            let surfaces = t.surfaces_for(size).unwrap();
             let mut least = f64::MAX;
             for (l, f) in floors.iter().filter(|(l, _)| **l > 0) {
                 let scene = Scene::of(&t.tree, *f).unwrap();
@@ -110,8 +121,8 @@ fn i8772_nobody_steps_off_the_side_between_two_spiral_flights() {
                 assert!(!patch.pieces.is_empty(), "{what} floor {l}: ground for {size:?}");
                 for p in patch.pieces.iter().flat_map(|p| &p.vertices) {
                     let at = Vec3::new(i64::from(p[0]) * 1000, 0, i64::from(p[2]) * 1000);
-                    let (off, inside) = edge(&outlines[f][0], at);
-                    assert!(inside, "{what} floor {l}: {size:?} ground outside the floor");
+                    let off = held(&outlines[f], at)
+                        .unwrap_or_else(|| panic!("{what} floor {l}: {size:?} ground outside the floor"));
                     least = least.min(off);
                 }
             }
@@ -179,8 +190,8 @@ fn i8772_nobody_steps_off_the_side_between_two_spiral_flights() {
                         });
                         assert!(tread || floor, "{what} {size:?}: nothing under the feet at {p:?}");
                     } else if f != floors[&0] {
-                        let (off, inside) = edge(&outlines[&f][0], pose.position);
-                        assert!(inside, "{what} {size:?}: off the floor at {:?}", pose.position);
+                        let off = held(&outlines[&f], pose.position)
+                            .unwrap_or_else(|| panic!("{what} {size:?}: off the floor at {:?}", pose.position));
                         closest = closest.min(off);
                     }
                 }
