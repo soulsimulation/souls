@@ -463,6 +463,15 @@ fn file(rooms: &mut Rooms, tree: &Tree, thing: Id, floor: Id) {
     }
 }
 
+/// Takes `things` out of every room of `rooms` they are filed in ([`Bodies::refile_seats`]); a room and kind left
+/// with no thing is dropped.
+fn unfile(rooms: &mut Rooms, things: &BTreeSet<Id>) {
+    rooms.retain(|_, filed| {
+        filed.retain(|t| !things.contains(t));
+        !filed.is_empty()
+    });
+}
+
 /// Where the log last had each body: its pose, and its stance when that pose is in a seat's slot (K18, #3160;
 /// K18c, #3176). What a restart builds its bodies at.
 pub type Placed = BTreeMap<Id, (Pose, Option<Stance>)>;
@@ -1003,6 +1012,14 @@ impl Bodies {
                 file(&mut self.rooms, tree, t, floor);
             }
         }
+    }
+
+    /// Files again the seats ordinary acts moved (`crate::edit_places::follow`, #8385), as `tree` (the live tree) holds
+    /// them: each is taken out of the rooms it was filed in where it stood before, then filed in those it is in now,
+    /// so a sit by kind finds it in the room it was carried into and no longer in the one it left.
+    pub fn refile_seats(&mut self, tree: &Tree, things: &BTreeSet<Id>) {
+        unfile(&mut self.rooms, things);
+        self.file_seats(tree, things.iter().copied());
     }
 
     /// Whether `room` holds a seat of `kind` (taken or free; [`Bodies::seat_by_kind`]).
@@ -4618,6 +4635,31 @@ fn main_room(tree: &Tree, node: Id) -> Option<Id> {
         }
     }
     best.map(|(_, id)| id)
+}
+
+#[cfg(test)]
+mod refile_tests {
+    use super::*;
+
+    /// #8385: a moved thing leaves the rooms it was filed in, under every name; other things, and rooms that still
+    /// hold one, stay.
+    #[test]
+    fn i8385_a_moved_thing_is_taken_out_of_the_rooms_it_left() {
+        let id = |n| Id::new(replica::ids::Scope([0x85; 16]), n).unwrap();
+        let (hall, yard, moved, still) = (id(1), id(2), id(3), id(4));
+        let key = |room: Id, kind: &str| (room, kind.to_owned());
+        let mut rooms = Rooms::new();
+        for kind in ["test:plain", "test:entry"] {
+            rooms.insert(key(hall, kind), BTreeSet::from([moved, still]));
+            rooms.insert(key(yard, kind), BTreeSet::from([moved]));
+        }
+        unfile(&mut rooms, &BTreeSet::from([moved]));
+        let left: Rooms = ["test:entry", "test:plain"]
+            .into_iter()
+            .map(|kind| (key(hall, kind), BTreeSet::from([still])))
+            .collect();
+        assert_eq!(rooms, left);
+    }
 }
 
 #[cfg(test)]
