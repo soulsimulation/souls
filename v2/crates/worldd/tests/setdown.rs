@@ -62,6 +62,11 @@ fn progress_once(frame: &[u8]) -> bool {
     true
 }
 
+thread_local! {
+    /// The words of the last refusal answered on this test's thread.
+    static REFUSED: std::cell::RefCell<String> = std::cell::RefCell::default();
+}
+
 const LINEAGE: Scope = Scope([0xd4; 16]);
 const CHAIR: &str = include_str!("../../replica/fixtures/seats/chair.diag");
 
@@ -654,8 +659,10 @@ impl Client {
             (Some(Value::Uint(2)), _) => match a.get(&4) {
                 Some(Value::Text(t)) => {
                     // The refusal's words (field 8), for reading.
-                    if let Some(Value::Text(d)) = a.get(&8) {
-                        println!("refused {}: {}", t.as_str(), d.as_str());
+                    if let Some(Value::Bytes(d)) = a.get(&8) {
+                        let d = String::from_utf8_lossy(d).into_owned();
+                        println!("refused {}: {d}", t.as_str());
+                        REFUSED.with(|r| *r.borrow_mut() = d);
                     }
                     Err(t.as_str().to_owned())
                 }
@@ -1021,6 +1028,89 @@ fn a2_refusals_leave_the_thing_held_and_two_hands_are_counted() {
     assert_eq!(at(&r, crate_()).0, Some(ground()));
     assert_eq!(free(&r, body), 2, "both hands free");
     run.stop();
+}
+
+/// #8798: the point the last refusal names to walk to, µm.
+fn named_point() -> (i64, i64) {
+    let words = REFUSED.with(|r| r.borrow().clone());
+    let at = words
+        .split("stand at (")
+        .nth(1)
+        .and_then(|w| w.split(')').next())
+        .unwrap_or_else(|| panic!("a point to walk to: {words}"));
+    let mut mm = at.split(", ").map(|n| n.parse::<i64>().expect("whole mm"));
+    (mm.next().unwrap() * 1000, mm.next().unwrap() * 1000)
+}
+
+/// #8798: a thing put down by a Soul 15 m from the place its words name jumped there. Each word that names a place is
+/// refused `out-of-reach` and the thing stays in the hand; from the point the refusal names the same words are done,
+/// the thing within a form's reach of the body (1.5 m); a body's own `put` is refused as the set-down is. The same
+/// for a two-handed crate, and the log gives the same place after a restart.
+#[test]
+fn i8798_a_thing_is_put_down_only_within_reach() {
+    let (run, mut a, _b) = serve("i8798");
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    a.act("test:take", Some(vessel()), BTreeMap::new())
+        .expect("the take lands");
+    let held = at(&run.replay(), vessel());
+    assert_eq!(held.0, Some(body), "held by the body");
+    let s = first_spot();
+    let far = (s.x, s.z + 15_000_000);
+    walk_to(&mut a, far.0, far.1);
+    let by = |w: &str, anchor: Id| {
+        let mut m = word(w);
+        m.insert(2, anchor.to_value());
+        m
+    };
+    // The crate has no front; `in_front_of` and `behind` are asked of a table in the planner's own test.
+    for w in ["next_to", "against", "in", "on"] {
+        let down = a.act(SET_DOWN, Some(vessel()), by(w, crate_()));
+        println!("#8798 {w}, from 15 m: {down:?}");
+        assert_eq!(down, Err("out-of-reach".to_owned()), "{w}");
+        assert_eq!(at(&run.replay(), vessel()), held, "{w}: still in the hand");
+        named_point();
+    }
+    let text = |w: &str| Value::Bytes(w.as_bytes().to_vec());
+    let put = a.act(
+        "test:place",
+        Some(rack()),
+        named(&[
+            ("thing", vessel().to_value()),
+            ("at", text("next_to")),
+            ("anchor", crate_().to_value()),
+        ]),
+    );
+    assert_eq!(put, Err("out-of-reach".to_owned()), "a body's own put");
+    assert_eq!(at(&run.replay(), vessel()), held, "still in the hand");
+    // From the point named, the same words.
+    let (x, z) = named_point();
+    walk_to(&mut a, x, z);
+    a.act(SET_DOWN, Some(vessel()), by("next_to", crate_()))
+        .expect("put down from the point named");
+    let down = at(&run.replay(), vessel());
+    assert_eq!(down.0, Some(ground()), "on the open ground");
+    let me = track(&run, body).last().copied().expect("where it stands");
+    let d = ((down.2.x - me.x).pow(2) + (down.2.z - me.z).pow(2)).isqrt();
+    println!("#8798 put down {d} um from the body");
+    assert!(d <= 1_500_000, "within its reach: {d} um");
+    // A thing of another shape: the crate, from 15 m.
+    a.act("test:take", Some(crate_()), BTreeMap::new())
+        .expect("the crate is taken");
+    walk_to(&mut a, far.0, far.1);
+    let far_crate = a.act(SET_DOWN, Some(crate_()), by("next_to", rack()));
+    assert_eq!(far_crate, Err("out-of-reach".to_owned()), "a crate");
+    assert_eq!(at(&run.replay(), crate_()).0, Some(body), "still held");
+    let bytes = run.bytes();
+    run.stop();
+    let (again, _a2, _b2) = serve_on("i8798-restart", Mem::with(bytes), None);
+    assert_eq!(
+        at(&again.replay(), vessel()),
+        down,
+        "the log gives the same"
+    );
+    assert_eq!(at(&again.replay(), crate_()).0, Some(body), "still held");
+    again.stop();
 }
 
 /// `[[name, value], ...]`: a form's arguments by name.
