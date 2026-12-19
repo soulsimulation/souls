@@ -150,34 +150,145 @@ fn i8800_a_grip_of_one_hand_leaves_the_other() {
     run.stop();
 }
 
+/// An act's answers as they come.
+type Frames = std::sync::mpsc::Receiver<Vec<u8>>;
+
+/// The world in lockstep, its two Souls asking at the ticks they name.
+struct Lock {
+    run: Run,
+    sequence: BTreeMap<Id, u64>,
+}
+
+impl Lock {
+    /// The world on the log `store` holds, the plank's grips as [`plank_grips`] gives them.
+    fn on(store: Mem, one_hand: bool) -> Lock {
+        let mut cfg = config();
+        cfg.lockstep = true;
+        let rules = Rules {
+            kinds: plank_grips(one_hand).into(),
+            moves: Json::Obj(Vec::new()),
+        };
+        let world = answers::start(world(), rules, store.clone(), cfg).expect("the world starts");
+        Lock {
+            run: Run {
+                world,
+                store,
+                path: std::path::PathBuf::new(),
+            },
+            sequence: BTreeMap::new(),
+        }
+    }
+
+    fn ask(
+        &mut self,
+        tick: i64,
+        soul: Id,
+        verb: &str,
+        target: Id,
+        parameters: BTreeMap<u64, Value>,
+    ) -> Frames {
+        let s = self.sequence.entry(soul).or_default();
+        *s += 1;
+        let (reply, rx) = std::sync::mpsc::channel();
+        let bytes = intent_bytes(soul, *s, verb, Some(target), parameters);
+        self.run
+            .world
+            .events
+            .send(answers::Event::ArrivalAt { tick, bytes, reply })
+            .unwrap();
+        rx
+    }
+
+    fn to(&self, tick: i64) {
+        let (done, ran) = std::sync::mpsc::channel();
+        self.run
+            .world
+            .events
+            .send(answers::Event::RunTo { tick, done })
+            .unwrap();
+        ran.recv().expect("the clock ran");
+    }
+
+    /// The crew, started by the end of tick 3 with nothing lifted.
+    fn crew(&mut self) -> Id {
+        let kind = p(&[(1, Value::Text(name(&fullname(CARRY))))]);
+        let proposed = self.ask(1, w1(), "activity:propose", ground(), kind);
+        self.to(1);
+        let carry = self
+            .run
+            .created(&ended(&proposed).0.expect("proposed"), CARRY);
+        let steps = [
+            self.ask(2, w1(), "activity:join", carry, role("test:front")),
+            self.ask(2, w2(), "activity:join", carry, role("test:back")),
+            self.ask(3, w1(), "activity:start", carry, BTreeMap::new()),
+        ];
+        self.to(3);
+        for rx in &steps {
+            ended(rx).0.expect("the crew stands at the plank");
+        }
+        carry
+    }
+}
+
+/// An act's final answer, and a refusal's detail.
+fn ended(rx: &Frames) -> (Result<Vec<u64>, String>, String) {
+    let f = rx
+        .try_iter()
+        .find(|f| answers::progress_of(f).is_none())
+        .expect("a final answer");
+    let detail = match decode(&f).map(|d| d.value) {
+        Ok(Value::Map(m)) => match m.get(&2) {
+            Some(Value::Map(a)) => match a.get(&8) {
+                Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+                _ => String::new(),
+            },
+            _ => String::new(),
+        },
+        _ => String::new(),
+    };
+    (answer_in(&f).1, detail)
+}
+
+/// The most ticks a load found in its crew's hands at a start takes to lie on the ground.
+const DOWN_IN: i64 = 200;
+
 /// An old world, where a carrier holds a thing and the load at once, starts again by the rule: the load is set down as
-/// after any restart, the thing stays in its hand, and the next lift is refused until it is put down. The old world is
-/// one whose plank took a hand of each; started again, its grips take two.
+/// after any restart, within [`DOWN_IN`] ticks, the thing stays in its hand, and the next lift is refused until it is
+/// put down. The old world is one whose plank took a hand of each; started again, its grips take two.
 #[test]
 fn i8800_a_world_where_a_carrier_holds_both_sets_the_load_down_and_goes_on() {
     let store = Mem::with(Vec::new());
-    let (run, mut a, mut b) = served("i8800-old", true, store.clone());
-    a.act("test:take", Some(vessel()), BTreeMap::new())
-        .expect("a takes the vessel");
-    let carry = crew(&run, &mut a, &mut b);
-    a.act("carry:lift", Some(carry), the_plank())
-        .expect("lifted");
-    let asked = b.2;
-    run.stop();
+    let mut old = Lock::on(store.clone(), true);
+    let carry = old.crew();
+    let take = old.ask(4, w1(), "test:take", vessel(), BTreeMap::new());
+    old.to(60);
+    ended(&take).0.expect("a takes the vessel");
+    let lift = old.ask(61, w2(), "carry:lift", carry, the_plank());
+    old.to(70);
+    ended(&lift).0.expect("lifted with one hand each");
+    let r = old.run.replay();
+    assert_eq!(parent(&r, plank()).0, Some(carry), "a holds the load");
+    assert!(in_hand_of(&r, w1(), vessel()), "and the vessel");
+    let sequence = old.sequence.clone();
+    old.run.world.stop();
 
-    let (run, _, mut b) = served("i8800-new", false, store);
-    b.2 = asked;
-    let end = std::time::Instant::now() + Duration::from_secs(20);
-    while parent(&run.replay(), plank()).0 != Some(ground()) {
-        assert!(std::time::Instant::now() < end, "the load was set down");
-        std::thread::sleep(Duration::from_millis(50));
+    let mut new = Lock::on(store, false);
+    new.sequence = sequence;
+    let mut tick = 70;
+    while parent(&new.run.replay(), plank()).0 != Some(ground()) {
+        tick += 1;
+        assert!(tick <= 70 + DOWN_IN, "the load is set down in {DOWN_IN} ticks");
+        new.to(tick);
     }
-    assert!(in_hand_of(&run.replay(), w1(), vessel()), "still in hand");
-    let lift = b.act("carry:lift", Some(carry), the_plank());
-    println!("#8800 after the restart: {lift:?} {:?}", b.detail());
+    println!("#8800 set down {} ticks after the start", tick - 70);
+    assert!(in_hand_of(&new.run.replay(), w1(), vessel()), "still held");
+    let lift = new.ask(tick + 1, w2(), "carry:lift", carry, the_plank());
+    new.to(tick + 10);
+    let (lift, detail) = ended(&lift);
+    println!("#8800 after the restart: {lift:?} {detail:?}");
     assert_eq!(lift, Err("hands-full".to_owned()));
-    assert!(b.detail().is_some_and(|d| d.contains(&show(vessel()))));
-    run.stop();
+    assert!(detail.contains(&show(vessel())), "{detail}");
+    new.run.world.stop();
 }
 
 /// What became of a's take of the vessel and b's lift, and where each thing ended.
@@ -191,63 +302,32 @@ struct Crossed {
 /// In lockstep: the crew is started by tick 3, a takes the vessel from tick [`TAKE_AT`], b asks the lift at `lift_at`
 /// (never when none). Also the first tick after which the vessel is in a's hand.
 fn crossed(lift_at: Option<i64>) -> (Crossed, Option<i64>) {
-    let run = lockstep();
-    let mut sequence = BTreeMap::<Id, u64>::new();
-    let mut ask = |tick, soul: Id, verb: &str, target, parameters| {
-        let s = sequence.entry(soul).or_default();
-        *s += 1;
-        let (reply, rx) = std::sync::mpsc::channel();
-        let bytes = intent_bytes(soul, *s, verb, Some(target), parameters);
-        run.world
-            .events
-            .send(answers::Event::ArrivalAt { tick, bytes, reply })
-            .unwrap();
-        rx
-    };
-    let run_to = |tick| {
-        let (done, ran) = std::sync::mpsc::channel();
-        run.world
-            .events
-            .send(answers::Event::RunTo { tick, done })
-            .unwrap();
-        ran.recv().expect("the clock ran");
-    };
-    let answered = |rx: &std::sync::mpsc::Receiver<Vec<u8>>| {
-        rx.try_iter()
-            .find(|f| answers::progress_of(f).is_none())
-            .map(|f| answer_in(&f).1)
-            .expect("a final answer")
-    };
-    let kind = p(&[(1, Value::Text(name(&fullname(CARRY))))]);
-    let proposed = ask(1, w1(), "activity:propose", ground(), kind);
-    run_to(1);
-    let carry = run.created(&answered(&proposed).expect("proposed"), CARRY);
-    let steps = [
-        ask(2, w1(), "activity:join", carry, role("test:front")),
-        ask(2, w2(), "activity:join", carry, role("test:back")),
-        ask(3, w1(), "activity:start", carry, BTreeMap::new()),
-    ];
-    run_to(3);
-    for rx in &steps {
-        answered(rx).expect("the crew stands at the plank");
+    let mut w = Lock::on(Mem::with(Vec::new()), false);
+    let carry = w.crew();
+    let mut lift = None;
+    // Asked in the order they arrive.
+    if let Some(at) = lift_at.filter(|at| *at < TAKE_AT) {
+        lift = Some(w.ask(at, w2(), "carry:lift", carry, the_plank()));
     }
-    let take = ask(TAKE_AT, w1(), "test:take", vessel(), BTreeMap::new());
-    let lift = lift_at.map(|at| ask(at, w2(), "carry:lift", carry, the_plank()));
+    let take = w.ask(TAKE_AT, w1(), "test:take", vessel(), BTreeMap::new());
+    if let Some(at) = lift_at.filter(|at| *at >= TAKE_AT) {
+        lift = Some(w.ask(at, w2(), "carry:lift", carry, the_plank()));
+    }
     let mut in_hand = None;
     for tick in TAKE_AT..TAKE_AT + 40 {
-        run_to(tick);
-        if in_hand.is_none() && in_hand_of(&run.replay(), w1(), vessel()) {
+        w.to(tick);
+        if in_hand.is_none() && in_hand_of(&w.run.replay(), w1(), vessel()) {
             in_hand = Some(tick);
         }
     }
-    let r = run.replay();
+    let r = w.run.replay();
     let out = Crossed {
-        take: answered(&take),
-        lift: lift.as_ref().map(answered),
+        take: ended(&take).0,
+        lift: lift.as_ref().map(|l| ended(l).0),
         held: in_hand_of(&r, w1(), vessel()),
         carried: parent(&r, plank()).0 == Some(carry),
     };
-    run.world.stop();
+    w.run.world.stop();
     (out, in_hand)
 }
 
