@@ -2,10 +2,14 @@
   "format": "souls-entry/1",
   "kind": "eden:bench",
   "owner": "thing",
-  "state": {},
+  "state": {
+    "carry_crew": { "n": 29, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } }
+  },
   "points": {
     "front_left": { "role": "stand", "at_mm": [-400, 0, 574], "yaw_mdeg": 180000 },
-    "front_right": { "role": "stand", "at_mm": [400, 0, 574], "yaw_mdeg": 180000 }
+    "front_right": { "role": "stand", "at_mm": [400, 0, 574], "yaw_mdeg": 180000 },
+    "grip_left": { "role": "grip", "at_mm": [-785, 440, 0], "hand_offsets_mm": [[0, 0, -160], [0, 0, 160]] },
+    "grip_right": { "role": "grip", "at_mm": [785, 440, 0], "hand_offsets_mm": [[0, 0, -160], [0, 0, 160]] }
   },
   "slots": {
     "left": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [-400, 465, 20], "stand": "front_left" },

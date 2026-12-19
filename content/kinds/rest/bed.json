@@ -9,13 +9,16 @@
       "values": ["turned_down", "pulled_up"],
       "default": "turned_down",
       "audience": { "rule": "everyone" }
-    }
+    },
+    "carry_crew": { "n": 29, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } }
   },
   "links": { "sleeper": { "n": 1, "from": "body", "most": 2, "audience": { "rule": "everyone" } } },
   "points": {
     "left_side": { "role": "stand", "at_mm": [-1035, 0, -100], "yaw_mdeg": 90000 },
     "right_side": { "role": "stand", "at_mm": [1035, 0, -100], "yaw_mdeg": 270000 },
-    "foot": { "role": "grip", "at_mm": [0, 520, 900] }
+    "foot": { "role": "grip", "at_mm": [0, 520, 900] },
+    "grip_head": { "role": "grip", "at_mm": [0, 280, -1030], "hand_offsets_mm": [[-200, 0, 0], [200, 0, 0]] },
+    "grip_foot": { "role": "grip", "at_mm": [0, 280, 1010], "hand_offsets_mm": [[-200, 0, 0], [200, 0, 0]] }
   },
   "slots": {
     "left": { "admits": "body", "posture": "lie", "most": 1, "at_mm": [-360, 500, -100], "stand": "left_side" },

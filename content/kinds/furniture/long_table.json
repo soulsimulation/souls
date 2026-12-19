@@ -2,10 +2,15 @@
   "format": "souls-entry/1",
   "kind": "eden:long_table",
   "owner": "thing",
-  "state": { "clean": { "n": 28, "type": "bool", "default": true, "audience": { "rule": "everyone" } } },
+  "state": {
+    "clean": { "n": 28, "type": "bool", "default": true, "audience": { "rule": "everyone" } },
+    "carry_crew": { "n": 29, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } }
+  },
   "points": {
     "side": { "role": "stand", "at_mm": [0, 0, 850], "yaw_mdeg": 180000 },
-    "top": { "role": "contact", "at_mm": [0, 760, 0] }
+    "top": { "role": "contact", "at_mm": [0, 760, 0] },
+    "grip_left": { "role": "grip", "at_mm": [-1385, 730, 0], "hand_offsets_mm": [[0, 0, -200], [0, 0, 200]] },
+    "grip_right": { "role": "grip", "at_mm": [1385, 730, 0], "hand_offsets_mm": [[0, 0, -200], [0, 0, 200]] }
   },
   "geometry": { "bounds_mm": [2770, 745, 870] },
   "forms": {
