@@ -1186,7 +1186,14 @@ fn w3c_existing_text_store_redactions_refresh_publication_and_store_only_rebuild
     assert_eq!(w3c_append(&mut fork, &raw), 1);
     let store = Memory::default();
     let mut a =
-        Archiver::open_based_with_redactions(&store, PREFIX, &base, text.redactions()).unwrap();
+        Archiver::open_based_with_redactions(
+            &store,
+            PREFIX,
+            &base,
+            text.redactions(),
+            Default::default(),
+        )
+        .unwrap();
     a.push(0, fork.head.clone()).unwrap();
     a.push(1, raw).unwrap();
     a.flush().unwrap();
@@ -1224,7 +1231,9 @@ fn w3c_existing_text_store_redactions_refresh_publication_and_store_only_rebuild
     for bundle in &fresh {
         w3c_vectors(&fork.header, bundle);
     }
-    for (key, bytes) in archive::rebuild_views_with_redactions(&fetched, text.redactions()).unwrap()
+    for (key, bytes) in
+        archive::rebuild_views_with_redactions(&fetched, text.redactions(), Default::default())
+            .unwrap()
     {
         assert_eq!(
             store.get(&format!("{PREFIX}{key}")).unwrap().unwrap().bytes,
@@ -1232,7 +1241,14 @@ fn w3c_existing_text_store_redactions_refresh_publication_and_store_only_rebuild
         );
     }
     let reopened =
-        Archiver::open_based_with_redactions(&store, PREFIX, &base, text.redactions()).unwrap();
+        Archiver::open_based_with_redactions(
+            &store,
+            PREFIX,
+            &base,
+            text.redactions(),
+            Default::default(),
+        )
+        .unwrap();
     drop(reopened);
     assert_eq!(stored_bundles(&store, PREFIX, &fetched).unwrap(), fresh);
     assert_eq!(

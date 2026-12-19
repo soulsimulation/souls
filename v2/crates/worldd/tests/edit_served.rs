@@ -1536,7 +1536,8 @@ async fn g7b_standalone_metadata_creator_still_edits_without_a_directory() {
 
 /// #5006 row 14 (N2's test world, in CI): a creator's edit and its undo, through a real gateway, reach the world's
 /// public event index as its archiver thread writes it into the history export the page reads (nothing asks the
-/// world): a `souls:placed` row and a `souls:undone` row, each by the creator, the undo's after the edit's.
+/// world): a `souls:placed` row, the wall's own `souls:made` and a `souls:undone` row, each by the creator, the undo's after
+/// the edit's.
 #[tokio::test(flavor = "multi_thread")]
 async fn row14_a_creators_edit_and_its_undo_reach_the_public_event_index() {
     use replica::history::events::EventIndex;
@@ -1616,8 +1617,14 @@ async fn row14_a_creators_edit_and_its_undo_reach_the_public_event_index() {
     };
     println!("row 14: the creator's rows in the public event index: {rows:?}");
     let kinds: Vec<&str> = rows.iter().map(|(_, k)| k.as_str()).collect();
-    assert_eq!(kinds, ["souls:placed", "souls:undone"], "{rows:?}");
-    assert!(rows[0].0 < rows[1].0, "the undo after the edit: {rows:?}");
+    // The wall placed has a row of its own beside the edit's, which names the ground it was placed in (#8801).
+    assert_eq!(
+        kinds,
+        ["souls:made", "souls:placed", "souls:undone"],
+        "{rows:?}"
+    );
+    assert_eq!(rows[0].0, rows[1].0, "one edit: {rows:?}");
+    assert!(rows[1].0 < rows[2].0, "the undo after the edit: {rows:?}");
 }
 
 /// #3923: BUILDSAFE on a served world, in CI (N2's test world, no Eden facts): a wall where a Soul stands, once its
