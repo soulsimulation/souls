@@ -11045,7 +11045,7 @@ pub fn start<S: Storage + 'static>(
     let beats = line.clone();
     let part_beats = line.clone();
     let mut ticker = Ticker::new(line, mapping, last, real0).map_err(time)?;
-    let beat = Arc::new(Heartbeat::new(real0));
+    let beat = Arc::new(Heartbeat::loading(real0));
     let tier = match cfg.views {
         true => Some(Arc::new(Tier::start(
             world.header().clone(),
@@ -11697,6 +11697,8 @@ pub fn start<S: Storage + 'static>(
                 }
                 None
             };
+            // #8792: loaded. A tick is owed from here, by the clock the watchdog reads: what loading took is no stall.
+            beat.begin(real.now_us());
             loop {
                 if lockstep {
                     let Ok(e) = rx.recv() else { break };
@@ -14040,6 +14042,42 @@ mod tests {
         // And by HAND0 + 110 ms: ended at that tick.
         run_until(&world, &clock, HAND0 + DEADLINE + 10_000);
         assert_eq!(reason(&answer(&rx)), TIMED_OUT);
+        world.stop();
+    }
+
+    /// #8792: the heartbeat of a world whose clock thread still loads (held here as it makes its bodies) says the loop
+    /// has not begun, so the watchdog counts no stall; from the loop's beginning its time is that beginning's.
+    #[test]
+    fn a_world_loading_its_bodies_has_not_begun_to_tick() {
+        let long = Duration::from_secs(30);
+        let (held, loading) = channel();
+        let (go, release) = channel::<()>();
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.bodies = Some(Box::new(move |_: &Placed| {
+            held.send(()).unwrap();
+            let _ = release.recv();
+            Err(Refusal {
+                name: "test.no-bodies",
+                detail: "held, then none".into(),
+            })
+        }));
+        let w = toggles::World::build(1, 1, 0);
+        let world = start(w.replica, toggles::rules(), Held::new(Vec::new()), cfg).unwrap();
+        loading.recv_timeout(long).unwrap();
+        assert!(!world.beat.begun(), "it loads");
+        assert_eq!(world.beat.read().0, -1);
+        let loaded = world.real.now_us();
+        go.send(()).unwrap();
+        let end = Instant::now() + long;
+        while !world.beat.begun() {
+            assert!(Instant::now() < end, "its loop begins");
+            thread::sleep(Duration::from_millis(1));
+        }
+        let (tick, at) = world.beat.read();
+        assert!(
+            at >= loaded,
+            "tick {tick}: counted from {at}, loaded after {loaded}"
+        );
         world.stop();
     }
 

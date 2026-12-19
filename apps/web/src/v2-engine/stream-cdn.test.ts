@@ -22,6 +22,14 @@ test('no CDN named, another origin named, or ?streamcdn=0: the page origin, unch
   assert.equal(streamReadUrl(S, { v2StreamOrigin: STREAM_CDN }, '?streamcdn=1'), `https://stream.soul.game${S}`);
 });
 
+test('?ask=pointer goes to the reader as the hash, which no request carries (#8089)', () => {
+  assert.equal(streamReadUrl(S, { v2StreamOrigin: STREAM_CDN }, '?ask=pointer'), `https://stream.soul.game${S}#ask=pointer`);
+  assert.equal(streamReadUrl(S, {}, '?x=1&ask=pointer'), `${S}#ask=pointer`);
+  assert.equal(streamReadUrl(S, { v2StreamOrigin: STREAM_CDN }, '?streamcdn=0&ask=pointer'), `${S}#ask=pointer`);
+  assert.equal(streamReadUrl(S, {}, '?ask=other'), S);
+  assert.equal(new URL('pointer', `https://stream.soul.game${S}#ask=pointer`).href, `https://stream.soul.game${S}pointer`);
+});
+
 test('only a /s/ path is ever put on the CDN', () => {
   assert.equal(streamReadUrl('/w/eden/v2/bodies/', { v2StreamOrigin: STREAM_CDN }, ''), '/w/eden/v2/bodies/');
 });

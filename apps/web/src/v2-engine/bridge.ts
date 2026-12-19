@@ -59,7 +59,9 @@ type PartRec = { number: number; from: number; to: number; nodes: NodeRec[]; rem
 type HandChange = { node: string; at: number; body: string; slot: number | null; take: boolean; touch: [number, number, number] | null; inHand?: [number, number, number] };
 type Pointer = { newest: number | null; newestTo: number | null; period: number; anchorWorld: number; anchorWallMs: number; quietUntil: number | null; asleep?: true; stillUntil?: number | null;
   /** N14: the courses' places up to the time a still world is still to (the worker's), since it writes no part. */
-  courses?: CoursePlaces; leaves?: Record<string, number> };
+  courses?: CoursePlaces; leaves?: Record<string, number>;
+  /** #8089: the reader's direct asks so far (part-ask.ts). */
+  asks?: { asked: number; early: number; fallbacks: number } };
 type Msg = { t: 'pointer'; p: Pointer } | { t: 'part'; p: PartRec } | { t: 'snapshot'; s: { nodes: NodeRec[]; removed: string[] } } | { t: 'error'; message: string } | { t: 'format'; format: number }
   | { t: 'catching'; behind: number };
 
@@ -85,6 +87,11 @@ export type V2View = {
    *  and samples whose time is inside a chunk already made (drawn in the next one instead). */
   lateParts: number;
   lateSamples: number;
+  /** #8089, counted, never sent: parts asked for by number before the pointer named them, the asks answered "not there",
+   *  and whether a cache that keeps such an answer has switched them off. */
+  directAsks: number;
+  earlyAsks: number;
+  askFallbacks: number;
   /** #4684: the reader is catching up: how many parts it was behind at its latest word, and how many words it has said
    *  (each one the stream alive); absent once a part or a snapshot has come since. */
   catching?: { behind: number; said: number };
@@ -171,7 +178,7 @@ const samePlace = (a: NodeRec, b: NodeRec) => a.parent === b.parent && a.slot ==
 const KEEP_CHUNKS_US = 12_000_000;
 
 export class V2Bridge {
-  readonly view: V2View = { unplaced: 0, unplacedFrames: [], takes: { serverTick: 0, chunks: [], receivedAt: 0, playDelay: PLAY_DELAY }, souls: new Map(), newestTo: null, error: null, parts: 0, lateParts: 0, lateSamples: 0, speech: [], conversations: [], ticker: [], world: null };
+  readonly view: V2View = { unplaced: 0, unplacedFrames: [], takes: { serverTick: 0, chunks: [], receivedAt: 0, playDelay: PLAY_DELAY }, souls: new Map(), newestTo: null, error: null, parts: 0, lateParts: 0, lateSamples: 0, directAsks: 0, earlyAsks: 0, askFallbacks: 0, speech: [], conversations: [], ticker: [], world: null };
   private readonly nodes = new Map<string, NodeRec>();
   private readonly kindSlots = new Map<string, BodySlot[]>(Object.entries(KIND_SLOTS));
   /** #8301: a creator's kind definitions in the stream, by kind, and each kind's contact points, mm in its frame, once read. */
@@ -272,6 +279,7 @@ export class V2Bridge {
     // second). That is the world's time as surely as a part's end (the v2 page's clock.ts caughtUp), so the chunks it
     // completes are made, and a line said just before the world went still is shown, not held until something moves.
     if (m.t === 'pointer') {
+      if (m.p.asks) { this.view.directAsks = m.p.asks.asked; this.view.earlyAsks = m.p.asks.early; this.view.askFallbacks = m.p.asks.fallbacks; }
       keepPlaces(this.places, m.p.courses);
       this.keepLeaves(m.p.leaves);
       const q = this.stillTo(m.p);

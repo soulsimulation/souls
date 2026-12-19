@@ -164,7 +164,7 @@
   "assets/watering-can.js": {"files":1,"bytes":4953,"gzip":1725},
   "assets/words.js": {"files":1,"bytes":2283,"gzip":958},
   "assets/workbench.js": {"files":1,"bytes":9672,"gzip":4661},
-  "assets/worker.js": {"files":1,"bytes":53441,"gzip":17861},
+  "assets/worker.js": {"files":1,"bytes":60263,"gzip":19984},
   "assets/world-env.js": {"files":1,"bytes":15437,"gzip":6440},
   "assets/world-facts.js": {"files":1,"bytes":14828,"gzip":5893},
   "assets/world-state.js": {"files":1,"bytes":22480,"gzip":9150},
