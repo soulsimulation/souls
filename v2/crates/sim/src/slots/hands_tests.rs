@@ -905,7 +905,7 @@ fn i8800_hands_on_the_part_already_are_not_asked_for() {
 {1: "test:post", 2: "thing", 11: ["thing"]}
 {1: "test:crew", 2: "thing", 6: {1: ["thing"]}}
 "#;
-    let (walker, full, post, crew) = (id(2), id(11), id(12), id(13));
+    let (walker, held, post, crew) = (id(2), id(11), id(12), id(13));
     let all = hands(&families().0);
     let rows = [
         (Some(post), HELD, true),
@@ -931,7 +931,7 @@ fn i8800_hands_on_the_part_already_are_not_asked_for() {
         // In the crew's slot when its node is not under it.
         let (at, slot) = under.map_or((crew, Some(1)), |_| (id(1), None));
         for (node, kind, parent, slot, fields) in [
-            (full, "test:crate", walker, Some(1), BTreeMap::new()),
+            (held, "test:crate", walker, Some(1), BTreeMap::new()),
             (post, "test:post", at, slot, BTreeMap::new()),
             (
                 crew,
@@ -941,9 +941,10 @@ fn i8800_hands_on_the_part_already_are_not_asked_for() {
                 BTreeMap::from([(F_GRIPS, fields)]),
             ),
         ] {
+            let full = |k: &&String| replica::world_model::plain(k) == kind;
             draft.nodes.push(Node {
                 id: node,
-                kind: kind.to_owned(),
+                kind: kinds.keys().find(full).expect("its kind").clone(),
                 parent: Some(parent),
                 slot,
                 audience: Audience::Everyone,
@@ -958,8 +959,8 @@ fn i8800_hands_on_the_part_already_are_not_asked_for() {
             audience: Audience::Everyone,
         });
         let (tree, rules) = Tree::load(&draft).expect("loads");
-        let held = on_load(&tree, walker).map(|o| (o.activity, o.load, o.hands));
-        assert_eq!(held, on.then_some((crew, post, 2)), "{under:?} {phase}");
+        let found = on_load(&tree, walker).map(|o| (o.activity, o.load, o.hands));
+        assert_eq!(found, on.then_some((crew, post, 2)), "{under:?} {phase}");
         let asked = free_for_grip(&tree, &rules, walker, &all, 2, post);
         println!("#8800 {under:?} {phase}: {asked:?}");
         assert_eq!(asked.is_ok(), on, "{under:?} {phase}");

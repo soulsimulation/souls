@@ -1417,7 +1417,11 @@ fn i8800_a_raise_waits_for_the_lifters_hands() {
     assert_eq!((got.kind, got.reason.as_str()), (2, "hands-full"));
     pass(&r.w, Duration::from_secs(1));
     assert_eq!(where_is(&r.w, beam), lay, "the beam lies where it lay");
-    assert_eq!(where_is(&r.w, joist).0, Some(lifter), "the joist is still held");
+    assert_eq!(
+        where_is(&r.w, joist).0,
+        Some(lifter),
+        "the joist is still held"
+    );
 }
 
 /// #8800: the hands that hold a part up are on it, while it turns and once it stands held: the lifter takes nothing up.
@@ -1429,10 +1433,19 @@ fn i8800_hands_that_hold_a_part_up_take_nothing_else() {
     let got = r.hands[0].act("part:raise", crew, BTreeMap::from([(1, beam.to_value())]));
     r.ok(&got, "the deck beam raised");
     for (phase, joist) in [RAISE, HELD].into_iter().zip(joists) {
-        run_until(&r, crew, |h| h.phase == phase, "the raise never came so far");
+        run_until(
+            &r,
+            crew,
+            |h| h.phase == phase,
+            "the raise never came so far",
+        );
         let got = r.hands[0].act("mars:take", joist, BTreeMap::new());
         println!("#8800 a take in {phase}: {got:?}");
-        assert_eq!((got.kind, got.reason.as_str()), (2, "hands-full"), "{phase}");
+        assert_eq!(
+            (got.kind, got.reason.as_str()),
+            (2, "hands-full"),
+            "{phase}"
+        );
         assert_ne!(where_is(&r.w, joist).0, Some(lifter), "{phase}: not taken");
     }
     for k in [1, 0] {
