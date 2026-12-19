@@ -16,16 +16,19 @@
 //! - **What carries the crossing is no obstacle on it.** A flight's own body is a box as coarse as any other (a whole
 //!   flight is one box from the floor to the ceiling, its treads inside it), and a body on the flight's line is inside
 //!   that box all the way up. No entry says which box that is, so it is told by its geometry alone, whatever it is
-//!   and whoever owns it ([`carries`]): the body walks out over its top, and is never under it. The line passes
-//!   over the solid's outline, and within the body's reach along the line from there the feet stand no lower than
-//!   a step below the solid's top, where a box on a floor stops blocking a body; and nowhere over its outline is
-//!   any of the body's span below its underside. [`in_the_way`] leaves such a solid out. A table, a partition and
+//!   and whoever owns it ([`carries`]): each time the body meets it, the body walks out over its top, and it is
+//!   never under it. On each pass of the line over the solid's outline on which the body meets it, within the
+//!   body's reach along the line from that pass the feet stand no lower than a step below the solid's top, where a
+//!   box on a floor stops blocking a body; and nowhere over its outline is any of the body's span below its
+//!   underside. One pass over its top excuses no other through it. [`in_the_way`] leaves such a solid out. A table, a partition and
 //!   a soffit are never that: the line leaves them with their tops still standing over the feet, or passes under.
 //!   Nor is a floor with no opening for its flight, or a shelf across a ladder: the line comes out on its top, but
 //!   through it from below. The limit of telling by geometry: a thing standing on a flight under the line, low
 //!   enough that the line out-climbs it within the body's reach of leaving it (its top no more than a step, and
 //!   the line's rise over that reach, above the feet there: on a 35° flight about 460 mm), is taken for part of
-//!   what is climbed.
+//!   what is climbed. And a meeting beside a solid, never over it, is excused when the stretches on which the
+//!   body meets the solid run on unbroken to a pass that is carried: a line along a wall's face that then climbs
+//!   onto the wall.
 //!
 //! Not here: which solids are near a crossing (`Building::read_sized` gives the owning building's and what stands
 //! in it; what stands beside it on the open ground or on a neighbour is #8498).
