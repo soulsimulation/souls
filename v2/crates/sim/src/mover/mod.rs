@@ -584,10 +584,10 @@ impl Surface {
             .get(q as usize)
             .and_then(|l| l.tris.get(t as usize))
         else {
-            return refuse("edit.body-stale", "prepared triangle missing");
+            return refuse("edit.body-stale", crate::controller::GROUND_CHANGED);
         };
         if orient(v[0], v[1], v[2]) <= 0 {
-            return refuse("edit.body-stale", "prepared triangle orientation");
+            return refuse("edit.body-stale", crate::controller::GROUND_CHANGED);
         }
         let piece = q.checked_add(piece_offset).ok_or_else(|| Refusal {
             name: "out-of-range",
