@@ -237,13 +237,15 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let mut cursor = logged_all(&w).len();
     // The body in the way is no member: a sixth Soul walks there before anyone joins.
     let mut stranger_hand = Hand::new(&socket, &w, w.souls[5]);
+    let stranger_at = match (blocker, beside) {
+        (Some(Blocker::Body), Some(at)) => at,
+        _ => point(-10_000_000, -2_000_000),
+    };
+    stranger_hand.walk_to(w.ground, stranger_at);
+    let got = socket_end(&mut stranger_hand.s);
+    assert_eq!(got.kind, 1, "the stranger's walk: {got:?}");
     let stranger = body_of(&w, stranger_hand.soul);
-    if let (Some(Blocker::Body), Some(at)) = (blocker, beside) {
-        stranger_hand.walk_to(w.ground, at);
-        let got = socket_end(&mut stranger_hand.s);
-        assert_eq!(got.kind, 1, "the stranger's walk: {got:?}");
-        assert!(flat(body_at(&w, stranger), at) <= sim::orders::ARRIVED);
-    }
+    assert!(flat(body_at(&w, stranger), stranger_at) <= sim::orders::ARRIVED);
     let stood = body_at(&w, stranger);
     let joiners = 4;
     for hand in crew.iter_mut().take(joiners) {
