@@ -2199,7 +2199,8 @@ type Handed = (Op, u64, i64);
 /// the records in published parts. Dropped, it is handed nothing more and joined once it has done what it holds.
 struct FilesThread {
     tx: Option<std::sync::mpsc::SyncSender<Handed>>,
-    /// The steps handed over and not done yet, the one it is at included ([`PublicWriter::quiet_now`]).
+    /// The steps handed over and not done yet, the one it is at included ([`PublicWriter::quiet_now`]); a wait for it
+    /// ([`Op::Done`]) writes nothing and is not counted.
     undone: Arc<std::sync::atomic::AtomicU64>,
     refused: Arc<std::sync::Mutex<Option<Refusal>>>,
     durable: Arc<std::sync::atomic::AtomicU64>,
@@ -2229,14 +2230,15 @@ impl FilesThread {
         self.refused()?;
         let bytes = op.bytes();
         self::io::files_queued(bytes);
-        self.undone.fetch_add(1, Ordering::AcqRel);
+        let counted = u64::from(!matches!(op, Op::Done(_)));
+        self.undone.fetch_add(counted, Ordering::AcqRel);
         let at = if trace::on() { trace::now_ms() } else { 0 };
         let sent = self
             .tx
             .as_ref()
             .is_some_and(|tx| tx.send((op, bytes, at)).is_ok());
         if !sent {
-            self.undone.fetch_sub(1, Ordering::AcqRel);
+            self.undone.fetch_sub(counted, Ordering::AcqRel);
             self::io::files_taken(bytes);
             return Err(fault("stream-write", "the part writer's thread is gone"));
         }
@@ -2568,6 +2570,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                         }
                         continue;
                     }
+                    let counted = u64::from(!matches!(op, Op::Done(_)));
                     let traced = trace::on().then(|| (op.kind(), trace::now_ms()));
                     if let Err(e) = self::io::files_run(|| disk.run(op)) {
                         *refused_w
@@ -2575,7 +2578,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(e);
                         stopped = true;
                     }
-                    undone_w.fetch_sub(1, Ordering::AcqRel);
+                    undone_w.fetch_sub(counted, Ordering::AcqRel);
                     if let Some((kind, begun)) = traced {
                         eprintln!(
                             "stream-trace step {kind}, {bytes} bytes: handed at {handed} ms, begun {} ms later, done in {} ms",

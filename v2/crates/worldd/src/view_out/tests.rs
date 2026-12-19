@@ -6822,6 +6822,9 @@ fn a_pointer_never_goes_back_on_a_slow_disk() {
     let mut r = 0;
     for ms in (0..13_000).step_by(20) {
         if ms == r * 1_300 {
+            // The writer has caught up before each move, so no part's pointer goes unseen.
+            out.wait_written().unwrap();
+            look(&out, true, &format!("before the move at {ms} ms"));
             out.push(r as u64, &still_record(&h, r as u64, ms * 1_000))
                 .unwrap();
             r += 1;
