@@ -4953,21 +4953,25 @@ impl Clock {
                     })
                 };
                 match (&mut self.bodies, maps) {
-                    (Some(b), Some(maps)) => b.commit_map(maps, write),
+                    (Some(b), Some(mut maps)) => {
+                        let mine = maps.checker.take();
+                        b.commit_map(maps, write).map(|c| (c, mine))
+                    }
                     // Every edit a world with walkers commits reaches their town: none without its maps.
                     (Some(_), None) => Err(Refused {
                         op: None,
                         name: "edit.map-unchecked",
                         detail: "no walkers' map was prepared for the undo".into(),
                     }),
-                    (None, _) => write(),
+                    (None, _) => write().map(|c| (c, None)),
                 }
             });
             match done {
-                Ok(c) => {
+                Ok((c, mine)) => {
                     self.unsealed = true;
+                    // The edit checker's town installs the ground prepared for the undo, as it does an edit's (#8714).
                     if let Some(w) = &self.walkers {
-                        w.committed(Arc::clone(&c.part), self.replica.version(), None);
+                        w.committed(Arc::clone(&c.part), self.replica.version(), mine);
                     }
                     // #7688: what the undo or redo put back or took away, and the ground near it, judged again.
                     self.places_again(c.part.effects.iter().map(|e| e.envelope.node).collect());
@@ -12131,6 +12135,8 @@ fn edit_checker(
                     // An undo or a redo (#3694): the creator, G2's rule and the maps on its previewed part.
                     CheckJob::Undo(job) => {
                         let (id, actor, redo, effects) = *job;
+                        // Its time by stage, as an edit's (#5216, #8714).
+                        let stages = measures::EditStages::start();
                         let (snapshot, late) = match walkers.fresh(need, fresh_wait) {
                             Ok(s) => (s, false),
                             Err(s) => (s, true),
@@ -12140,6 +12146,7 @@ fn edit_checker(
                             .as_ref()
                             .map_or(edited, |m| edited.max(m.version));
                         let copy = publisher.wait_for(needed, Duration::from_secs(1));
+                        stages.end(measures::EDIT_BASIS);
                         let who = match (&world, &creator) {
                             (None, _) => None,
                             (Some(w), c) => c.as_ref().map_or(Some(w.creator), |c| c.get()),
@@ -12167,10 +12174,12 @@ fn edit_checker(
                                     sizes: &snapshot.classes,
                                     source: snapshot.map.as_deref(),
                                     movers: &snapshot.movers,
+                                    stages: &stages,
                                 },
                                 &mut town,
                             )
                         };
+                        measures::EDIT_CHECKS.checked(&stages);
                         if events.send(Event::Undone(Box::new((id, checked)))).is_err() {
                             break;
                         }

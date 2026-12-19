@@ -7,6 +7,7 @@
 //! writes the undo through the history, whose rule finds the same effects and judges the bodies as they stand.
 
 use crate::buildsafe::{self, PreparedMaps, TownCopy};
+use crate::measures;
 use replica::apply::Replica;
 use replica::edit::{Refused, Unsafe};
 use replica::effects::{Actor, Effect, Part};
@@ -112,6 +113,8 @@ pub struct Ask<'a> {
     pub sizes: &'a BTreeMap<Id, Size>,
     pub source: Option<&'a buildsafe::MapBasis>,
     pub movers: &'a [sim::controller::BuildBasis],
+    /// Where its time goes, recorded as an edit's (#5216, #8714).
+    pub stages: &'a measures::EditStages,
 }
 
 /// Off the clock: the creator, G2's rule on `town` (or on the copy's whole ground without one) and the maps.
@@ -134,8 +137,11 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
     let unchecked = |e: String| refused("edit.unsafe-check", e);
     // Each body class on the town's kept basis, as an edit's (#6285): no class's whole ground cut.
     let sizes: BTreeSet<Size> = a.sizes.values().copied().collect();
+    a.stages.end(measures::EDIT_CHECK);
+    let t = town.on(a.copy, ground, false);
+    a.stages.end(measures::EDIT_TOWN);
     // The ground the guard cut is kept for the walkers' maps, as an edit's is (#3743, #8714).
-    let (guard, classes, kept) = match town.on(a.copy, ground, false) {
+    let (guard, classes, kept) = match t {
         Some(t) => {
             let known = Known::of(t);
             safety::guard_kept_classes(a.copy.tree(), header, &part, &known, sizes)
@@ -151,11 +157,17 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
         }),
     }
     .map_err(unchecked)?;
+    a.stages.end(measures::EDIT_PLAN);
     judge(&guard, &classes, a.sizes, &souls)?;
+    a.stages.end(measures::EDIT_PLACES);
     let maps = a
         .source
         .map(|s| PreparedMaps::prepare_undo(a.copy, Arc::new(part), kept, s, a.movers))
         .transpose()?;
+    a.stages.end(measures::EDIT_MAPS);
+    if let Some(m) = &maps {
+        a.stages.ground_of(&m.live);
+    }
     Ok(Checked {
         redo: a.redo,
         effects: a.effects,
