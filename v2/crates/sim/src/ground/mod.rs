@@ -653,12 +653,13 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
         };
         // A roof can clear only part of its footprint. A change under its
         // middle must never close a distant, unchanged square (#8387).
+        // On a terrain every box that can span a body is cut against it, square by square, from the ground under
+        // that square alone ([`Headroom::cut`]). Whether it is was read from the lowest sample of the box's tiles
+        // before (#8713): a pond dug elsewhere in a tile changed how a whole build cut the squares of every box
+        // there, which a cut about the pond never reads again.
         let contour = s.open
             && top > BODY_LOW * 1000
-            && (b.y0 - lift >= BODY_HIGH * 1000
-                || s.terrain.as_ref().is_some_and(|t| {
-                    t.may_fit(bb.map(|v| i64::from(v) * 1000), b.y0 - BODY_HIGH * 1000)
-                }));
+            && (s.terrain.is_some() || b.y0 - lift >= BODY_HIGH * 1000);
         boxes.push((gr, b.y0 - lift, top, bb, !stood, contour));
     }
     let mut never = Vec::new();
@@ -803,15 +804,18 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
 }
 
 /// Cuts `subj` (already the walkable area before boxes) at floor height `y`, keeping to `window` when given.
+/// `whole` on the terrain's dry ground: the outlines [`Headroom::cut`] found taken whole from this square. The boxes
+/// cut against the terrain are its to take, in part there or whole here, with every other box in one difference.
 fn cut_level(
     g: &Grown,
     subj: IntShapes<i32>,
     y: i64,
     window: Option<[i32; 4]>,
-    terrain: bool,
+    whole: Option<Vec<Vec<P>>>,
 ) -> IntShapes<i32> {
     let hit = |b: &[i32; 4]| window.is_none_or(|w| meets_box(b, &w));
-    let mut clip: Vec<Vec<P>> = Vec::new();
+    let terrain = whole.is_some();
+    let mut clip: Vec<Vec<P>> = whole.unwrap_or_default();
     for (r, y0, y1, bb, round, contour) in &g.boxes {
         if !(terrain && *contour) && blocks(*y0, *y1, *round, y) && hit(bb) {
             clip.push(r.clone());
@@ -1020,7 +1024,7 @@ pub fn cut_floor(s: &Scene, radius: i64, t: Turn) -> Result<Patch, String> {
             .collect();
         edges_grown_but(&floor, g.d, &here, &mut shrink);
         let floor = shapes_op(&floor, &shrink, OverlayRule::Difference);
-        let shapes = cut_level(&g, floor, *y, None, false);
+        let shapes = cut_level(&g, floor, *y, None, None);
         let first = patch.pieces.len() as u32;
         meets(&g, &shapes, first, *y, None, &mut patch.meets);
         patch
@@ -1196,8 +1200,8 @@ impl OpenGround {
             let on: Vec<Vec<P>> = on.into_iter().flatten().collect();
             open = shapes_op(&open, &on, OverlayRule::Union);
         }
-        let open = g.headroom.cut((i, j), self.1.as_ref(), open);
-        let shapes = cut_level(g, open, 0, Some(w), self.1.is_some());
+        let (open, whole) = g.headroom.cut((i, j), self.1.as_ref(), open);
+        let shapes = cut_level(g, open, 0, Some(w), self.1.is_some().then_some(whole));
         let mut meets_out = Vec::new();
         meets(&self.0, &shapes, 0, 0, Some(w), &mut meets_out);
         let pieces = shapes.iter().map(|sh| piece(sh, 0, Ground::Dry)).collect();
@@ -1278,7 +1282,7 @@ impl OpenGround {
                 if shapes.is_empty() {
                     continue;
                 }
-                let shapes = cut_level(g, shapes, 0, Some(w), false);
+                let shapes = cut_level(g, shapes, 0, Some(w), None);
                 out.extend(shapes.iter().map(|sh| (water, piece(sh, y, ground))));
             }
         }

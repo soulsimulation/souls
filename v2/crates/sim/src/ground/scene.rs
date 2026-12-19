@@ -317,8 +317,6 @@ const TOP_CELL: i64 = 4_000_000;
 
 #[derive(Clone)]
 struct Tile {
-    /// Lower bound for the raw terrain in this tile, µm.
-    low: i64,
     /// Samples a side, n + 1.
     n: usize,
     /// (n + 1)² heights, µm: a row of x for each z.
@@ -764,17 +762,11 @@ impl Terrain {
             if n == 0 || n * n != c.len() || h.len() != (n + 1) * (n + 1) * 4 {
                 return Err("a terrain tile's heights and classes do not agree".into());
             }
-            let heights: Vec<i64> = h
+            let heights = h
                 .chunks_exact(4)
                 .map(|b| i64::from(i32::from_le_bytes([b[0], b[1], b[2], b[3]])) * 1000)
                 .collect();
             let tile = Tile {
-                // With truncated cell spacing the last cell may extrapolate.
-                low: if side % (n as i64) == 0 {
-                    *heights.iter().min().unwrap()
-                } else {
-                    i64::MIN
-                },
                 n,
                 heights,
                 classes: c.clone(),
@@ -993,13 +985,63 @@ impl Terrain {
         i64::try_from((sum + d / 2).div_euclid(d)).ok()
     }
 
-    /// Cheap rejection for solids that block the entire grown footprint.
-    /// No tile gives the same zero-height fallback as the contour below.
-    pub(super) fn may_fit(&self, [x, z, u, v]: [i64; 4], limit: i64) -> bool {
-        let tile = |p: i64| p.div_euclid(self.side);
-        (tile(x - 1)..=tile(u)).any(|i| {
-            (tile(z - 1)..=tile(v)).any(|j| self.tiles.get(&(i, j)).map_or(0, |t| t.low) <= limit)
-        })
+    /// Where a rectangle (µm) first crosses a tile or sample boundary: the part before it and the rest. `None`
+    /// when it lies in one cell, where the terrain is one bilinear patch, bounded by its four corners. Both sides
+    /// of a seam retain their own interpolant.
+    fn split(&self, b: [i64; 4]) -> Option<([i64; 4], [i64; 4])> {
+        let [x, z, ..] = b;
+        let tile = self.at(x, z);
+        let outer = !self
+            .tiles
+            .contains_key(&(x.div_euclid(self.side), z.div_euclid(self.side)));
+        let edge = |p: i64| {
+            let offset = p.rem_euclid(self.side);
+            let end = p - offset + self.side;
+            // At an outer seam Terrain::at may use the preceding
+            // tile right on the edge. Keep that row or column alone.
+            if outer && offset == 0 {
+                return p + 1;
+            }
+            let Some(tile) = tile.as_ref().map(|a| a.tile) else {
+                return end;
+            };
+            let s = self.side / tile.n as i64;
+            let next = offset / s + 1;
+            if next >= tile.n as i64 {
+                end
+            } else {
+                p - offset + next * s
+            }
+        };
+        for k in 0..2 {
+            let split = edge(b[k]);
+            if split <= b[k + 2] {
+                let (mut left, mut right) = (b, b);
+                left[k + 2] = split - 1;
+                right[k] = split;
+                return Some((left, right));
+            }
+        }
+        None
+    }
+
+    /// The terrain's own heights at a rectangle's four corners, µm: 0 where no tile lies.
+    fn at_corners(&self, [x, z, u, v]: [i64; 4]) -> [i64; 4] {
+        [(x, z), (x, v), (u, z), (u, v)].map(|(x, z)| self.terrain_at(x, z).unwrap_or(0))
+    }
+
+    /// A height the terrain lies nowhere below in a rectangle (µm), µm: the lowest corner of its parts, each in
+    /// one cell, 0 where no tile lies. It reads the samples under the rectangle alone, and exactly what
+    /// [`Terrain::above`] reads there: over a limit this is above, `above` finds the whole rectangle high (#8713).
+    pub(super) fn lowest(&self, b: [i64; 4]) -> i64 {
+        let (mut low, mut rest) = (i64::MAX, vec![b]);
+        while let Some(b) = rest.pop() {
+            match self.split(b) {
+                Some((left, right)) => rest.extend([left, right]),
+                None => low = self.at_corners(b).into_iter().fold(low, i64::min),
+            }
+        }
+        low
     }
 
     /// Portions of a rectangle (µm) whose terrain can rise above a limit. A
@@ -1007,45 +1049,14 @@ impl Terrain {
     /// straddling the contour, conservatively enclosing it to 32 mm.
     pub(super) fn above(&self, b: [i64; 4], limit: i64, mut high: impl FnMut([i64; 4])) {
         fn visit(t: &Terrain, b: [i64; 4], limit: i64, high: &mut impl FnMut([i64; 4])) {
-            let [x, z, u, v] = b;
-            // Split at each tile or sample boundary before using the corner
-            // bound. Both sides of a seam retain their own interpolant.
-            let tile = t.at(x, z);
-            let outer = !t
-                .tiles
-                .contains_key(&(x.div_euclid(t.side), z.div_euclid(t.side)));
-            let edge = |p: i64| {
-                let offset = p.rem_euclid(t.side);
-                let end = p - offset + t.side;
-                // At an outer seam Terrain::at may use the preceding
-                // tile right on the edge. Keep that row or column alone.
-                if outer && offset == 0 {
-                    return p + 1;
-                }
-                let Some(tile) = tile.as_ref().map(|a| a.tile) else {
-                    return end;
-                };
-                let s = t.side / tile.n as i64;
-                let next = offset / s + 1;
-                if next >= tile.n as i64 {
-                    end
-                } else {
-                    p - offset + next * s
-                }
-            };
-            for k in 0..2 {
-                let split = edge(b[k]);
-                if split <= b[k + 2] {
-                    let (mut left, mut right) = (b, b);
-                    left[k + 2] = split - 1;
-                    right[k] = split;
-                    visit(t, left, limit, high);
-                    visit(t, right, limit, high);
-                    return;
-                }
+            // Split at each tile or sample boundary before using the corner bound.
+            if let Some((left, right)) = t.split(b) {
+                visit(t, left, limit, high);
+                visit(t, right, limit, high);
+                return;
             }
-            let heights =
-                [(x, z), (x, v), (u, z), (u, v)].map(|(x, z)| t.terrain_at(x, z).unwrap_or(0));
+            let [x, z, u, v] = b;
+            let heights = t.at_corners(b);
             if heights.iter().all(|h| *h <= limit) {
                 return;
             }
