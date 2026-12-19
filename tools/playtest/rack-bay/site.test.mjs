@@ -274,3 +274,12 @@ test('an unrecognized stock field is rejected before any creator command', async
   await assert.rejects(placeSite({ dir, plan: deck, at, god: world.god, list: world.list }), { code: 'invalid-stock-row' });
   assert.deepEqual(world.calls, []);
 });
+
+test('list prints the plan\'s own site list, the file place and local take as --list (#8291)', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const site = join(REPO_ROOT, 'tools/playtest/rack-bay/site.mjs');
+  for (const kind of [deck, shade]) {
+    assert.deepEqual(JSON.parse(execFileSync(process.execPath, [site, 'list', '--plan', kind], { encoding: 'utf8' })), setupParts(kind));
+  }
+  assert.throws(() => execFileSync(process.execPath, [site, 'list', '--plan', 'mars:no_such_plan'], { stdio: 'pipe' }), (e) => e.status === 1 && JSON.parse(e.stdout).failed.code === 'usage');
+});

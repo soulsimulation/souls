@@ -75,7 +75,7 @@ on:
         description: 'stage-world: the operator''s public key (tools/release/stage-world.mjs key), to seal the world''s address and the creator grant to'
         required: false
       args:
-        description: 'film, rack-bay: more options for the runner, space-separated words without quotes (see its header)'
+        description: 'film, rack-bay: more options for the runner, space-separated words without quotes (see its header); stage-archive: --pending or nothing'
         required: false
   workflow_call:
     inputs:
