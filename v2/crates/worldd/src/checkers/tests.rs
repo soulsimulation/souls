@@ -196,3 +196,26 @@ fn a_text_field_reads_its_reference_once_written_and_null_once_cleared() {
     assert_eq!(f(&cleared, "words"), Some(J::Null));
     assert_eq!(f(&written, "count"), Some(J::Int(2)));
 }
+
+/// The id of the act whose check panics.
+pub(super) const PANICS: u64 = u64::MAX;
+
+/// #8788: an act whose check panics is answered all the same, with no candidate, so it is refused; and the one thread
+/// goes on to the next.
+#[test]
+fn an_act_whose_check_panics_is_answered_and_the_checker_goes_on() {
+    let w = World::build(1, 1, 0);
+    let (body, thing) = w.pairs[0];
+    let publisher = Arc::new(Publisher::new(&w.replica));
+    let (acts, checked) = start(1, publisher, Arc::new(rules()));
+    for id in [PANICS, 1] {
+        acts.send(toggle(id, body, thing)).unwrap();
+    }
+    let next = || {
+        let long = std::time::Duration::from_secs(30);
+        checked.recv_timeout(long).unwrap().1
+    };
+    let (broken, good) = (next(), next());
+    assert_eq!((broken.act, broken.candidates.len()), (PANICS, 0));
+    assert_eq!((good.act, good.candidates.len()), (1, 2));
+}

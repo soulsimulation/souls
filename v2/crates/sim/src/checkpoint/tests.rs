@@ -245,6 +245,28 @@ fn w8770_a_checkpoint_is_busy_until_the_last_is_on_the_disk() {
     fs::remove_dir_all(&d).unwrap();
 }
 
+/// #8788: a writer whose thread panicked has failed, by name: the checkpoint it had holds no later one up, the next
+/// taken says why, and a wait for it ends.
+#[test]
+#[cfg(debug_assertions)]
+fn w8788_a_writer_that_panicked_is_not_busy_and_says_so() {
+    let h = header();
+    let d = dir("broken");
+    let mut t = tree(&h, "0-base");
+    let mut c = Checkpoints::open(&d, 1, Blobs::default()).unwrap();
+    c.progress().break_writer();
+    take(&mut c, &mut t, &h, 1, b"").unwrap();
+    assert!(c.wait().is_err(), "the wait ends");
+    assert!(!c.busy());
+    let s = c.stats();
+    assert_eq!((s.taken, s.written, s.held_busy), (1, 0, 0));
+    let why = take(&mut c, &mut t, &h, 2, b"").unwrap_err();
+    assert_eq!(why.name, "checkpoint-failed");
+    assert!(why.detail.contains("the writer stopped"), "{why}");
+    drop(c);
+    fs::remove_dir_all(&d).unwrap();
+}
+
 /// The root record is read whole too (#5211's rule for a node's record): a key this build does not read, or a seed
 /// its keeper refuses, passes the checkpoint over by name for the one before. Neither is read in part.
 #[test]
