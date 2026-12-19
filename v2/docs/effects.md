@@ -46,7 +46,7 @@ the log (K4), the in-memory tree (K2), applying and querying at speed (R1) and v
       row that names none is `rows-not-in-field`. A land edit writes the terrain tiles it changes this way, never the
       whole field again; a row added is a set of the whole field.
 
-      A row is an array. A map in a row's place is a cells row (`replica/src/edit/cells.rs`): `{0: "cells", 1: k0,
+      A row is an array. A map in a row's place is a cells row (`replica/src/edit/cells.rs`): `{0: "souls:cells", 1: k0,
       2: k1, 3: at, 4: cols, 5: x, 6: y, 7: w, 8: h, 9: bytes, 10: was}`, the amounts added to a box of cells of
       the grid of 32-bit numbers that is value `at` of the row `k0`, `k1`. It is applied only to the bytes it was
       made on (`was`, 8 bytes of their SHA-256), else `rows-basis-differs`; one out of its bounds is

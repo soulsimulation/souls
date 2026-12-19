@@ -8,7 +8,7 @@
 //! it holds):
 //!
 //! ```text
-//! {0: "cells", 1: k0, 2: k1, 3: at, 4: cols, 5: x, 6: y, 7: w, 8: h, 9: bytes, 10: was}
+//! {0: "souls:cells", 1: k0, 2: k1, 3: at, 4: cols, 5: x, 6: y, 7: w, 8: h, 9: bytes, 10: was}
 //! ```
 //!
 //! - `k0`, `k1`: the first two values of the row it changes. The row must be there.
@@ -35,8 +35,8 @@ use std::sync::OnceLock;
 use crate::encode::{Name, Value, encode};
 use crate::ids::sha256;
 
-/// The text under key 0 that marks a cells row.
-pub const MARK: &str = "cells";
+/// The text under key 0 that marks a cells row: a name, as every text in a part is (`text-not-a-name` otherwise).
+pub const MARK: &str = "souls:cells";
 /// The grid is not the bytes the cells row was made on.
 pub const BASIS: &str = "rows-basis-differs";
 /// A cells row whose keys, bounds or numbers are not as the module's notes say.
@@ -436,7 +436,7 @@ mod tests {
             ("a key left out", Value::Map(missing), MALFORMED),
             (
                 "another mark",
-                with(&good, 0, Value::Text(Name::new("cell").unwrap())),
+                with(&good, 0, Value::Text(Name::new("souls:cell").unwrap())),
                 MALFORMED,
             ),
             ("the keys' values", with(&good, 3, uint(1)), MALFORMED),

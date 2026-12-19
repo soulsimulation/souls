@@ -2730,6 +2730,7 @@ fn i8380_a_hill_on_a_tile_is_written_whole_or_as_cells_by_the_switch() {
         }],
     )
     .expect("four flat tiles");
+    let was = w.disk.0.lock().expect("the disk").bytes.len();
     let v = w.live.version();
     let c = w
         .edit(
@@ -2757,8 +2758,9 @@ fn i8380_a_hill_on_a_tile_is_written_whole_or_as_cells_by_the_switch() {
         })
         .flatten()
         .collect();
+    let logged = w.disk.0.lock().expect("the disk").bytes.len() - was;
     println!(
-        "i8380 a hill on one tile, cells rows written: {}: part {} bytes",
+        "i8380 a hill on one tile, cells rows written: {}: part {} bytes, log {logged} bytes",
         cells::writing(),
         c.part.stored().len()
     );
