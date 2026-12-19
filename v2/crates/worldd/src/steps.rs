@@ -3273,6 +3273,11 @@ impl Engine {
         // straight way there where something does. It is sent again all the same: saying is not giving up.
         let gap = apart(front, point);
         let c = &b.runner.controller;
+        let crewed: Vec<Id> = self
+            .activities
+            .members(crew)
+            .map(|ms| ms.iter().map(|h| h.body).collect())
+            .unwrap_or_default();
         let asm = self.asm.as_mut().ok_or_else(stale)?;
         let short = asm.sent_to(crew, point, gap);
         if short >= SENT_SHORT && asm.short(crew).is_none() {
@@ -3283,7 +3288,7 @@ impl Engine {
                 .filter(|o| {
                     o.pose.frame.node == ground
                         && o.pose.frame.slot.is_none()
-                        && !hands.iter().any(|h| h.body == o.id)
+                        && !crewed.contains(&o.id)
                         && !pass_clear(
                             front,
                             point,
@@ -3293,9 +3298,7 @@ impl Engine {
                 })
                 .map(|o| o.id)
                 .min();
-            let rests = || {
-                met_at_rest(tree, ground, front, point, mine + sim::ground::CUT_ROOM)
-            };
+            let rests = || met_at_rest(tree, ground, front, point, mine + sim::ground::CUT_ROOM);
             let (tested, what) = match (stands, stands.is_none().then(rests).flatten()) {
                 (Some(body), _) => (
                     Some(sim::activity::Tested::Body(body)),

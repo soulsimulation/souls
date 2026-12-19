@@ -317,7 +317,9 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     let f = &event.fields;
                     if lifted_at.is_some() {
                         let on = e.envelope.node == parent;
-                        *seen.entry((event.name.as_str().to_owned(), on)).or_default() += 1;
+                        *seen
+                            .entry((event.name.as_str().to_owned(), on))
+                            .or_default() += 1;
                     }
                     match event.name.as_str() {
                         "souls:member-waiting" if e.envelope.node != parent => {

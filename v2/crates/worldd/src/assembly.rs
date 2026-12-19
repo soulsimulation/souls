@@ -3523,80 +3523,80 @@ impl Assembly {
         let mut unwalked = None;
         let mut walks = match (straight, feed.filter(|_| rests)) {
             (Ok(w), _) => w,
-            (Err(mut r), Some(feed)) => match fed_stating(
-                &*tree,
-                carriers,
-                from,
-                end,
-                feed,
-                &mut unwalked,
-            ) {
-                Ok(f) => {
-                    let w = f.walks.clone();
-                    feeding = Some(f);
-                    w
-                }
-                Err(why) => {
-                    // A straight set-in admitted from nearby keeps its own answer, as before the feed (the client
-                    // carries the crew there and asks again): the feed's is for a part with no such place.
-                    if matches!(r.name, "part.grip-out-of-reach" | "part.out-of-reach")
-                        && let Some(p) =
-                            admitted_clear_from(&judged, ends, from, end, walkable, &clear, &|p| {
-                                (feed.clear)(&*tree, from, (p, from.1)).is_ok()
-                            })
-                    {
-                        admit(p);
-                        r.detail = format!(
-                            "{}; {ADMITTED_AT} x={} z={} mm",
-                            r.detail,
-                            p.x / 1000,
-                            p.z / 1000
-                        );
-                        return Err(r);
+            (Err(mut r), Some(feed)) => {
+                match fed_stating(&*tree, carriers, from, end, feed, &mut unwalked) {
+                    Ok(f) => {
+                        let w = f.walks.clone();
+                        feeding = Some(f);
+                        w
                     }
-                    // Where it would work comes first: a refusal's detail is cut short where it is long.
-                    let whence = match fed_from(&*tree, end, from.0.y, feed) {
-                        Some((p, front)) => {
-                            if let (Some(slot), Some(members)) = (slot, acts.members(activity))
-                                && crate::engine::steps::member_parent(tree, activity).is_some()
-                            {
-                                self.approaches.insert(
-                                    activity,
-                                    Admitted {
-                                        part,
-                                        goal: (to, slot),
-                                        joins: members.iter().map(|m| m.intent).collect(),
-                                        approach: Approach::Feed(p, end.1),
-                                    },
-                                );
-                            }
-                            format!(
-                                "{FED_FROM} x={} z={} mm, its crew's {} toward its slot",
-                                p.x / 1000,
-                                p.z / 1000,
-                                if front { "front" } else { "back" }
+                    Err(why) => {
+                        // A straight set-in admitted from nearby keeps its own answer, as before the feed (the client
+                        // carries the crew there and asks again): the feed's is for a part with no such place.
+                        if matches!(r.name, "part.grip-out-of-reach" | "part.out-of-reach")
+                            && let Some(p) = admitted_clear_from(
+                                &judged,
+                                ends,
+                                from,
+                                end,
+                                walkable,
+                                &clear,
+                                &|p| (feed.clear)(&*tree, from, (p, from.1)).is_ok(),
                             )
+                        {
+                            admit(p);
+                            r.detail = format!(
+                                "{}; {ADMITTED_AT} x={} z={} mm",
+                                r.detail,
+                                p.x / 1000,
+                                p.z / 1000
+                            );
+                            return Err(r);
                         }
-                        None => "no place beside it is clear to feed it from".to_owned(),
-                    };
-                    r.detail = format!(
-                        "{whence}; not fed from here: {} ({}); not set in: {}",
-                        why.name, why.detail, r.detail
-                    );
-                    // #8717: the feed's walk beside the part was judged against the ground and what rests on it,
-                    // never a body. The fact is kept with this refusal as it is returned; its name and words stay.
-                    let tested = unwalked.map(|(body, a, b)| {
-                        let room = (feed.radius)(body) + sim::ground::CUT_ROOM;
-                        let met = met_at_rest(tree, ground, a, b, room);
-                        Tested::AtRest {
-                            thing: met.map(|m| m.0),
-                            loose: met.is_some_and(|m| m.1),
-                        }
-                    });
-                    let stated = Stated { refusal: r, tested };
-                    return Err(Self::state(&mut self.stated, activity, stated));
+                        // Where it would work comes first: a refusal's detail is cut short where it is long.
+                        let whence = match fed_from(&*tree, end, from.0.y, feed) {
+                            Some((p, front)) => {
+                                if let (Some(slot), Some(members)) = (slot, acts.members(activity))
+                                    && crate::engine::steps::member_parent(tree, activity).is_some()
+                                {
+                                    self.approaches.insert(
+                                        activity,
+                                        Admitted {
+                                            part,
+                                            goal: (to, slot),
+                                            joins: members.iter().map(|m| m.intent).collect(),
+                                            approach: Approach::Feed(p, end.1),
+                                        },
+                                    );
+                                }
+                                format!(
+                                    "{FED_FROM} x={} z={} mm, its crew's {} toward its slot",
+                                    p.x / 1000,
+                                    p.z / 1000,
+                                    if front { "front" } else { "back" }
+                                )
+                            }
+                            None => "no place beside it is clear to feed it from".to_owned(),
+                        };
+                        r.detail = format!(
+                            "{whence}; not fed from here: {} ({}); not set in: {}",
+                            why.name, why.detail, r.detail
+                        );
+                        // #8717: the feed's walk beside the part was judged against the ground and what rests on it,
+                        // never a body. The fact is kept with this refusal as it is returned; its name and words stay.
+                        let tested = unwalked.map(|(body, a, b)| {
+                            let room = (feed.radius)(body) + sim::ground::CUT_ROOM;
+                            let met = met_at_rest(tree, ground, a, b, room);
+                            Tested::AtRest {
+                                thing: met.map(|m| m.0),
+                                loose: met.is_some_and(|m| m.1),
+                            }
+                        });
+                        let stated = Stated { refusal: r, tested };
+                        return Err(Self::state(&mut self.stated, activity, stated));
+                    }
                 }
-            },
+            }
             // #5067: refused, it says where the crew's node would be admitted from, nearest where it is: the same
             // admission (`ways`) with the whole crew there, so a client carries it there and asks again.
             (Err(mut r), None)
