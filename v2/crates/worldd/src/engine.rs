@@ -2460,6 +2460,7 @@ impl Engine {
         }
         let asm = self.asm.as_mut().unwrap();
         asm.held_boxes = crate::assembly::held_box_kinds(entries);
+        asm.closed = crate::assembly::closed_kinds(entries);
         asm.symmetric = crate::assembly::symmetric_kinds(entries);
         asm.slot_turns = crate::assembly::slot_turns(entries);
         self.joining = Some(Arc::clone(entries));

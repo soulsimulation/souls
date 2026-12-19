@@ -812,7 +812,19 @@ impl Map {
             open = open.on(t);
         }
         let cuts = open.cut_all(1);
-        let map = Map::build_cut(tree, ground, size, version, &open, tops.as_ref(), &cuts, 1)?.0;
+        let room = crate::links::WHOLE_BODY;
+        let map = Map::build_cut(
+            tree,
+            ground,
+            size,
+            version,
+            &open,
+            tops.as_ref(),
+            &cuts,
+            1,
+            room,
+        )?
+        .0;
         Ok((map, tops))
     }
 
@@ -820,7 +832,8 @@ impl Map {
     /// with the buildings it read, before their floors were joined, the open ground's gates last, and the joins found
     /// between their floors ([`crate::links::floor_joins`]) (S5: the town assembles from the same cut, reads and joins). `tops` is its
     /// terrain with the tops of its ground cover and low boxes ([`crate::ground::scene::Terrain::with_tops`]), the
-    /// height a body stands at there: a link's end on the open ground stands on it (#6817).
+    /// height a body stands at there: a link's end on the open ground stands on it (#6817). `room`: each building is
+    /// read with the room check ([`Building::read_checked`], #8412) or by its crossings' ends alone.
     #[allow(clippy::too_many_arguments)]
     pub fn build_cut(
         tree: &Tree,
@@ -831,6 +844,7 @@ impl Map {
         tops: Option<&crate::ground::scene::Terrain>,
         cuts: &[((i32, i32), crate::ground::Patch)],
         threads: usize,
+        room: bool,
     ) -> Result<Cut, String> {
         let radius = size.radius_mm();
         let gh = tree.handle(ground).ok_or("no such ground")?;
@@ -931,7 +945,7 @@ impl Map {
                     doors: &gdoors,
                     terrain: tops,
                 };
-                Building::read_sized(tree, id, Some(open), radius)
+                Building::read_checked(tree, id, Some(open), radius, room)
             };
             // Thread `t` reads every `threads`th building from the `t`th, so neighbouring big buildings (a street of
             // them) spread over the threads, not all on one (#7618); the reads are put back in the buildings' order.

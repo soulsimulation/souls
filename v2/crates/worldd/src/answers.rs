@@ -9884,14 +9884,15 @@ impl Clock {
         // #5739: one sealed while the log was behind is handed to the writer once the log is on the disk up to its
         // record; until then the log after it counts toward the next.
         if let Some(u) = self.unsynced.take() {
-            if at.record < u.record {
+            if at.record < u.record || c.hand_held() {
                 self.unsynced = Some(u);
                 return;
             }
             u.hand(c);
         }
         c.appended(std::mem::take(&mut self.since));
-        if !c.due() {
+        // #8770: nor one while the last is still being written: the log after it counts toward the next here too.
+        if !c.due() || c.busy() {
             return;
         }
         let mut carry = Carry::of(
@@ -9948,7 +9949,7 @@ impl Clock {
         };
         // K18c: it never holds a change the log lacks. The log behind (a sync slower than a tick under steady load
         // is behind at every tick's start), it is held, never waited for: the clock never waits on the disk (#5739).
-        if at.record < self.records {
+        if at.record < self.records || c.hand_held() {
             self.unsynced = Some(u);
         } else {
             u.hand(c);
@@ -11251,6 +11252,9 @@ pub fn start<S: Storage + 'static>(
         .spawn(move || print_audit(audit_in))
         .map_err(io)?;
     let measures = cfg.measures.then(|| Arc::new(Measures::default()));
+    if let (Some(m), Some(c)) = (&measures, &checkpoints) {
+        let _ = m.checkpoints.set(c.progress());
+    }
     if let (Some(m), Some(path)) = (&measures, cfg.health.take()) {
         measures::write_health(Arc::clone(m), path, measures::EVERY);
     }
@@ -11770,9 +11774,10 @@ pub fn start<S: Storage + 'static>(
                     continue;
                 }
                 // One complete due tick, then one FIFO event: neither catch-up nor a busy queue starves the other.
-                // #8614: how far the clock has got, for the acts this tick takes.
-                c.newest_due = ticker.newest_due(&mut *pace).ok();
-                if let Err(e) = ticker.run_one_due(&mut *pace, &beat, &mut |n, s| {
+                if let Err(e) = ticker.run_one_due(&mut *pace, &beat, &mut |n, s, newest| {
+                    // #8614: how far the clock has got, for the acts this tick takes, by the reading that found the
+                    // tick due (#8777).
+                    c.newest_due = Some(newest);
                     c.tick(n, s);
                     thread_ticked.fetch_max(handed_after(s), std::sync::atomic::Ordering::Release);
                 }) {
@@ -14071,6 +14076,87 @@ mod tests {
         run_until(&world, &clock, HAND0 + BEHIND + DEADLINE);
         assert_eq!(reason(&answer(&rx)), TIMED_OUT);
         world.stop();
+    }
+
+    /// A hand clock that jumps by itself after a number of reads, so a test says between which two of them it moves.
+    struct Jumps {
+        clock: Arc<Mutex<Micros>>,
+        /// The reads left before the jump, and where it goes.
+        jump: Arc<Mutex<Option<(u32, Micros)>>>,
+    }
+
+    impl Pace for Jumps {
+        fn now(&mut self) -> Micros {
+            let mut jump = self.jump.lock().unwrap();
+            match jump.as_mut() {
+                Some((0, to)) => {
+                    *self.clock.lock().unwrap() = *to;
+                    *jump = None;
+                }
+                Some((left, _)) => *left -= 1,
+                None => {}
+            }
+            *self.clock.lock().unwrap()
+        }
+
+        fn sleep_until(&mut self, _: Micros) {}
+    }
+
+    /// #8777: #8614's promise holds wherever in its loop the clock thread stands as the clock moves on. The thread is
+    /// held with the act in hand, and the clock jumps 2 s after the thread's next 0, 1 or 2 reads of it. The loop once
+    /// read how far the clock had got and then, again, which ticks were due: a jump between the two ended the act at
+    /// once. Both are one reading now.
+    #[test]
+    fn an_act_in_hand_as_the_clock_jumps_is_open_after_the_catch_up_whichever_read_sees_the_jump() {
+        const BEHIND: Micros = 2_000_000;
+        let mut open = Vec::new();
+        for reads in 0..3 {
+            let clock = Arc::new(Mutex::new(HAND0));
+            let jump = Arc::new(Mutex::new(None));
+            let w = toggles::World::build(1, 4, 0);
+            let pairs = w.pairs.clone();
+            let mut cfg = Config::new(LINEAGE, 1);
+            cfg.tick = Duration::from_millis(10);
+            cfg.checkers = 0;
+            cfg.deadline = 100_000;
+            cfg.clock = Some(Box::new(Jumps {
+                clock: Arc::clone(&clock),
+                jump: Arc::clone(&jump),
+            }));
+            let world = start(w.replica, toggles::rules(), Held::new(Vec::new()), cfg).unwrap();
+            run_until(&world, &clock, HAND0);
+            let rx = send(
+                &world,
+                &toggle(pairs[3].0, pairs[3].1, 1, HAND0 + 60_000_000),
+            );
+            let (held, is_held) = channel();
+            let (release, until) = channel();
+            world
+                .events
+                .send(Event::Hold {
+                    held,
+                    release: until,
+                })
+                .unwrap();
+            // Held behind the act: the thread has taken it, and reads the clock next at the top of its loop.
+            is_held.recv().expect("the clock thread held");
+            *jump.lock().unwrap() = Some((reads, HAND0 + BEHIND));
+            release.send(()).unwrap();
+            while jump.lock().unwrap().is_some() {
+                thread::yield_now();
+            }
+            run_until(&world, &clock, HAND0 + BEHIND);
+            let is_open = still_open(&rx);
+            println!(
+                "#8777: the clock jumped after {reads} reads: open after the catch-up: {is_open}"
+            );
+            open.push(is_open);
+            world.stop();
+        }
+        assert_eq!(
+            open, [true; 3],
+            "open after the catch-up, by the reads before the jump"
+        );
     }
 
     /// The creators whose worlds' edit checkers hold each job before checking it (#6285): an edit whose check cannot
@@ -16494,10 +16580,117 @@ mod tests {
         records
     }
 
+    /// The checkpoints' writer of a world that takes them and is measured.
+    fn writer_of(w: &World) -> checkpoint::Progress {
+        let m = w.measures.as_ref().expect("measured");
+        m.checkpoints.get().expect("takes checkpoints").clone()
+    }
+
+    /// The parts a log holds: the ticks a world under load ran, as a tick with no change logs none, so this is at
+    /// most the ticks run.
+    fn logged_parts(bytes: &[u8]) -> u64 {
+        let records = recover(bytes).unwrap().records;
+        records.iter().filter(|r| !recorder::is_input(r)).count() as u64
+    }
+
+    /// #8770: a world that owes a checkpoint on every tick that logs anything, its start's written. `load` is given
+    /// the checkpoints' writer, the log's store and what sends the world one toggle and waits 5 ms. Returns the world,
+    /// the store and the checkpoints' folder.
+    #[cfg(debug_assertions)]
+    fn owing(
+        tag: &str,
+        load: impl FnOnce(&checkpoint::Progress, &Held, &mut dyn FnMut()),
+    ) -> (World, Held, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("souls-8770-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Held::new(Vec::new());
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.tick = Duration::from_millis(10);
+        cfg.checkpoints = Some((dir.clone(), 1));
+        cfg.measures = true;
+        let w = toggles::World::build(1, 4, 0);
+        let pairs = w.pairs.clone();
+        let world = start(w.replica, toggles::rules(), store.clone(), cfg).unwrap();
+        let writer = writer_of(&world);
+        writer.wait().expect("the start's checkpoint is written");
+        let expiry = now() + 60_000_000;
+        let (mut sent, mut answers) = (0, Vec::new());
+        load(&writer, &store, &mut || {
+            let (body, thing) = pairs[sent % pairs.len()];
+            let sequence = (sent / pairs.len()) as u64 + 1;
+            answers.push(send(&world, &toggle(body, thing, sequence, expiry)));
+            sent += 1;
+            thread::sleep(Duration::from_millis(5));
+        });
+        (world, store, dir)
+    }
+
+    /// #8770: a checkpoint's write that outlasts every interval of log leaves one checkpoint waiting, never a queue:
+    /// the writer held, the world goes on logging ticks and takes no second one; let go, the next one taken holds
+    /// every record logged by then (the interval is one byte). Handed over all the same, they queued without limit,
+    /// and the one on the disk fell further behind the world for as long as the load lasted.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn w8770_a_world_whose_checkpoint_is_still_being_written_takes_no_second_one() {
+        let mut logged = 0;
+        let (world, store, dir) = owing("writer", |writer, store, toggle| {
+            writer.hold_writer(true);
+            let parts = logged_parts(&store.bytes());
+            // By ticks logged, not by time: 100 of them, each owing a checkpoint.
+            while logged_parts(&store.bytes()) < parts + 100 {
+                toggle();
+                let s = writer.stats();
+                assert!(s.taken - s.written <= 1, "one waits: {s:?}");
+            }
+            let s = writer.stats();
+            assert_eq!(s.taken - s.written, 1, "one is being written: {s:?}");
+            assert!(s.held_busy > 0, "and the next waited for it: {s:?}");
+            logged = recover(&store.bytes()).unwrap().records.len() as u64;
+            writer.hold_writer(false);
+            // The next one is owed already: the clock takes it once that write ends, with no more load.
+            while writer.stats().taken == s.taken {
+                thread::yield_now();
+            }
+            writer.wait().expect("written");
+        });
+        let newest = checkpointed(&dir).last().copied().unwrap_or(0);
+        world.stop();
+        let total = recover(&store.bytes()).unwrap().records.len();
+        println!(
+            "#8770: {logged} records logged at the release, checkpoint {newest} next, {total} in all"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            newest >= logged,
+            "the checkpoint on the disk, {newest}, is behind the {logged} records logged at the release"
+        );
+    }
+
+    /// #8770: the floor of [`a5739_a_busy_world_on_a_slow_disk_takes_checkpoints`] is missed when the clock never
+    /// hands a checkpoint over: none is taken, and none waits for the writer either.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn w8770_a_world_that_never_hands_a_checkpoint_over_misses_the_floor() {
+        let (world, _, dir) = owing("hand", |writer, store, toggle| {
+            writer.hold_hand(true);
+            let (before, parts) = (writer.stats(), logged_parts(&store.bytes()));
+            while logged_parts(&store.bytes()) < parts + 100 {
+                toggle();
+            }
+            let (s, ticks) = (writer.stats(), logged_parts(&store.bytes()) - parts);
+            let counted = s.taken - before.taken + s.held_busy - before.held_busy;
+            println!("#8770: the hand held, {counted} counted in {ticks} ticks");
+            assert!(counted < (ticks / 20).max(1), "{counted} in {ticks} ticks");
+        });
+        world.stop();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// #5739: under steady load on a disk whose sync is slower than a tick, the log is behind at the start of every
-    /// tick. A1: checkpoints are still taken, at least one per interval and one sync. A2: none holds a change the log
-    /// lacks: with the sync held, every checkpoint on the disk is within the synced log. Prints the measure (A3):
-    /// checkpoints taken under the load, and how many records a restart then reads.
+    /// tick. A1: checkpoints are still taken, at least one per interval and one sync, or the last is still being written
+    /// (#8770: how long that takes is the speed of the machine's own disk). A2: none holds a change the log lacks:
+    /// with the sync held, every checkpoint on the disk is within the synced log. Prints the measure (A3): checkpoints
+    /// taken under the load, and how many records a restart then reads.
     #[test]
     fn a5739_a_busy_world_on_a_slow_disk_takes_checkpoints() {
         let store = Slow {
@@ -16510,19 +16703,19 @@ mod tests {
             let mut cfg = Config::new(LINEAGE, 1);
             cfg.tick = Duration::from_millis(10);
             cfg.checkpoints = Some((dir.clone(), 1));
+            cfg.measures = true;
             cfg
         };
         let w = toggles::World::build(1, 4, 0);
         let pairs = w.pairs.clone();
         let world = start(w.replica, toggles::rules(), store.clone(), config(&dir))
             .expect("the world starts");
+        let writer = writer_of(&world);
         // An open loop, as many agents are: a toggle every 5 ms, each body in turn, none waiting for its answer.
         let expiry = now() + 60_000_000;
         let mut sequence = 0;
         let mut answers = Vec::new();
-        // The writer keeps the last two checkpoints only: each seen between sends is counted.
-        let mut seen = BTreeSet::new();
-        let mut load = |secs: f64, seen: &mut BTreeSet<u64>| {
+        let mut load = |secs: f64| {
             let from = Instant::now();
             while from.elapsed() < Duration::from_secs_f64(secs) {
                 sequence += 1;
@@ -16530,35 +16723,27 @@ mod tests {
                     answers.push(send(&world, &toggle(body, thing, sequence, expiry)));
                     thread::sleep(Duration::from_millis(5));
                 }
-                seen.extend(checkpointed(&dir));
             }
         };
-        // The ticks the world runs under the load, by the parts it logs: a tick with no change logs none, so this is
-        // at most the ticks run.
-        let logged_parts = |bytes: &[u8]| {
-            recover(bytes)
-                .unwrap()
-                .records
-                .iter()
-                .filter(|r| !recorder::is_input(r))
-                .count()
-        };
+        let before = writer.wait().expect("the start's checkpoint is written");
         let first = checkpointed(&dir).last().copied().unwrap_or(0);
         let parts_before = logged_parts(&store.disk.bytes());
-        load(3.0, &mut seen);
+        load(3.0);
         let ticks = logged_parts(&store.disk.bytes()) - parts_before;
-        let under_load = seen.iter().filter(|&&r| r > first).count();
+        let after = writer.stats();
+        let taken = after.taken - before.taken;
+        let held_busy = after.held_busy - before.held_busy;
 
         // A2: the sync held under the same load, every checkpoint on the disk is within what the log has synced.
         store.disk.hold(true);
-        load(0.5, &mut seen);
+        load(0.5);
         let synced = {
             let d = store.disk.mem.0.lock().unwrap();
             recover(&d.bytes[..d.durable]).unwrap().records.len() as u64
         };
         let held = checkpointed(&dir);
         store.disk.hold(false);
-        load(0.3, &mut seen);
+        load(0.3);
         world.stop();
         let log = store.disk.bytes();
         let recovered = recover(&log).unwrap().records;
@@ -16585,8 +16770,8 @@ mod tests {
         let restarted = ran.recv().unwrap();
         let restart = again.restart.clone();
         println!(
-            "#5739: {under_load} checkpoints seen in 3 s of load, {ticks} ticks logged (a 30 ms sync, a 10 ms tick, \
-             one every byte); \
+            "#5739: {taken} checkpoints taken in 3 s of load, {held_busy} times one waited for the last to be written, \
+             {ticks} ticks logged (a 30 ms sync, a 10 ms tick, one every byte); \
              {total} log records; restart {restart:?}; state hash restarted at tick {} matches the last logged: {}",
             restarted.tick,
             restarted.state.to_vec() == last
@@ -16600,13 +16785,14 @@ mod tests {
         // A1's floor comes from the ticks the world ran, not the machine's speed (a fixed 40 failed on a slower CI
         // runner with 26). A 30 ms sync is 3 ticks of 10 ms; a checkpoint sealed at a tick's start waits at most two
         // syncs for the log to cover it and is handed at the next tick's start: about 7 ticks. One per 20 ticks
-        // leaves room for a loaded machine's late syncs and for checkpoints the sampler misses (the writer keeps
-        // two). Before #5739's fix: none.
+        // leaves room for a loaded machine's late syncs. A tick that found one due and the last still being written
+        // counts too (#8770). Before #5739's fix: none.
         let floor = (ticks / 20).max(1);
         assert!(
-            under_load >= floor,
-            "{under_load} checkpoints in {ticks} logged ticks of load (at least {floor})"
+            taken + held_busy >= floor,
+            "{taken} checkpoints, {held_busy} waits for the writer, in {ticks} logged ticks of load (at least {floor})"
         );
+        assert!(taken > 0, "a checkpoint is taken under the load");
         let from = restart
             .checkpoint
             .expect("the restart starts from a checkpoint");

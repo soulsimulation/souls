@@ -162,6 +162,19 @@ started. Fake minds only; the record is the run folder's `showcase.json`.
 place, with the plans applied first; when any plan does not apply it stops with each plan's code and never goes on as
 a sweep without them (#8722).
 
+### One room made by residents and by a creator
+
+`tools/playtest/room-two-ways/room.mjs` (#8656) makes the same five-thing room twice from the same stock, each time in
+its own local world: once by two scripted residents with ordinary commands, once by the creator's edits with one
+scripted resident there. Each half then tries the same hard cases: a thing in use, in a hand, too heavy for one, where
+somebody stands, across somebody's only way out, and taken away again. It judges nothing: it writes what the world
+answered, how long it took and where each thing ended, to `record.json` and `record.md`.
+
+```
+node tools/playtest/room-two-ways/room.mjs residents --dir .local/<fresh folder>
+node tools/playtest/room-two-ways/room.mjs creator --dir .local/<fresh folder>
+```
+
 ### A gathering rehearsed in a borrowed room
 
 `tools/playtest/gathering/rehearse.mjs` (#8646) plays one card gathering from one host intention in the district
