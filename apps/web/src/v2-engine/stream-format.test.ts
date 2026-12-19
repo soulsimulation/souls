@@ -37,7 +37,10 @@ test('the page reloads after its notice, at most once a minute for one format, n
   assert.equal(at(1_000), true);
   assert.equal(at(1_000 + RELOAD_AGAIN_MS - 1), false, 'the new bundle is not served yet: no loop');
   assert.equal(at(1_000 + RELOAD_AGAIN_MS), true, 'a minute later, it tries again');
-  assert.deepEqual(reloads, [1_000, 1_000 + RELOAD_AGAIN_MS]);
+  // #8808: and each reload that did not help doubles the wait
+  assert.equal(at(1_000 + 3 * RELOAD_AGAIN_MS - 1), false);
+  assert.equal(at(1_000 + 3 * RELOAD_AGAIN_MS), true);
+  assert.deepEqual(reloads, [1_000, 1_000 + RELOAD_AGAIN_MS, 1_000 + 3 * RELOAD_AGAIN_MS]);
   assert.equal(reloadForFormat(3, { store: s, now: 1_000 + RELOAD_AGAIN_MS, reload: () => reloads.push(-1), later: (f) => f() }), true, 'another format');
   const broken = { getItem: () => { throw new Error('denied'); }, setItem: () => {} };
   assert.equal(reloadForFormat(2, { store: broken, reload: () => assert.fail('reloaded'), later: (f) => f() }), false);

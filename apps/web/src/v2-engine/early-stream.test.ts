@@ -20,10 +20,16 @@ class FakeWorker extends EventTarget {
   terminate() { this.terminated = true; }
   say(data: unknown) { this.dispatchEvent(new MessageEvent('message', { data })); }
 }
-const tick = () => new Promise((r) => setTimeout(r, 5));
+/** One task, after any the reader has queued by now (both are timers of 0 ms, which run in the order they were set):
+ *  what it would do wrongly before it may, it has done. No real time is waited for. */
+const turn = () => new Promise((r) => setTimeout(r, 0));
+/** The runner ends a test whose reader never delivers; no test waits for this time. */
+const LIMIT = { timeout: 30_000 };
+/** The reader has delivered everything it held, however many tasks and however long that took. */
+async function delivered(reader: { pending: number }, t: { signal: AbortSignal }) { while (reader.pending && !t.signal.aborted) await turn(); }
 const STREAM = 'https://example.invalid/s/w/x-0/views/a/b/';
 
-test('what the worker posted before the bridge started is delivered first, in order, then what it posts after', async () => {
+test('what the worker posted before the bridge started is delivered first, in order, then what it posts after', LIMIT, async (t) => {
   const worker = new FakeWorker(), reader = new EarlyReader(worker, STREAM, 'https://example.invalid/replica.js');
   assert.deepEqual(worker.posted, [{ stream: STREAM }], 'the stream is asked for at once');
   worker.say({ t: 'pointer', n: 1 }); worker.say({ t: 'snapshot', n: 2 });
@@ -32,12 +38,12 @@ test('what the worker posted before the bridge started is delivered first, in or
   const heard: unknown[] = [], got: unknown[] = [];
   reader.addEventListener('message', (e) => heard.push((e as MessageEvent).data));
   reader.onmessage = (e) => got.push(e.data);
-  await tick();
+  await turn();
   assert.deepEqual(got, [], 'nothing before the bridge starts it');
   reader.postMessage({ stream: STREAM });
   assert.deepEqual(worker.posted, [{ stream: STREAM }], 'the bridge\'s start is not sent to the worker again');
   worker.say({ t: 'part', n: 3 });   // during the replay: after the held ones
-  await tick();
+  await delivered(reader, t);
   worker.say({ t: 'part', n: 4 });   // after it: straight on
   const order = [{ t: 'pointer', n: 1 }, { t: 'snapshot', n: 2 }, { t: 'part', n: 3 }, { t: 'part', n: 4 }];
   assert.deepEqual(got, order);
@@ -46,7 +52,7 @@ test('what the worker posted before the bridge started is delivered first, in or
   assert.deepEqual(worker.posted.at(-1), { other: 1 }, 'any other message goes to the worker');
 });
 
-test('the bridge has all that was held first; then each held message reaches the listeners, one per task when slow', async () => {
+test('the bridge has all that was held first; then each held message reaches the listeners, one per task when slow', LIMIT, async (t) => {
   const worker = new FakeWorker(), reader = new EarlyReader(worker, STREAM, 'r');
   worker.say({ n: 1 }); worker.say({ n: 2 });
   const order: string[] = [];
@@ -57,7 +63,7 @@ test('the bridge has all that was held first; then each held message reaches the
   reader.addEventListener('message', (e) => { order.push(`parts ${n(e)}`); busy(); if (n(e) === 1) worker.say({ n: 3 }); });
   reader.onmessage = (e) => order.push(`bridge ${n(e)}`);
   reader.postMessage({ stream: STREAM });
-  for (let i = 0; i < 50 && reader.pending; i++) await tick();
+  await delivered(reader, t);
   assert.deepEqual(order, ['bridge 1', 'bridge 2', 'world 1', 'a frame', 'parts 1', 'bridge 3', 'world 2', 'parts 2', 'world 3', 'parts 3'],
     'the bridge first, and at once what comes while the watchers catch up; each watcher every message in order');
   assert.equal(reader.pending, 0);
@@ -65,7 +71,7 @@ test('the bridge has all that was held first; then each held message reaches the
   assert.deepEqual(order.slice(-3), ['world 4', 'parts 4', 'bridge 4'], 'after the replay, straight on, as from a worker');
 });
 
-test('a worker error held before the start reaches the bridge\'s onerror; a throwing listener stops nothing', async () => {
+test('a worker error held before the start reaches the bridge\'s onerror; a throwing listener stops nothing', LIMIT, async (t) => {
   const worker = new FakeWorker(), reader = new EarlyReader(worker, STREAM, 'r');
   worker.dispatchEvent(Object.assign(new Event('error'), { message: 'boom' }));
   worker.say({ t: 'part', n: 1 });
@@ -78,7 +84,7 @@ test('a worker error held before the start reaches the bridge\'s onerror; a thro
   try {
     worker.say({ t: 'part', n: 2 });
     reader.postMessage({ stream: STREAM });
-    await tick(); await tick();
+    await delivered(reader, t);
   } finally { g.reportError = saved; }
   assert.deepEqual(errors, ['boom']);
   assert.deepEqual(got, [{ t: 'part', n: 1 }, { t: 'part', n: 2 }], 'the next message is still delivered');
@@ -91,7 +97,7 @@ test('terminate stops the worker and drops what was held', async () => {
   const got: unknown[] = []; reader.onmessage = (e) => got.push(e.data);
   reader.terminate();
   reader.postMessage({ stream: STREAM }); worker.say({ t: 'part', n: 2 });
-  await tick();
+  await turn();
   assert.equal(worker.terminated, true);
   assert.deepEqual(got, []);
 });

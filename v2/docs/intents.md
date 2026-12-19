@@ -287,7 +287,13 @@ where it stepped off.
     `edit.would-bury`, `edit.overlaps-thing` where it would rest inside another thing's solid, ...). A place on the ground is kept clear of each standing body exactly as the map step cuts
     that body's own size class's ground round the thing (its radius, the cut's room and the grid's rounding,
     `ground::cut_round`; #6320): a medium, large or giant holder is never left off its own ground. With no such place
-    near, the refusal says to move and try again, or to set it down on a surface. Code: `worldd::setdown`; the
+    near, the refusal says to move and try again, or to set it down on a surface. It is put down only within the
+    reach a form's own put has (#8798: 1.5 m and what the body's size adds, `acts::reach_um`), on the plan from where
+    the body stands, sits or lies to the nearest point of the thing's outline where it would go. The reach is asked when
+    the place is chosen and again at the tick that writes it. Past it the refusal is `out-of-reach`: how far it is, how
+    far the body reaches, and a point to stand at from which the same words choose the same place; the thing stays in
+    the hand. `here` looks for a place only within the reach. What the world itself sets down (a leave's, a crew's) is
+    not asked this. Code: `worldd::setdown`; the
     daemon's `set-down` command sends it.
 
 **Step 0.** The five orders are ranked fallbacks, a held stance, follow, standing in a queue and taking part.

@@ -23,3 +23,22 @@ test('#6515: Broadcast built twice with the same seed and fed the same frames ma
   assert.deepEqual(b, a);
   assert.notDeepEqual(cuts(1), a, 'the seed is what decides: another seed cuts otherwise');
 });
+
+/** Where the camera stands, once a second, over two minutes of the town's own views with nobody about, built while the
+ *  clock reads `clock`. */
+function townViews(clock: number, seed?: number): string[] {
+  const real = Date.now; Date.now = () => clock;
+  try {
+    const b = new WorldBroadcast({ load: () => new Promise(() => {}), views: () => new Promise(() => {}) }, seed), scene = openGroundScene([-60, -60, 60, 60]), out: string[] = [];
+    b.hints = () => ({ soulEntity: () => null, eden: true, daylight: .8 });
+    for (let i = 0; i < 120 * 10; i++) { const s = b.sample({}, {}, scene, 1000 + i * 2, .05, 16 / 9, i / 10, .1); if (i % 10 === 0) out.push(s!.pose!.position.map(x => x.toFixed(3)).join()); }
+    return out;
+  } finally { Date.now = real; }
+}
+test('#8653: the town tour draws from Broadcast\'s seed: the same at any hour with one seed, another at each page load without', () => {
+  const a = townViews(1_797_673_637_027, 4242);
+  assert.ok(new Set(a).size > 20, 'the camera moves through the town');
+  assert.deepEqual(townViews(1_797_671_000_000, 4242), a);
+  assert.notDeepEqual(townViews(1_797_671_000_000, 1), a, 'another seed, another tour');
+  assert.notDeepEqual(townViews(1_797_671_000_000), townViews(1_797_671_000_001), 'a page gives no seed: two loads a millisecond apart differ');
+});
