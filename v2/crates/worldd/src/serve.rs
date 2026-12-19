@@ -9839,6 +9839,13 @@ mod s10c_lockstep {
         assert_eq!(sha256(&a), sha256(&b), "the same inputs write the same log");
     }
 
+    /// The place classes file of one of #8788's worlds, by its creator.
+    #[cfg(debug_assertions)]
+    fn judged_file(creator: Id) -> std::path::PathBuf {
+        let (pid, n) = (std::process::id(), creator.counter());
+        std::env::temp_dir().join(format!("i8788-{pid}-{n}.json"))
+    }
+
     /// #8788's world: the lockstep yard with the place classes served (a fact that judges no class: what is tested is
     /// when it is answered), `judged` called on the edit checker's thread before each answer.
     #[cfg(debug_assertions)]
@@ -9847,7 +9854,7 @@ mod s10c_lockstep {
         Lock::start_with(&facts, &entries, creator, |cfg| {
             cfg.place_classes = Some(worldd::place_classes::Served {
                 fact: worldd::place_classes::PlaceClasses::default(),
-                path: std::env::temp_dir().join(format!("i8788-{}.json", std::process::id())),
+                path: judged_file(creator),
                 kinds: Vec::new(),
                 dirty: false,
             });
@@ -9910,6 +9917,7 @@ mod s10c_lockstep {
             .expect("the ticks run once it is back");
         assert_eq!(read(&edit.recv_timeout(long).unwrap()).kind, 1);
         w.bytes();
+        let _ = std::fs::remove_file(judged_file(creator));
     }
 
     /// #8788: a checker's thread that panics with a job counted does not hold a lockstep clock for ever: what it had
@@ -9935,6 +9943,7 @@ mod s10c_lockstep {
         let got = read(&next.recv_timeout(long).unwrap());
         assert_eq!((got.kind, got.reason.as_str()), (2, "edit.no-checker"));
         w.bytes();
+        let _ = std::fs::remove_file(judged_file(creator));
     }
 
     /// N2's test world built as `serve` builds it, with its building's floor and that floor's door end: the shape of

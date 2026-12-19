@@ -44,6 +44,15 @@ first tick at which the world's clock went on without a result it had asked anot
 an edit, an undo, a set-down or a look change; maps prepared for a part; a way for a lift). A free-running clock
 never waits for such a result. A lockstep clock waits for every one.
 
+**One known exception to the first promise,** a fault to fix and not part of this contract (#8822); this paragraph
+goes when it is fixed. It is from reading the source and has not been shown by a run. An act taken at a tick is sent
+to the checker threads at the tick's start and checked on the newest published copy of the world, while the tick's own
+copy is published later in the same tick, on another thread. So the check reads the copy before the tick or the
+tick's own, by the threads' speed, and where the tick wrote something the act reads, the act commits one tick later or
+is refused as stale. A second check and the edit checker wait for a given copy "or a later one", so the same may
+happen there. Those waits are also limited in real time (200 ms for an act's second check, 1 s for the edit
+checker), so a machine stalled that long can change what a lockstep run writes.
+
 **Recorded.** Everything handed to the clock from outside the world, with the tick that took it: intents, births,
 presence, the mapping to real time; and the two readings of the machine the clock itself makes: which planner
 batches a tick found back (`Planned`) and the newest tick due when a tick ran late (`Late`).

@@ -2220,10 +2220,7 @@ impl EditQueue {
         // Each of these comes back as one `Event::Edited` ([`EditQueue::back`]).
         let edit = matches!(job, CheckJob::Edit(..) | CheckJob::Reprepare(_));
         self.tx.send((need, job)).map_err(|e| {
-            // The checker's thread is gone: nothing waits on it, and the next edit is refused by that name, not
-            // by the line's (review).
-            self.waiting.set(0);
-            measures::EDIT_CHECKS.waiting(0, EDITS_WAITING_MOST);
+            self.gone();
             std::sync::mpsc::SendError(e.0.1)
         })?;
         if edit {
@@ -2231,6 +2228,13 @@ impl EditQueue {
             measures::EDIT_CHECKS.waiting(self.waiting.get(), EDITS_WAITING_MOST);
         }
         Ok(())
+    }
+
+    /// The checker's thread is gone: nothing waits on it, and the next edit is refused by that name
+    /// ([`EDIT_NO_CHECKER`]), not by the line's.
+    fn gone(&self) {
+        self.waiting.set(0);
+        measures::EDIT_CHECKS.waiting(0, EDITS_WAITING_MOST);
     }
 
     /// An edit's check came back from the checker's thread.
@@ -11718,6 +11722,10 @@ pub fn start<S: Storage + 'static>(
                     }
                     // The edit checker's thread ended: what it had is never coming back, so lockstep waits no longer.
                     Event::EditsGone => {
+                        c.faults += 1;
+                        if let Some(q) = &c.edits {
+                            q.gone();
+                        }
                         eprintln!(
                             "worldd: the edit checker's thread ended with {} jobs",
                             c.edits_out
@@ -14582,9 +14590,9 @@ mod tests {
             world.events.send(checked).unwrap();
         }
         run(2);
-        for rx in &answers {
-            assert_eq!(read(&answer(rx)).0, 1, "both acts are done");
-        }
+        let done: Vec<_> = answers.iter().map(|rx| read(&answer(rx))).collect();
+        assert!(done.iter().all(|d| d.0 == 1), "both acts are done");
+        assert!(done[0].2 < done[1].2, "the act taken first commits first");
         world.stop();
         store.bytes()
     }
@@ -15672,8 +15680,12 @@ mod tests {
             walkers,
             offered: std::cell::Cell::new(0),
             running: Some(std::cell::Cell::new(5)),
-            waiting: std::cell::Cell::new(0),
+            waiting: std::cell::Cell::new(EDITS_WAITING_MOST),
         };
+        // #8788: a full line is empty once the checker's thread is gone.
+        assert!(queue.full());
+        queue.gone();
+        assert!(!queue.full(), "the next edit is refused for the checker");
         thread::sleep(Duration::from_millis(20));
         drop(queue);
         assert!(waiting.join().unwrap(), "woken and refused");
