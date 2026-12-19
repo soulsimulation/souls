@@ -287,7 +287,9 @@ fn i8800_a_take_and_a_lift_that_cross_never_both_land() {
             takes += 1;
         }
     }
-    println!("#8800 crossed: {lifts} lifts checked before the take was written, {takes} takes refused");
+    println!(
+        "#8800 crossed: {lifts} lifts checked before the take was written, {takes} takes refused"
+    );
     assert!(lifts > 0, "a lift refused at its write");
     assert!(takes > 0, "a take refused by the load");
 }

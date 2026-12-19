@@ -19,7 +19,7 @@ use replica::tree::{Rules, Tree};
 use replica::world_model::Audience;
 use replica::world_model::{parse_kinds, parse_world};
 
-use super::{Cx, Holding, Log, Slots, hands, in_slot};
+use super::{Cx, Holding, Log, Slots, free_for_grip, hands, in_slot};
 use crate::controller::Controller;
 use crate::ground::Piece;
 use crate::mover::Surface;
@@ -880,7 +880,7 @@ fn i8800_a_grip_asks_for_the_hands_the_carrier_has_free() {
         };
         let (tree, rules) = load_world(&text);
         for (need, free) in [1, 2].into_iter().zip(free) {
-            let r = super::free_for_grip(&tree, &rules, walker, &all, need, load);
+            let r = free_for_grip(&tree, &rules, walker, &all, need, load);
             println!("#8800 {more:?}, a grip of {need}: {r:?}");
             assert_eq!(r.is_ok(), free, "{more}: a grip of {need}");
             let Err(r) = r else { continue };

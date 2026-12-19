@@ -242,12 +242,14 @@ pub fn still_off_load(c: &Controller, tree: &Tree, rules: &Rules, effects: &[Eff
         };
         // What its hands hold once all of these are written, each thing by the hands it takes.
         let takes = |thing: Id, made: Option<&str>| {
-            let kind = made.or_else(|| {
-                tree.handle(thing)
+            let hands = match made {
+                Some(kind) => occupies(rules, kind),
+                None => tree
+                    .handle(thing)
                     .and_then(|h| tree.node(h))
-                    .map(|n| n.kind().as_str())
-            });
-            usize::from(kind.and_then(|k| occupies(rules, k)).unwrap_or(1).max(1))
+                    .and_then(|n| occupies(rules, n.kind().as_str())),
+            };
+            usize::from(hands.unwrap_or(1).max(1))
         };
         let in_hand = |f: Frame| f.node == to.node && all.iter().any(|h| f.slot == Some(h.slot));
         let mut held: BTreeMap<Id, usize> = all
