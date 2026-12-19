@@ -16,8 +16,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   (`stalled`: `now_ms` while it lasts, `ended`, `longest_ms`), and the world runs on: a busy host's pause never
   restarts a world. A world still loading owes no tick, so its start is no stall: one over 0.5 s is said once
   (`worldd: the clock began after N ms of loading`). Only a clock with no tick for 15 s, or that long in loading, is
-  wedged: exit 86, `tick-stalled`, and a restart. The
-  auditor's fault lines (`worldd: audit: Fault { … }`) are printed on their own thread, so a slow journal never holds
+  wedged: exit 86, `tick-stalled`, and a restart. The auditor's fault lines (`worldd: audit: Fault { … }`) are
+  printed on their own thread, so a slow journal never holds
   the clock on them; lines its queue has no room for are dropped and said (`worldd: audit: N fault lines dropped`),
   and `health.json`'s `audit` counts passes, slices cut at 2 ms, and lines queued, printed and dropped. A fault that
   stands is one line a pass for each fault name, the first found, ending `(N <name> this pass; also on <two more

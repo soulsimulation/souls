@@ -14073,7 +14073,10 @@ mod tests {
             thread::sleep(Duration::from_millis(1));
         }
         let (tick, at) = world.beat.read();
-        assert!(at >= loaded, "tick {tick}: counted from {at}, loaded after {loaded}");
+        assert!(
+            at >= loaded,
+            "tick {tick}: counted from {at}, loaded after {loaded}"
+        );
         world.stop();
     }
 

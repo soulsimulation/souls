@@ -175,9 +175,9 @@ pub fn watch_to(beat: Arc<Heartbeat>, mut real: Real, limit_ms: i64, hard_ms: i6
                     worldd::said::err(format!("worldd: ticking again after a stall of {ms} ms"));
                     stalls.ended(ms);
                 }
-                Verdict::Loaded(ms) => worldd::said::err(format!(
-                    "worldd: the clock began after {ms} ms of loading"
-                )),
+                Verdict::Loaded(ms) => {
+                    worldd::said::err(format!("worldd: the clock began after {ms} ms of loading"))
+                }
                 Verdict::Quiet if w.stalled => stalls.now(quiet),
                 Verdict::Quiet => {}
             }
