@@ -79,3 +79,27 @@ test('#8541: a form listed no-reach after the plans and not before is a fault, n
   assert.match(line(f[1]), /^eden-2026-showcase-music-20261205: Glass harp strike walks to stand: not-reached$/);
   assert.throws(() => newUses({ format: 'other' }, after), /souls-no-reach\/1/);
 });
+
+test('A3: a sweep asked to run with plans stops, with why, when a plan does not apply (#8722)', async () => {
+  const { applying, plansNotApplied } = await import('./use-check.mjs');
+  const plans = [{ folder: 'cafe', file: 'cafe.json' }, { folder: 'library', file: 'library.json' }];
+  const quit = [];
+  const god = async (w) => (w === 'describe' ? { nodes: [{ id: 1 }] } : { ok: true });
+  god.quit = async () => { quit.push(true); };
+  const asked = [];
+  const pair = async (o) => { asked.push(o); return god; };
+  const ctx = { world: { dir: 'w' }, dir: 'd', log: () => {}, env: { V2_REPLICA_PKG: 'built/pkg' } };
+  // the creator's client did not start: no plan applies, and the sweep stops instead of going on without them
+  const none = applying(plans, { pair, apply: async () => ({ ok: false, code: 'daemon-not-started' }) });
+  await assert.rejects(none(ctx), /a sweep with plans stopped: 2 of 2 plans not applied: cafe: daemon-not-started; library: daemon-not-started/);
+  assert.equal(quit.length, 1, 'the creator is stopped');
+  // one plan of two missing is not the asked measurement either
+  await assert.rejects(applying(plans, { pair, apply: async (_g, f) => (f === 'cafe.json' ? { ok: true } : { ok: false, code: 'edit.refused' }) })(ctx), /1 of 2 plans not applied: library: edit\.refused/);
+  // refused ops with no code of the answer's own: its counts are the reason (a plan applied before the one it needs)
+  await assert.rejects(applying(plans, { pair, apply: async () => ({ ok: false, counts: { refused: 2, unresolved: 2 } }) })(ctx), /cafe: refused 2, unresolved 2; library: refused 2, unresolved 2/);
+  // every plan applied: the sweep goes on, the creator's client given the engine build's replica package
+  const all = await applying(plans, { pair, apply: async () => ({ ok: true, counts: { placed: 1 } }) })(ctx);
+  assert.deepEqual(all.plans.map((p) => p.ok), [true, true]);
+  assert.equal(asked.at(-1).pkg, 'built/pkg');
+  assert.equal(plansNotApplied(all.plans), null);
+});

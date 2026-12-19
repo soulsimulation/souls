@@ -64,6 +64,7 @@ export const RULES = {
   not_enough: 'an amount the act takes is not there (a drill press out of cutter uses), with what it has, what the act takes, and the world\'s own next step: the act that refills it, else another thing like it (#8531)',
   no_room: 'an amount the act puts in has no room (a creel already holding its fish), with the room, the amount, and the world\'s own next step: the act that empties it, else another thing like it (#8531)',
   'thing-missing': 'the thing is not in the world (gone since it was seen, a loaf cut up, or never was), with the world\'s own next step: find one like it (#8531)',
+  'thing-reserved': 'another Soul\'s act holds the thing for now, with who holds it and the next step (`next: wait until it is free, then ask again`, #8722)',
 };
 
 /** Codes whose stated reason is itself what to do (go round the thing named, board elsewhere): no `try` is needed. */
@@ -561,8 +562,9 @@ export function markdown(rows, s = summary(rows)) {
 }
 
 /** The sweep on a fresh world in `dir`; → {rows, summary, ms} */
-/** `setup({world, dir, log})` runs once the world is up, before any Soul pairs (a creator applying plans, #6217);
- *  `prefer` maps a kind to the names of its things to try first. */
+/** `setup({world, dir, log, env})` runs once the world is up, before any Soul pairs (a creator applying plans, #6217;
+ *  `env`: the engine build's `V2_BIN` and `V2_REPLICA_PKG`, empty when V2_BIN is given); a setup that throws stops the
+ *  sweep with its reason (#8722). `prefer` maps a kind to the names of its things to try first. */
 export async function run({ dir, template = TEMPLATE, seats: nSeats = 6, kinds: only = null, log = console.log, progress = null, setup = null, prefer = null }) {
   const { startWorld, stopWorld } = await import('../playtest/arena/new-engine/world.mjs');
   const { served } = await import(pathToFileURL(join(REPO_ROOT, 'v2/client/pin.mjs')).href);
@@ -588,7 +590,7 @@ export async function run({ dir, template = TEMPLATE, seats: nSeats = 6, kinds: 
   let door = null, set = null;
   const seats = [];
   try {
-    set = await setup?.({ world, dir, log }) ?? null;
+    set = await setup?.({ world, dir, log, env }) ?? null;
     door = await front(clientDir, world.base);
     const site = `${door.url}/w/${world.world}/`;
     for (let i = 0; i < nSeats; i++) seats.push(await pairSeat({ client: join(clientDir, 'soul.mjs'), site, directory: world.directory, dir, name: NAMES[i] }));
