@@ -22,6 +22,13 @@ fn a_put_stopped_by_a_thing_at_rest_says_the_thing_and_no_body() {
     waits("member-wait-thing", Some((Blocker::Thing, clear)));
 }
 
+/// The same wait, and then every member leaves: once none is left, the build's node says no wait.
+#[test]
+fn a_wait_does_not_outlive_its_last_member() {
+    let clear = waits("member-wait-clear-c", None);
+    waits("member-wait-thing-leave", Some((Blocker::Thing, clear)));
+}
+
 /// A body that is no member of the build stands beside that way, and later walks off. A member who holds nothing
 /// leaves during the wait.
 #[test]
@@ -32,8 +39,7 @@ fn a_put_stopped_by_a_body_says_that_body_and_the_wait_ends_when_it_goes() {
 
 /// A body that is no member stands where a carrier of the lifted part would come to stand as its crew brings the part
 /// to where it goes in from. That carrier never gets to its place and the put is never asked; the build says so within
-/// 30 s of world time of the lift, on its own node as any other wait, with the body that stands near the carrier, and
-/// the carrier goes on.
+/// 30 s of world time of the lift, on its own node as any other wait, the reason alone, and the carrier goes on.
 #[test]
 fn a_build_stopped_on_its_approach_says_why() {
     let nowhere = Way {
@@ -431,6 +437,23 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 assert!(wait.words.contains("not fed from here"), "{wait:?}");
                 assert_eq!(wait.tested, Some(0), "tested against what rests: {wait:?}");
                 assert_eq!((wait.body, wait.thing), (None, thing), "{wait:?}");
+                if tag.ends_with("-leave") {
+                    for hand in crew.iter_mut() {
+                        hand.send("activity:leave", parent, BTreeMap::new());
+                    }
+                    let from = world_tick(&w);
+                    while !joined(served_copy(&w).0.tree()).is_empty() {
+                        assert!(
+                            world_since(&w, from) < Duration::from_secs(60),
+                            "{tag}: every member left within a minute: {:?}",
+                            joined(served_copy(&w).0.tree())
+                        );
+                        pass(&w, Duration::from_millis(250));
+                    }
+                    pass(&w, Duration::from_millis(500));
+                    assert_eq!(looked(served_copy(&w).0.tree()), None, "{tag}");
+                    return blocked_by.expect("a blocked build").1;
+                }
                 // Leave is accepted during the wait: the third member, who holds nothing, is out at once.
                 let got = crew[2].act("activity:leave", parent, BTreeMap::new());
                 assert_eq!(got.kind, 1, "{got:?}");
@@ -473,8 +496,10 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             Blocker::Approach => {
                 assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
                 assert_eq!(wait.name, "member.crew-settling", "{wait:?}");
-                assert_eq!(wait.tested, Some(1), "tested against a body: {wait:?}");
-                assert_eq!((wait.body, wait.thing), (Some(stranger), None), "{wait:?}");
+                // The reason alone: what keeps the carrier from its place is not tested, so no fact and no body.
+                assert_eq!(wait.tested, None, "{wait:?}");
+                assert_eq!((wait.body, wait.thing), (None, None), "{wait:?}");
+                assert!(!wait.words.contains(&replica::world_model::show(stranger)));
                 // The crew still holds its part. This body's own walk off is refused `goal-unreachable` from where it
                 // stands by the carrier (seen on #8717), so how the wait ends is not shown here.
                 assert_eq!(body_at(&w, stranger), stood);

@@ -403,8 +403,8 @@ pub const ACTIVITY_KIND_UNKNOWN: &str = "souls:activity-kind-unknown";
 pub const F_MEMBER_SCOPE: u64 = 159;
 /// Why a started membership scope's work waits now (#8717): the record [`wait_record`] makes, as its
 /// `souls:member-waiting` says it, written in the same effect; an empty map once the work goes on (no change takes a
-/// field away). Written by the world alone and never read back by the engine: it is what a member's `look` reads,
-/// not a progress cursor.
+/// field away). Written by the world alone. The world reads it back only to empty it (a wait from before a restart,
+/// a scope its last member left): it is what a member's `look` reads, not a progress cursor.
 pub const F_MEMBER_WAIT: u64 = 162;
 
 /// What a refusal was tested against, stated where the refusal is made (#8717), never read from its name or words.
@@ -1975,7 +1975,8 @@ impl Activities {
             name: "activity-missing",
             detail: show(activity),
         })?;
-        if live.node.state != State::Started {
+        // An empty reason takes the wait back, whatever the activity's state: a field never outlives its wait.
+        if live.node.state != State::Started && !reason.name.is_empty() {
             return refuse("activity-not-started", show(activity));
         }
         let record = wait_record(reason, tested);

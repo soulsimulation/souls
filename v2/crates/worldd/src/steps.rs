@@ -5,9 +5,6 @@ use super::*;
 /// How long a crew that holds its part may have a carrier still on its way to its place by it before its build says
 /// so, µs of world time (#8717): the carrier goes on, and the build says why it waits.
 const SETTLING_SAID: Micros = 5_000_000;
-/// How near a body that is no carrier of the crew must stand to that carrier to be named with it, µm.
-const SETTLING_NEAR: i64 = 1_000_000;
-
 fn off_place(body: Id, node: Id, at: Vec3) -> Refusal {
     refusal(
         "member.place-unreachable",
@@ -290,6 +287,20 @@ impl Engine {
             .map(|(a, k, m)| (a, k.clone(), m.to_vec()))
             .collect();
         let active = |a: &Id| candidates.iter().any(|(id, _, _)| id == a);
+        // #8717: a build its last member left waits no more; its wait is taken back on its node, not only forgotten.
+        let left: Vec<Id> = self
+            .build_waits
+            .keys()
+            .copied()
+            .filter(|a| !active(a))
+            .collect();
+        if !left.is_empty()
+            && let Ok(mut tree) = self.member_tree(live)
+        {
+            for a in left {
+                self.build_wait(&mut tree, a, None, now);
+            }
+        }
         self.build_waits.retain(|a, _| active(a));
         self.joined_clearances.retain(|a, _| active(a));
         if candidates.is_empty() {
@@ -3138,6 +3149,9 @@ impl Engine {
             for h in hands.iter().skip(1) {
                 b.release_pickup(parent, h.body, h.intent);
             }
+            if let Some(asm) = self.asm.as_mut() {
+                asm.settled(crew);
+            }
             return Ok(Some(ApproachWalk::Lead(m, ground, goal, face)));
         }
         if hands.iter().any(|h| {
@@ -3148,8 +3162,8 @@ impl Engine {
                 || c.input(h.body).is_none_or(|v| v.velocity != Vec3::ZERO)
         }) {
             // #8717: the crew holds its part, its leader's walk is over, and a carrier is still on its way to its
-            // place by the part. Past [`SETTLING_SAID`] the build says so, with the body that stands near that
-            // carrier where one does. The carrier goes on all the same: saying is not giving up.
+            // place by the part. Past [`SETTLING_SAID`] the build says so, the reason alone. The carrier goes on all
+            // the same: saying is not giving up. Whenever that is not so, nothing is kept of it.
             let still = |id: Id| c.body(id).filter(|p| p.linear != Vec3::ZERO);
             if carry.is_some()
                 && !walking.contains(&(crew, m.body))
@@ -3158,34 +3172,20 @@ impl Engine {
             {
                 let waited = asm.settling(crew, now);
                 if waited >= SETTLING_SAID && asm.short(crew).is_none() {
-                    let at = mover.pose.position;
-                    let near = c
-                        .bodies()
-                        .filter(|o| {
-                            o.pose.frame.node == ground
-                                && o.pose.frame.slot.is_none()
-                                && !hands.iter().any(|h| h.body == o.id)
-                        })
-                        .map(|o| (apart(at, o.pose.position), o.id))
-                        .filter(|(d, _)| *d <= SETTLING_NEAR)
-                        .min();
-                    let (tested, what) = match near {
-                        Some((d, body)) => (
-                            Some(sim::activity::Tested::Body(body)),
-                            format!(": {} stands {} mm from it", show(body), d / 1000),
-                        ),
-                        None => (None, String::new()),
-                    };
+                    // No fact is stated: what keeps the carrier from its place is not tested here.
                     let refusal = refusal(
                         "member.crew-settling",
                         format!(
-                            "{} holds its crew's part and has not come to its place by it for {} s{what}",
+                            "{} holds its crew's part and has not come to its place by it for {} s",
                             show(mover.id),
                             waited / 1_000_000
                         ),
                     );
+                    let tested = None;
                     asm.say_short(crew, crate::assembly::Stated { refusal, tested });
                 }
+            } else if let Some(asm) = self.asm.as_mut() {
+                asm.settled(crew);
             }
             return Ok(None);
         }

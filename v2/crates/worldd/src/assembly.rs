@@ -334,6 +334,18 @@ pub fn held_box_kinds(entries: &replica::rules::json::Value) -> std::collections
         .collect()
 }
 
+/// The kinds that are closed containers ([`crate::closed::Closed::closes`]): what is in one is kept from the public,
+/// so a refusal never names it (#8717).
+pub fn closed_kinds(entries: &replica::rules::json::Value) -> std::collections::BTreeSet<String> {
+    entries
+        .obj()
+        .unwrap_or(&[])
+        .iter()
+        .filter(|(_, e)| crate::closed::Closed::closes(e))
+        .filter_map(|(_, e)| Some(e.get("kind")?.str()?.to_owned()))
+        .collect()
+}
+
 /// A stored box closes movement independently of the kind's current entry, including malformed values.
 pub fn stored_held_box(tree: &Tree, part: Id) -> bool {
     tree.handle(part)
@@ -385,6 +397,8 @@ pub fn held_part_unproven(
 pub struct Assembly {
     /// Kinds whose held-box tracks stay closed until every reader and sweep is proved.
     pub held_boxes: std::collections::BTreeSet<String>,
+    /// The kinds that are closed containers ([`closed_kinds`]).
+    pub closed: std::collections::BTreeSet<String>,
     seating: Seating,
     /// The kinds a slot seats turned either way ([`symmetric_kinds`]).
     pub symmetric: std::collections::BTreeSet<String>,
@@ -1061,6 +1075,53 @@ pub fn way_blocked(tested: Option<Tested>, words: impl Into<String>) -> Stated {
     }
 }
 
+/// What a pass that is not clear states (#8717), where both facts are in hand. `fixed`: the ground, fixed geometry or
+/// a thing at rest stops it, `met` the thing where one child of the ground does. `read`: the bodies round it were
+/// read; `body`: the one in the way, with the closed container it is in, if any. A thing at rest is stated first, and
+/// "no body" is said only when the bodies were read and none is in the way. A body in a closed container is never
+/// named: the container is, as a thing in the way. The walker is the one that moves and is never the cause.
+fn pass_stated(
+    walker: Id,
+    fixed: bool,
+    met: Option<(Id, bool)>,
+    read: bool,
+    body: Option<(Id, Option<Id>)>,
+) -> Stated {
+    let walker = show(walker);
+    match (fixed, body) {
+        (true, _) => {
+            let what = match met {
+                Some((thing, true)) => {
+                    format!("{} is in its way and can be carried away", show(thing))
+                }
+                Some((thing, false)) => format!("{} is in its way", show(thing)),
+                None => "the ground or a thing at rest is in its way".to_owned(),
+            };
+            let none = if read && body.is_none() { ", no body" } else { "" };
+            way_blocked(
+                Some(Tested::AtRest {
+                    thing: met.map(|m| m.0),
+                    loose: met.is_some_and(|m| m.1),
+                }),
+                format!("{walker} needs room to pass: {what}{none}"),
+            )
+        }
+        (false, Some((_, Some(container)))) => way_blocked(
+            Some(Tested::AtRest {
+                thing: Some(container),
+                loose: false,
+            }),
+            format!("{walker} needs room to pass: {} is in its way", show(container)),
+        ),
+        (false, Some((body, None))) => way_blocked(
+            Some(Tested::Body(body)),
+            format!("{walker} needs room to pass {}", show(body)),
+        ),
+        // The bodies round it could not be read: no fact is stated.
+        (false, None) => way_blocked(None, format!("{walker} needs room to pass")),
+    }
+}
+
 /// The thing at rest on `ground` that a body of `radius` (mm) meets walking straight from `a` to `b`
 /// ([`walk_clear`]), and whether its kind can be carried away (#8717): of the ground's children, each read as the
 /// ground's own scene reads it ([`sim::ground::scene::Scene::of_child`], a box over the ground under it as
@@ -1133,6 +1194,8 @@ fn keep_apart(a: (Vec3, Vec3), b: (Vec3, Vec3), room: i128) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Other {
     id: Id,
+    /// The outermost closed container it is in, if any: the public sees that and never the body (#8717).
+    within: Option<Id>,
     at: Vec3,
     reaches: i64,
 }
@@ -1149,13 +1212,17 @@ fn others(
     crew: &[Id],
     now: Micros,
     is_body: &dyn Fn(&str) -> bool,
+    closed: &dyn Fn(&str) -> bool,
     around: &Around,
 ) -> Option<Vec<Other>> {
     let g = tree.handle(ground)?;
-    let (mut out, mut stack) = (Vec::new(), vec![g]);
-    while let Some(h) = stack.pop() {
-        stack.extend(tree.children(h)?.iter().copied());
+    let (mut out, mut stack) = (Vec::new(), vec![(g, None)]);
+    while let Some((h, within)) = stack.pop() {
         let n = tree.node(h)?;
+        let inside = within.or_else(|| {
+            closed(replica::world_model::plain(n.kind().as_str())).then_some(n.id())
+        });
+        stack.extend(tree.children(h)?.iter().map(|c| (*c, inside)));
         if h == g || !is_body(n.kind().as_str()) || crew.contains(&n.id()) {
             continue;
         }
@@ -1181,6 +1248,7 @@ fn others(
         };
         out.push(Other {
             id: n.id(),
+            within,
             at,
             reaches: radius + long,
         });
@@ -1269,7 +1337,7 @@ pub(crate) fn may_step(rule: &StepRule, c: &Carrier, walks: &[Walk], to: Vec3) -
     }
     let seen = rule.seen.0.get_or_init(|| {
         let (tree, ground, now) = (rule.tree, rule.ground, rule.now);
-        others(tree, ground, rule.crew, now, rule.is_body, rule.around)
+        others(tree, ground, rule.crew, now, rule.is_body, &|_| false, rule.around)
     });
     let clear = seen.as_ref().is_some_and(|seen| {
         seen.iter()
@@ -2567,6 +2635,7 @@ impl Assembly {
     pub fn new(header: Header, rules: Rules, structure: Structure) -> Assembly {
         Assembly {
             held_boxes: std::collections::BTreeSet::new(),
+            closed: std::collections::BTreeSet::new(),
             symmetric: std::collections::BTreeSet::new(),
             slot_turns: BTreeMap::new(),
             // The ground and audience are each crew's own, set as it acts ([`Assembly::aim`]).
@@ -3724,7 +3793,10 @@ impl Assembly {
                     |k: Name| replica::world_model::plain(k.as_str()) == sim::ground::scene::GROUND;
                 let seen = kind_of(tree, ground)
                     .is_ok_and(open)
-                    .then(|| others(tree, ground, &walking, now, &is_body, around))
+                    .then(|| {
+                        let closed = |k: &str| self.closed.contains(k);
+                        others(tree, ground, &walking, now, &is_body, &closed, around)
+                    })
                     .flatten();
                 for w in f.asides.iter().map(|(w, _)| w).chain(&f.walks) {
                     let radius = radius_of(around, w.body);
@@ -3754,41 +3826,11 @@ impl Assembly {
                                 },
                             );
                         }
-                        let walker = show(w.body);
-                        let stated = match (fixed, in_way) {
-                            (true, _) => {
-                                let met = met_at_rest(tree, ground, w.from, w.to, radius);
-                                let what = match met {
-                                    Some((thing, true)) => {
-                                        format!(
-                                            "{} is in its way and can be carried away",
-                                            show(thing)
-                                        )
-                                    }
-                                    Some((thing, false)) => {
-                                        format!("{} is in its way", show(thing))
-                                    }
-                                    None => {
-                                        "the ground or a thing at rest is in its way".to_owned()
-                                    }
-                                };
-                                way_blocked(
-                                    Some(Tested::AtRest {
-                                        thing: met.map(|m| m.0),
-                                        loose: met.is_some_and(|m| m.1),
-                                    }),
-                                    format!("{walker} needs room to pass: {what}, no body"),
-                                )
-                            }
-                            (false, Some(o)) => way_blocked(
-                                Some(Tested::Body(o.id)),
-                                format!("{walker} needs room to pass {}", show(o.id)),
-                            ),
-                            // The bodies round it could not be read: no fact is stated.
-                            (false, None) => {
-                                way_blocked(None, format!("{walker} needs room to pass"))
-                            }
-                        };
+                        let met = fixed
+                            .then(|| met_at_rest(tree, ground, w.from, w.to, radius))
+                            .flatten();
+                        let body = in_way.map(|o| (o.id, o.within));
+                        let stated = pass_stated(w.body, fixed, met, seen.is_some(), body);
                         return Err(Self::state(&mut self.stated, activity, stated));
                     }
                 }
@@ -4623,12 +4665,12 @@ mod tests {
             (
                 "worldd/src/engine.rs",
                 2,
-                "#8305: a set-in stopped for a body, a step aside with no ground",
+                "still to convert: a set-in stopped for a body, a step aside with no ground",
             ),
             (
                 "worldd/src/engine/fit_room.rs",
                 2,
-                "#8305: the room of a set-in, judged tick by tick",
+                "still to convert: the room of a set-in, judged tick by tick",
             ),
             (
                 "sim/src/activity/carry/mod.rs",
@@ -4678,6 +4720,44 @@ mod tests {
 
     /// #8717: the fact belongs to one refusal. Another refusal given to the same crew, by name or by words, states
     /// none, and neither does the same refusal given to another crew.
+    #[test]
+    fn a_pass_names_no_hidden_body_and_says_no_body_only_when_none_is_in_the_way() {
+        let mut mint = Minter::new(replica::ids::Scope([0x58; 16]));
+        let mut id = || mint.mint().expect("an id");
+        let (walker, body, container, thing) = (id(), id(), id(), id());
+        let record = |s: &Stated| sim::activity::wait_record(&s.refusal, s.tested);
+        let ids = |s: &Stated| {
+            let r = record(s);
+            (r.get(&4).cloned(), r.contains_key(&5), r.get(&6).cloned())
+        };
+        // A body in a closed container: the container is named as a thing, the body nowhere.
+        let s = pass_stated(walker, false, None, true, Some((body, Some(container))));
+        assert_eq!(
+            ids(&s),
+            (Some(Value::Uint(0)), false, Some(container.to_value()))
+        );
+        assert!(s.refusal.detail.contains(&show(container)), "{s:?}");
+        assert!(!s.refusal.detail.contains(&show(body)), "{s:?}");
+        assert!(!format!("{:?}", record(&s)).contains(&format!("{:?}", body.to_value())));
+        // A body in the open is named.
+        let s = pass_stated(walker, false, None, true, Some((body, None)));
+        assert_eq!(ids(&s), (Some(Value::Uint(1)), true, None));
+        // A thing at rest with a body in the way too, hidden or not: the thing, and never "no body" or the body.
+        for within in [None, Some(container)] {
+            let s = pass_stated(walker, true, Some((thing, true)), true, Some((body, within)));
+            assert_eq!(ids(&s), (Some(Value::Uint(0)), false, Some(thing.to_value())));
+            assert!(!s.refusal.detail.contains("no body"), "{s:?}");
+            assert!(!s.refusal.detail.contains(&show(body)), "{s:?}");
+        }
+        // The bodies could not be read: "no body" is not said.
+        let s = pass_stated(walker, true, Some((thing, false)), false, None);
+        assert!(!s.refusal.detail.contains("no body"), "{s:?}");
+        // Read, and none in the way: it is said.
+        let s = pass_stated(walker, true, None, true, None);
+        assert!(s.refusal.detail.ends_with(", no body"), "{s:?}");
+        assert_eq!(pass_stated(walker, false, None, false, None).tested, None);
+    }
+
     #[test]
     fn a_stated_fact_is_read_only_with_its_own_refusal() {
         let mut kept = BTreeMap::new();
