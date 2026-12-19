@@ -2152,7 +2152,7 @@ impl Bodies {
             }
             return Ok(Target::new(node, p));
         }
-        if world.is_some_and(|w| w.hides(node)) {
+        if world.is_some_and(|w| w.hides(node, body)) {
             return Err(out_of_copy(node));
         }
         // The stand point of the free slot the world picks for `body` (C19), else of the thing's seat. Never a place
@@ -2302,10 +2302,11 @@ impl Bodies {
     /// #8513: where thing `node` itself is in the world ([`Bodies::thing_now`]), wherever the walker stands: the node
     /// it is in and its point there, or its holder's. What a walk to it (or to a place it offers) is sent to, read
     /// again as the walk ends. None for a walk with no world beside it, to a body, to a landform or a named place on
-    /// the ground (they do not move, and their goals depend on where the walker stands), and for a thing out of sight.
-    fn thing_spot(&self, world: Option<&World<'_>>, node: Id) -> Option<(Id, Vec3)> {
+    /// the ground (they do not move, and their goals depend on where the walker stands), and for a thing out of `body`'s
+    /// sight.
+    fn thing_spot(&self, world: Option<&World<'_>>, body: Id, node: Id) -> Option<(Id, Vec3)> {
         let w = world?;
-        if w.hides(node)
+        if w.hides(node, body)
             || self.pose(node).is_some()
             || place_half_width(&self.town.tree, node).is_some()
         {
@@ -2325,7 +2326,8 @@ impl Bodies {
         Seen {
             has: t.is_some_and(|t| match world {
                 Some(w) => {
-                    !w.hides(t) && (self.slots.place(t).is_some() || w.tree.handle(t).is_some())
+                    !w.hides(t, body)
+                        && (self.slots.place(t).is_some() || w.tree.handle(t).is_some())
                 }
                 None => self.slots.place(t).is_some() || self.town.tree.handle(t).is_some(),
             }),
@@ -2531,7 +2533,7 @@ impl Bodies {
     /// one in a hand is as far as its holder; one out of sight has no distance.
     fn gap_of(&self, world: Option<&World<'_>>, target: Id, body: Id) -> Option<u64> {
         let (frame, at) = self.pose(body)?;
-        if world.is_some_and(|w| w.hides(target)) {
+        if world.is_some_and(|w| w.hides(target, body)) {
             return None;
         }
         let level = |p: Vec3| {
@@ -2594,11 +2596,13 @@ impl Bodies {
             })
         } else if place || main_room(tree, target).is_some() {
             let c = &self.runner.controller;
-            notable_near(tree, frame, at, &|id| c.body(id).is_some())
+            // #8812: what stands there now, from the world; the map does not hear of every thing put down.
+            let now = world.map_or(tree, |w| w.tree);
+            notable_near(now, frame, at, &|id| c.body(id).is_some())
         } else {
             // #8513: toward where the world has the thing now; its holder, in a hand; nowhere, out of sight.
             match world {
-                Some(w) if w.hides(target) => None,
+                Some(w) if w.hides(target, body) => None,
                 Some(w) => match self.holder_of(w.tree, target) {
                     Some(holder) if holder == body => None,
                     Some(holder) => self.toward(w.tree, holder, frame),
@@ -2726,7 +2730,7 @@ impl Bodies {
                     let goal = self.goal(world, a.body, node, point);
                     // #8513: the thing's own place this walk is sent to, to be read again where the walk ends.
                     let aimed = match point {
-                        None => self.thing_spot(world, node),
+                        None => self.thing_spot(world, a.body, node),
                         Some(_) => None,
                     };
                     // #8354: never sent to end where a part the page is still drawing turning sweeps.
@@ -3375,7 +3379,7 @@ impl Bodies {
                     && let Some(&was) = self.aimed.get(&id)
                     && let Some(&(t, None)) = self.walked_to.get(&id)
                 {
-                    let is = self.thing_spot(world, t);
+                    let is = self.thing_spot(world, body, t);
                     let near = i128::from(STOPPED_SHORT_MM) * 1000;
                     let same = is.is_some_and(|(node, p)| {
                         node == was.0
@@ -4433,10 +4437,11 @@ struct World<'a> {
 }
 
 impl World<'_> {
-    /// Whether `node` is in a closed container at any depth ([`crate::closed::Closed::hides`]): for a walk, a node
-    /// the asker's copy does not have, whoever asks (who put it there is known only to the sync thread).
-    fn hides(&self, node: Id) -> bool {
-        self.closed.hides(self.tree, node)
+    /// Whether `node` is in a closed container at any depth that `body`'s Soul does not see into by the container's
+    /// own rule ([`crate::closed::Closed::hides_from`], #8812): for a walk, a node the asker's copy does not have. The
+    /// one who put it there is told so too (that is known only to the sync thread).
+    fn hides(&self, node: Id, body: Id) -> bool {
+        self.closed.hides_from(self.tree, node, body)
     }
 }
 

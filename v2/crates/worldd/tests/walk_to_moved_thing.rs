@@ -23,7 +23,7 @@ use replica::rules::json::{self, Value as Json};
 use worldd::answers::{self, JOIN, MOVE_ENDED};
 
 mod body_steps;
-use body_steps::{flat, in_world, parts};
+use body_steps::{flat, in_world, parts, rows};
 mod world_child;
 use world_child::SpawnWorld;
 
@@ -224,6 +224,8 @@ const STILL: (i64, i64) = (4_000, 18_000);
 const LOW_BOX: &str = r#", "solids": [[0, 0, 45, 42, 0, 0, 84, 0, 0]]"#;
 /// A chair on the square: a thing that offers a place, unlike the cup.
 const CHAIR: (i64, i64) = (-12_000, 24_000);
+/// A cup with the same low box that stands on the open ground from the start, and nobody moves.
+const LOW_STILL: (i64, i64) = (4_000, 34_000);
 
 fn world() -> String {
     let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
@@ -272,6 +274,18 @@ fn world() -> String {
                 a.push(cup("boxed", "first", 300, LOW_BOX));
                 a.push(cup("control", "still", 0, ""));
                 a.push(chair.clone());
+                // A carrier on the first table with a cup on it: only the carrier is ever moved (#8812).
+                a.push(cup("carrier", "first", -300, ""));
+                a.push(cup("rider", "carrier", 0, ""));
+                let (x, z) = LOW_STILL;
+                a.push(
+                    json::parse(&format!(
+                        r#"{{"id": "low-still", "def": "core-cup@1", "ref": "core-cup@1", "parent": null,
+                            "pose": [{x}, 0, {z}, 0], "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000,
+                            "name": "low-still"{LOW_BOX}}}"#
+                    ))
+                    .unwrap(),
+                );
             }
             _ => {}
         }
@@ -566,7 +580,8 @@ fn a_walk_to_a_thing_carried_twice_ends_where_it_now_stands() {
 }
 
 /// A thing with a collision box, carried in two hands and set down on the open ground (its set-down is the one the
-/// walking map may not hear of): a walk to it ends beside it, never inside its box, and says truly how far it is.
+/// walking map may not hear of): a walk to it ends beside it, at the place it offers, and says truly how far it is. A
+/// thing with a box and no place is the case after this one.
 #[test]
 fn a_walk_to_a_boxed_thing_set_down_on_open_ground_ends_beside_it() {
     let mut r = Run::open("boxed-ground");
@@ -677,4 +692,159 @@ fn a_walk_to_a_carried_thing_across_a_restart_ends_where_it_now_stands() {
     );
     r.b.done("eden:walk", cup, BTreeMap::new());
     r.arrived("after the restart", r.other, cup);
+}
+
+/// A thing argument of an act, by the argument's name.
+fn thing(arg: &str, t: Id) -> BTreeMap<u64, Value> {
+    BTreeMap::from([(
+        1,
+        Value::Array(vec![Value::Array(vec![
+            Value::Bytes(arg.as_bytes().to_vec()),
+            t.to_value(),
+        ])]),
+    )])
+}
+
+impl Run {
+    /// Where `body` stood last, the world's frame, as its rows in the log say.
+    fn stood(&self, body: Id, things: &[Id]) -> Vec3 {
+        rows(&self.dir, &self.im.tree, things, body)
+            .last()
+            .expect("the body has a row")
+            .at
+    }
+
+    /// The middle of the table `name`, the world's frame.
+    fn middle(&self, name: &str) -> Vec3 {
+        in_world(&self.im.tree, self.id(name), Vec3::ZERO).expect("a seeded table")
+    }
+}
+
+/// #8812: the thing an act is for stands on a thing that was carried off with it (the map hears of neither). An act
+/// that walks to it ends where it now stands, not at the table it was carried from.
+#[test]
+fn i8812_an_act_walks_to_a_thing_whose_carrier_was_moved() {
+    let mut r = Run::open("carrier");
+    let (carrier, rider, ground) = (r.id("carrier"), r.id("rider"), r.id("ground"));
+    r.carry_to_second("carrier");
+    assert_eq!(placed(&r.dir, rider).0, carrier, "still on its carrier");
+    r.a.done("eden:walk", ground, ground_point(16_000, 22_000));
+    let (me, second) = (r.other, r.middle("second"));
+    let went = r.b.act("eden:go_to", Some(me), thing("place", rider));
+    let at = r.stood(me, &[]);
+    println!(
+        "go_to: {went:?}; at {at:?}, {} um from the second table",
+        flat(at, second)
+    );
+    assert!(went.is_ok(), "{went:?}");
+    assert!(
+        flat(at, second) < NEAR,
+        "at {at:?}, the thing at {second:?}"
+    );
+}
+
+/// The same for an act that comes to the thing by itself before its hand reaches for it: taken from where it now is.
+#[test]
+fn i8812_a_take_comes_to_a_thing_whose_carrier_was_moved() {
+    let mut r = Run::open("carrier-take");
+    let (rider, ground) = (r.id("rider"), r.id("ground"));
+    r.carry_to_second("carrier");
+    r.a.done("eden:walk", ground, ground_point(16_000, 22_000));
+    r.b.done("eden:walk", ground, ground_point(10_000, 26_000));
+    let took = r.b.act("eden:take", Some(rider), BTreeMap::new());
+    let (at, second) = (r.stood(r.other, &[]), r.middle("second"));
+    println!(
+        "take: {took:?}; at {at:?}, {} um from the second table",
+        flat(at, second)
+    );
+    assert!(took.is_ok(), "{took:?}");
+    assert_eq!(placed(&r.dir, rider).0, r.other, "in the taker's hand");
+    assert!(flat(at, second) < NEAR, "at {at:?}");
+}
+
+/// Carried twice, its carrier with it: an act ends at the third table.
+#[test]
+fn i8812_an_act_walks_to_a_thing_whose_carrier_was_moved_twice() {
+    let mut r = Run::open("carrier-twice");
+    let (carrier, rider) = (r.id("carrier"), r.id("rider"));
+    let (still, ground) = (r.id("still"), r.id("ground"));
+    r.carry_to_second("carrier");
+    r.a.done("eden:walk", carrier, BTreeMap::new());
+    r.a.done("eden:take", carrier, BTreeMap::new());
+    r.a.done("eden:walk", still, BTreeMap::new());
+    let on = BTreeMap::from([
+        (1, Value::Text(Name::new("place:on").unwrap())),
+        (2, still.to_value()),
+    ]);
+    r.a.done("hands:set-down", carrier, on);
+    assert_eq!(r.now(carrier).0, still, "on the third table");
+    r.a.done("eden:walk", ground, ground_point(10_000, 24_000));
+    let (me, third) = (r.other, r.middle("still"));
+    let went = r.b.act("eden:go_to", Some(me), thing("place", rider));
+    let at = r.stood(me, &[]);
+    println!(
+        "go_to, twice: {went:?}; at {at:?}, {} um from the third table",
+        flat(at, third)
+    );
+    assert!(went.is_ok(), "{went:?}");
+    assert!(flat(at, third) < NEAR, "at {at:?}");
+}
+
+/// A seat that was carried off: the act that sits in it goes to where it now stands.
+#[test]
+fn i8812_a_sit_goes_to_where_the_seat_now_stands() {
+    let mut r = Run::open("seat");
+    let (chair, ground, me) = (r.id("chair"), r.id("ground"), r.me);
+    r.a.done("eden:walk", chair, BTreeMap::new());
+    r.a.done("eden:pick_up", me, thing("thing", chair));
+    r.a.done("eden:walk", ground, ground_point(10_000, 30_000));
+    let here = BTreeMap::from([(1, Value::Text(Name::new("place:here").unwrap()))]);
+    r.a.done("hands:set-down", chair, here);
+    let (_, at) = r.now(chair);
+    r.a.done("eden:walk", ground, ground_point(10_000, 22_000));
+    let sat = r.b.act("eden:sit", Some(chair), BTreeMap::new());
+    let body = r.stood(r.other, &[chair]);
+    println!("sit: {sat:?}; the chair at {at:?}, the body at {body:?}");
+    assert!(sat.is_ok(), "{sat:?}");
+    assert!(
+        flat(body, at) < 1_000_000,
+        "sat {body:?}, the chair at {at:?}"
+    );
+}
+
+/// #8812: a thing with a box lower than a step and no place of its own, set down on the open ground, beside one like
+/// it that stood there from the start: a walk to either ends beside it, off its box, and says truly how far it is.
+#[test]
+fn i8812_a_walk_to_a_low_boxed_thing_on_open_ground_ends_beside_it() {
+    let mut r = Run::open("low-ground");
+    let (boxed, still, ground) = (r.id("boxed"), r.id("low-still"), r.id("ground"));
+    r.a.done("eden:walk", boxed, BTreeMap::new());
+    r.a.done("eden:take", boxed, BTreeMap::new());
+    r.a.done("eden:walk", ground, ground_point(10_000, 30_000));
+    let here = BTreeMap::from([(1, Value::Text(Name::new("place:here").unwrap()))]);
+    r.a.done("hands:set-down", boxed, here);
+    assert_eq!(r.now(boxed).0, ground, "on the ground");
+    r.a.done("eden:walk", ground, ground_point(10_000, 22_000));
+    let mut ends = Vec::new();
+    for (what, t) in [("never moved", still), ("set down", boxed)] {
+        r.b.done("eden:walk", t, BTreeMap::new());
+        let (end, (_, at)) = (last_end(&r.dir, &r.im.tree, r.other), r.now(t));
+        let off = flat(end.at, at);
+        println!("low, {what}: the thing at {at:?}; {end:?}; {off} um from its middle");
+        ends.push((what, end, off));
+    }
+    for (what, end, off) in ends {
+        assert!(end.how.starts_with("done"), "{what}: {end:?}");
+        // Its box is 45 mm by 42 mm each way, and a body is 280 mm wide: nearer than both, it stands on it.
+        assert!(
+            off >= 182_000,
+            "{what}: on the thing, {off} um from its middle"
+        );
+        assert!(off < NEAR, "{what}: done {off} um from the thing");
+        let told = end.told.expect("a distance is told") as i64;
+        assert!(
+            (off - told * 1_000).abs() <= 100_000,
+            "{what}: told {told} mm, stood {off} um from its middle"
+        );
+    }
 }

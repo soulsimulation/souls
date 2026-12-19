@@ -124,6 +124,17 @@ impl Closed {
         })
     }
 
+    /// Whether `id` is in a closed container whose rule's audience leaves out the Soul of body `body` (#8812): for that
+    /// body, a thing that is not there. Every closed container above it counts, whichever it is directly in; the one who
+    /// put it there is left out as in [`Closed::keeps_places_from`].
+    pub(crate) fn hides_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
+        self.hides(tree, id)
+            && tree
+                .handle(id)
+                .and_then(|h| tree.node(h)?.parent())
+                .is_none_or(|up| self.keeps_places_from(tree, up, soul_of(tree, body)))
+    }
+
     /// Every node of `tree` in a closed container, at any depth: those [`Closed::hides`].
     pub fn hidden(&self, tree: &Tree) -> BTreeSet<Id> {
         let mut out = BTreeSet::new();
