@@ -20,7 +20,7 @@
 //! log (K4) that holds the last world time a restart reads.
 
 use replica::time::{Line, Mapping, Micros, TimeRefusal, Timeline};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 /// Real time, and a wait for it: the only way time enters `sim`.
 pub trait Clock {
@@ -80,6 +80,8 @@ pub struct Stats {
 pub struct Heartbeat {
     pub tick: AtomicI64,
     pub at: AtomicI64,
+    /// Whether the loop has begun: false while its world is still loading (#8792).
+    begun: AtomicBool,
 }
 
 impl Heartbeat {
@@ -88,7 +90,28 @@ impl Heartbeat {
         Heartbeat {
             tick: AtomicI64::new(-1),
             at: AtomicI64::new(at),
+            begun: AtomicBool::new(true),
         }
+    }
+
+    /// The heartbeat of a world that starts to load at real time `at` and ticks only once it has ([`Heartbeat::begin`]):
+    /// until then no tick is owed, so none is late (#8792).
+    pub fn loading(at: Micros) -> Heartbeat {
+        Heartbeat {
+            begun: AtomicBool::new(false),
+            ..Heartbeat::new(at)
+        }
+    }
+
+    /// The world has loaded and its loop begins at real time `at`: the first tick is waited for from here.
+    pub fn begin(&self, at: Micros) {
+        self.at.store(at, Ordering::Relaxed);
+        self.begun.store(true, Ordering::Release);
+    }
+
+    /// Whether the loop has begun. Read before [`Heartbeat::read`], whose time is then the loop's, not the loading's.
+    pub fn begun(&self) -> bool {
+        self.begun.load(Ordering::Acquire)
     }
 
     fn beat(&self, tick: i64, at: Micros) {
@@ -160,16 +183,6 @@ impl Ticker {
         .x_of(t)
     }
 
-    /// The start of the newest tick due by the clock now, read without carrying the loop forward: the next tick's
-    /// start when the loop is on time, a later tick's when it is behind, an earlier one's when none is due yet.
-    pub fn newest_due(&self, clock: &mut dyn Clock) -> Result<Micros, TimeRefusal> {
-        let world = self
-            .line
-            .world_at(clock.now().max(self.real))?
-            .max(self.world);
-        self.line.tick_start(self.line.tick_of(world)?)
-    }
-
     /// Reads the clock, never backwards, and carries world time forward to it.
     fn read(&mut self, clock: &mut dyn Clock) -> Result<Micros, TimeRefusal> {
         self.real = clock.now().max(self.real);
@@ -187,7 +200,7 @@ impl Ticker {
     ) -> Result<u64, TimeRefusal> {
         self.read(clock)?;
         let mut ran = 0;
-        while self.run_one_due_at_reading(clock, beat, tick)? {
+        while self.run_one_due_at_reading(clock, beat, &mut |n, start, _| tick(n, start))? {
             ran += 1;
         }
         Ok(ran)
@@ -195,11 +208,15 @@ impl Ticker {
 
     /// Reads the clock once, then runs zero or one complete due tick, including its post-tick clock reading,
     /// accounting and heartbeat. A caller can service other work between owed ticks without skipping any.
+    ///
+    /// `tick(n, start, newest)`: `newest` is the start of the newest tick due by the reading that found this one due:
+    /// its own start when the loop is on time, a later tick's when it is behind (#8614). It is never a reading of its
+    /// own (#8777): the clock could move on between the two, and the tick would run late and be told it was on time.
     pub fn run_one_due(
         &mut self,
         clock: &mut dyn Clock,
         beat: &Heartbeat,
-        tick: &mut dyn FnMut(i64, Micros),
+        tick: &mut dyn FnMut(i64, Micros, Micros),
     ) -> Result<bool, TimeRefusal> {
         self.read(clock)?;
         self.run_one_due_at_reading(clock, beat, tick)
@@ -210,7 +227,7 @@ impl Ticker {
         &mut self,
         clock: &mut dyn Clock,
         beat: &Heartbeat,
-        tick: &mut dyn FnMut(i64, Micros),
+        tick: &mut dyn FnMut(i64, Micros, Micros),
     ) -> Result<bool, TimeRefusal> {
         let start = self.line.tick_start(self.next)?;
         if start > self.world {
@@ -218,7 +235,12 @@ impl Ticker {
         }
         let t0 = self.real;
         let lag = self.world - start;
-        tick(self.next, start);
+        let newest = self
+            .line
+            .tick_of(self.world)
+            .and_then(|n| self.line.tick_start(n))
+            .unwrap_or(start);
+        tick(self.next, start, newest);
         let t1 = self.read(clock)?;
         let length = self.real_of(self.line.tick_start(self.next + 1)?)? - self.real_of(start)?;
         let s = &mut self.stats;

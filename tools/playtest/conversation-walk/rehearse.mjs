@@ -65,7 +65,8 @@ export const HALL = { x: [74 - 5.2, 74 + 5.2], z: [-7 - 4.2, -2.9] };
 export const inHall = ([x, z]) => x > HALL.x[0] && x < HALL.x[1] && z > HALL.z[0] && z < HALL.z[1];
 
 /** The lines, by key: who says them, to whom, and whether for members only. `hears`: who must hear it; `deaf`: who must
- *  not; anyone else is only recorded. */
+ *  not; anyone else is only recorded. `after: 'private'`: its speaker's last turn was for members only, which the client
+ *  keeps for that conversation until a turn says `--aloud` (#8720). */
 export const LINES = {
   open: { by: 'Ada', words: 'Ben, have you a minute? Walk with me to the library.', mode: 'invitation', hears: ['Ben'], deaf: ['Cyrus'] },
   square: { by: 'Ada', words: 'I want to show you the reading hall before the evening.', mode: 'aloud', hears: ['Ben'], deaf: ['Cyrus'] },
@@ -77,7 +78,7 @@ export const LINES = {
   waiting: { by: 'Ben', words: 'I will wait here. Do we still go in?', mode: 'private', hears: ['Ada'], deaf: ['Cyrus'] },
   past: { by: 'Cyrus', words: 'Excuse me, may I get past?', mode: 'to Ben', hears: ['Ben'], deaf: [] },
   resume: { by: 'Ada', words: 'Where were we? Yes, we still go in. Follow me.', mode: 'aloud', hears: ['Ben'], deaf: [] },
-  resumeReply: { by: 'Ben', words: 'Right behind you again.', mode: 'aloud', hears: ['Ada'], deaf: [] },
+  resumeReply: { by: 'Ben', words: 'Right behind you again.', mode: 'aloud', after: 'private', hears: ['Ada'], deaf: [] },
   inside: { by: 'Ada', words: 'Here it is: the reading hall.', mode: 'aloud', hears: ['Ben'], deaf: ['Cyrus'] },
   stay: { by: 'Ben', words: 'I will stay by the door and read a while.', mode: 'private', hears: ['Ada'], deaf: ['Cyrus'] },
   bye: { by: 'Ada', words: 'Good night, Ben. Thank you for the walk.', mode: 'aloud', hears: ['Ben'], deaf: ['Cyrus'] },
@@ -87,6 +88,9 @@ export const LINES = {
   movedListener: { by: 'Ada', words: 'Cyrus, one more thing: the door is still open.', mode: 'aloud', hears: ['Cyrus'], deaf: ['Ben'] },
   answer: { by: 'Cyrus', words: 'I hear you, Ada. I will close it.', mode: 'aloud', hears: ['Ada'], deaf: ['Ben'] },
 };
+
+/** The flag a line's turn needs: each one holds in the client until the other is given. */
+export const turnFlags = ({ mode, after }) => (mode === 'private' ? ['--private'] : after === 'private' ? ['--aloud'] : []);
 
 // ---- the step record ------------------------------------------------------------------------------------------------
 
@@ -216,7 +220,7 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
   }
   const speak = (phase, key, words, opts = {}) => step(phase, byName.get(LINES[key].by), words, { moved: false, ...opts, check: async (a, t0) => [...(await hearing(key)), ...((await opts.check?.(a, t0)) ?? [])] });
   let talk = null;   // the conversation's id
-  const turn = (phase, key, opts) => speak(phase, key, ['converse', 'say', talk ?? '<none>', LINES[key].words, ...(LINES[key].mode === 'private' ? ['--private'] : [])], opts);
+  const turn = (phase, key, opts) => speak(phase, key, ['converse', 'say', talk ?? '<none>', LINES[key].words, ...turnFlags(LINES[key])], opts);
   const members = async (seat) => ((await seat.cli('converse', 'list')).conversations ?? []).some((c) => c.id === talk);
   const walkTo = (seat, p) => ['act', `walk:${p.join(',')}`, '--wait'];
   const near = (name, a, b, metres) => { const d = dist(where(a), where(b)); return { name, contract: true, pass: d != null && d <= metres, detail: d == null ? 'not in the public stream' : `${round(d)} m apart (at most ${metres})` }; };

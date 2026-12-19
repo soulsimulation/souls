@@ -2431,3 +2431,360 @@ fn an_undo_of_a_rows_edit_inside_a_later_claim_is_refused_claimed() {
     assert_eq!(r.name, "edit.claimed", "{r:?}");
     w.close();
 }
+
+/// A field of four rows on the crate, each `[k, 0, 1024 numbers]`, and the edit that sets it.
+fn i8380_rows(w: &mut W, cr: Id, field: u64) -> impl Fn(u64, i32) -> Value + use<> {
+    let row = |k: u64, n: i32| {
+        Value::Array(vec![
+            Value::Uint(k),
+            Value::Uint(0),
+            Value::Bytes((0..1024).flat_map(|i| (n + i % 7).to_le_bytes()).collect()),
+        ])
+    };
+    let v = w.live.version();
+    w.edit(
+        w.creator(),
+        v,
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field,
+            to: Value::Array((0..4).map(|k| row(k, 100)).collect()),
+        }],
+    )
+    .expect("a field of four rows");
+    row
+}
+
+/// An edit checked and planned on the world as it is, not yet committed: the commit comes later, as the clock
+/// thread's does.
+fn i8380_planned(w: &mut W, planned: u64, ops: Vec<Op>) -> Result<Planned, Refused> {
+    let intent = w.intents.mint().expect("an id");
+    let copy = w.live.frozen();
+    let checked = check(
+        Edit {
+            claim: None,
+            intent,
+            actor: w.creator(),
+            planned,
+            ops,
+        },
+        &copy,
+        &w.world,
+    )?;
+    plan(checked, &copy, None)
+}
+
+/// #8380: rows that no longer go into their field when the edit commits are refused `edit.stale`. The commit once
+/// put the field as it was in their place, so the operation wrote nothing, in silence, while the rest of its batch
+/// committed.
+#[test]
+fn i8380_rows_that_no_longer_go_into_the_field_at_the_commit_are_refused_stale_never_a_silent_nothing()
+ {
+    const ROWS: u64 = 90;
+    let mut w = W::new();
+    let (_, cr, key) = w.furnish();
+    let row = i8380_rows(&mut w, cr, ROWS);
+    let v = w.live.version();
+    // Checked while the field holds rows: one row replaced, and another thing's field set in the same batch.
+    let mut a = i8380_planned(
+        &mut w,
+        v,
+        vec![
+            Op::Rows {
+                node: Ref::Node(cr),
+                field: ROWS,
+                rows: vec![row(2, 500)],
+            },
+            Op::Set {
+                node: Ref::Node(key),
+                field: FIELD,
+                to: Value::Uint(77),
+            },
+        ],
+    )
+    .expect("checked");
+    // Before its commit the field stops being rows.
+    w.edit(
+        w.creator(),
+        v,
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: ROWS,
+            to: Value::Uint(3),
+        }],
+    )
+    .expect("the field set to a number");
+    // Planned on the version before that change, it is refused by the guard on what it read.
+    let r = w.commit(&a).expect_err("the crate changed since");
+    assert_eq!(r.name, "edit.stale", "{r:?}");
+    // The version comes from the sender. Named as the world's own now, that guard passes, and the rows still do
+    // not go into the field.
+    a.checked.edit.planned = w.live.version();
+    let hash = w.log_hash();
+    let state = state_hash(w.live.tree()).expect("a hash");
+    let r = w
+        .commit(&a)
+        .expect_err("rows that go into no field of rows commit nothing, by name");
+    assert_eq!((r.name, r.op), ("edit.stale", Some(0)), "{r:?}");
+    assert_eq!(w.log_hash(), hash, "nothing logged");
+    assert_eq!(
+        state_hash(w.live.tree()).expect("a hash"),
+        state,
+        "the rest of the batch did not commit either"
+    );
+    w.close();
+}
+
+/// #8380: the version an edit says it was planned on comes from its sender; one ahead of the world is refused by
+/// name. It once passed every guard on what changed since, whatever had changed.
+#[test]
+fn i8380_an_edit_planned_on_a_version_ahead_of_the_world_is_refused_by_name() {
+    let mut w = W::new();
+    let (_, cr, _) = w.furnish();
+    let set = |to: u64| {
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: FIELD,
+            to: Value::Uint(to),
+        }]
+    };
+    let hash = w.log_hash();
+    for ahead in [1, 1_000, u64::MAX - w.live.version()] {
+        let r = w
+            .edit(w.creator(), w.live.version() + ahead, set(5))
+            .expect_err("planned ahead of the world");
+        assert_eq!(r.name, "edit.planned-ahead", "{ahead} ahead: {r:?}");
+    }
+    assert_eq!(w.log_hash(), hash, "nothing logged");
+    // What it let through: an edit checked before a change to what it read, saying it was planned far ahead.
+    let v = w.live.version();
+    let mut a = i8380_planned(&mut w, v, set(6)).expect("checked");
+    w.edit(w.creator(), v, set(7)).expect("the crate changed");
+    a.checked.edit.planned = u64::MAX;
+    let r = w.commit(&a).expect_err("ahead of the world");
+    assert_eq!(r.name, "edit.planned-ahead", "{r:?}");
+    // On the world's own version it commits.
+    let v = w.live.version();
+    w.edit(w.creator(), v, set(8))
+        .expect("planned on the world's version");
+    w.close();
+}
+
+/// #8380: what a rows edit writes while the world writes whole rows: the part's bytes and the state after it, by
+/// their hashes. Printed, so a run before a change and one after can be put side by side.
+#[test]
+fn i8380_a_rows_edit_writes_these_bytes() {
+    const ROWS: u64 = 90;
+    let mut w = W::new();
+    let (_, cr, _) = w.furnish();
+    let row = i8380_rows(&mut w, cr, ROWS);
+    let v = w.live.version();
+    let c = w
+        .edit(
+            w.creator(),
+            v,
+            vec![Op::Rows {
+                node: Ref::Node(cr),
+                field: ROWS,
+                rows: vec![row(2, 500)],
+            }],
+        )
+        .expect("one row replaced");
+    println!(
+        "i8380 a rows edit: part {} bytes, part hash {}, state hash {:?}, log hash {:?}",
+        c.part.stored().len(),
+        replica::ids::sha256(c.part.stored())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>(),
+        state_hash(w.live.tree()).expect("a hash"),
+        w.log_hash(),
+    );
+    w.close();
+}
+
+/// #8380: a cells row (`replica::edit::cells`) in a rows operation is read whether or not the world writes them. One
+/// whose row changed between the check and the commit is refused `edit.stale`, never added to bytes it was not made
+/// on; one applied twice is refused the same way. A set of a whole field that holds an array shaped like a cells row
+/// stays what it is.
+#[test]
+fn i8380_a_cells_row_is_added_once_on_the_bytes_it_was_made_on_or_refused_stale() {
+    use replica::edit::cells;
+    const ROWS: u64 = 90;
+    let mut w = W::new();
+    let (_, cr, _) = w.furnish();
+    let row = i8380_rows(&mut w, cr, ROWS);
+    let arr = |v: Value| match v {
+        Value::Array(a) => a,
+        _ => panic!("a row"),
+    };
+    let field = |live: &Replica| {
+        let t = live.tree();
+        t.node(t.handle(cr).expect("the crate"))
+            .expect("its node")
+            .fields()[&ROWS]
+            .clone()
+    };
+    let made = cells::write(&arr(row(2, 100)), &arr(row(2, 500))).expect("a cells row");
+    let op = |rows: Vec<Value>| {
+        vec![Op::Rows {
+            node: Ref::Node(cr),
+            field: ROWS,
+            rows,
+        }]
+    };
+    // Checked on the row as it is; the row changes before the commit; the sender names the world's version.
+    let v = w.live.version();
+    let mut a = i8380_planned(&mut w, v, op(vec![made.clone()])).expect("checked");
+    w.edit(w.creator(), v, op(vec![row(2, 101)]))
+        .expect("the row changed");
+    a.checked.edit.planned = w.live.version();
+    let before = field(&w.live);
+    let r = w.commit(&a).expect_err("made on other bytes");
+    assert_eq!(r.name, "edit.stale", "{r:?}");
+    assert_eq!(field(&w.live), before, "nothing added");
+    // The same at the check.
+    let v = w.live.version();
+    let r = w
+        .edit(w.creator(), v, op(vec![made.clone()]))
+        .expect_err("made on other bytes");
+    assert_eq!(r.name, "edit.stale", "{r:?}");
+    // On the bytes it was made on it is added once: the field is as the whole row would leave it.
+    let made = cells::write(&arr(row(2, 101)), &arr(row(2, 500))).expect("a cells row");
+    w.edit(w.creator(), v, op(vec![made.clone()]))
+        .expect("added");
+    let want = Value::Array(
+        (0..4)
+            .map(|k| row(k, if k == 2 { 500 } else { 100 }))
+            .collect(),
+    );
+    assert_eq!(field(&w.live), want);
+    assert_eq!(field(&w.client), want, "the client's copy");
+    let v = w.live.version();
+    let r = w
+        .edit(w.creator(), v, op(vec![made.clone()]))
+        .expect_err("a second time");
+    assert_eq!(r.name, "edit.stale", "{r:?}");
+    assert_eq!(field(&w.live), want, "never added twice");
+    // A malformed one is refused as rows that go into no field.
+    let Value::Map(mut m) = made.clone() else {
+        panic!("a map")
+    };
+    m.insert(11, Value::Uint(0));
+    let r = w
+        .edit(w.creator(), v, op(vec![Value::Map(m.clone())]))
+        .expect_err("an unknown key");
+    assert_eq!(r.name, "edit.rows", "{r:?}");
+    // An array with a cells row's values, set as a whole field's row, is that array.
+    m.remove(&11);
+    let shaped = Value::Array(vec![Value::Array(m.into_values().collect())]);
+    w.edit(
+        w.creator(),
+        v,
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: ROWS,
+            to: shaped.clone(),
+        }],
+    )
+    .expect("a whole field");
+    assert_eq!(field(&w.live), shaped);
+    let reread = w.close();
+    assert_eq!(field(&reread), shaped, "kept across a restart");
+}
+
+/// #8380: a land-sized rows edit, a hill on one tile of 65 by 65 heights sent as the whole tile. With the switch off
+/// (`replica::edit::cells::writing`) the part holds the whole tile, as before; a run that turns it on by name
+/// (`SOULS_CELLS_ROWS=write`) holds the changed cells, and the client's copy, the stream's frame and the archive
+/// hold the same field either way.
+#[test]
+fn i8380_a_hill_on_a_tile_is_written_whole_or_as_cells_by_the_switch() {
+    use replica::edit::cells;
+    const ROWS: u64 = 90;
+    let mut w = W::new();
+    let (_, cr, _) = w.furnish();
+    let tile = |k: u64, h: i32| {
+        let mut heights = Vec::with_capacity(65 * 65 * 4);
+        for j in 0..65i32 {
+            for i in 0..65i32 {
+                let d2 = (i - 30).pow(2) + (j - 20).pow(2);
+                let ground = (i * 37 + j * 91) % 400;
+                heights.extend_from_slice(&(ground + h * (400 - d2).max(0) / 400).to_le_bytes());
+            }
+        }
+        Value::Array(vec![
+            Value::Uint(k),
+            Value::Uint(0),
+            Value::Bytes(heights),
+            Value::Bytes(vec![3; 64 * 64]),
+        ])
+    };
+    let v = w.live.version();
+    w.edit(
+        w.creator(),
+        v,
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: ROWS,
+            to: Value::Array((0..4).map(|k| tile(k, 0)).collect()),
+        }],
+    )
+    .expect("four flat tiles");
+    let was = w.disk.0.lock().expect("the disk").bytes.len();
+    let v = w.live.version();
+    let c = w
+        .edit(
+            w.creator(),
+            v,
+            vec![Op::Rows {
+                node: Ref::Node(cr),
+                field: ROWS,
+                rows: vec![tile(1, 6_000)],
+            }],
+        )
+        .expect("a hill");
+    let rows: Vec<&Value> = c
+        .part
+        .effects
+        .iter()
+        .filter_map(|e| match &e.body {
+            Body::Changes(cs) => Some(cs),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|c| match &c.change {
+            replica::effects::Change::Rows { rows, .. } => Some(rows),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let logged = w.disk.0.lock().expect("the disk").bytes.len() - was;
+    println!(
+        "i8380 a hill on one tile, cells rows written: {}: part {} bytes, log {logged} bytes",
+        cells::writing(),
+        c.part.stored().len()
+    );
+    assert_eq!(rows.len(), 1);
+    if cells::writing() {
+        assert!(cells::in_place(rows[0]), "the changed cells");
+        assert!(c.part.stored().len() < 3_000, "{}", c.part.stored().len());
+    } else {
+        assert_eq!(*rows[0], tile(1, 6_000), "the whole tile, as before");
+    }
+    let field = |live: &Replica| {
+        let t = live.tree();
+        t.node(t.handle(cr).expect("the crate"))
+            .expect("its node")
+            .fields()[&ROWS]
+            .clone()
+    };
+    let want = Value::Array(
+        (0..4)
+            .map(|k| tile(k, if k == 1 { 6_000 } else { 0 }))
+            .collect(),
+    );
+    assert_eq!(field(&w.live), want);
+    assert_eq!(field(&w.client), want, "the client's copy");
+    let reread = w.close();
+    assert_eq!(field(&reread), want, "kept across a restart");
+}
