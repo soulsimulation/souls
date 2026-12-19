@@ -120,7 +120,7 @@ use replica::pose::{Frame, HandOff, Owner, Pose, Quat, Support, Vec3};
 use replica::time::Micros;
 use replica::tree::{Rules, Tree};
 use replica::world_model::{Audience, show};
-use sim::activity::Activities;
+use sim::activity::{Activities, Tested};
 use sim::activity::carry::grips::{self, Grip};
 use sim::activity::carry::{Carry, Fixed, GRIP_REACH, HEIGHT, Load, between, yaw_toward};
 use sim::activity::seating::{Seating, Target};
@@ -393,6 +393,8 @@ pub struct Assembly {
     /// The part each crew holds in its slot, taken and committed (or waiting to be).
     pub held: BTreeMap<Id, Id>,
     pub(crate) approaches: BTreeMap<Id, Admitted>,
+    /// What each crew's last refused put was tested against, with that refusal (#8717, [`Assembly::state`]).
+    stated: BTreeMap<Id, Stated>,
     setting: BTreeMap<Id, Setting>,
     /// Seatings written at their track's end and waiting for their commit.
     committing: BTreeMap<Id, Setting>,
@@ -1029,6 +1031,70 @@ fn along(a: Vec3, b: Vec3, step: i64) -> Vec<Vec3> {
         .collect()
 }
 
+/// The name of a refusal for a way that is not clear. Written here and nowhere else in the engine's source but at the
+/// sites [`tests::a_blocked_way_is_named_in_one_place`] lists as still to be converted (#8717).
+pub const WAY_BLOCKED: &str = "part.way-blocked";
+
+/// A refusal with what it was tested against, stated where it is made (#8717): the fact is never read back from the
+/// refusal's name or words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stated {
+    pub refusal: Refusal,
+    pub tested: Option<Tested>,
+}
+
+/// The one place a way that is not clear is refused ([`WAY_BLOCKED`], #8717), with what it was tested against
+/// (`tested`: None where the check cannot say). `words` name a body only where a body is the cause.
+pub fn way_blocked(tested: Option<Tested>, words: impl Into<String>) -> Stated {
+    Stated {
+        refusal: refusal(WAY_BLOCKED, words),
+        tested,
+    }
+}
+
+/// The thing at rest on `ground` that a body of `radius` (mm) meets walking straight from `a` to `b`
+/// ([`walk_clear`]), and whether its kind can be carried away (#8717): of the ground's children, each read as the
+/// ground's own scene reads it ([`sim::ground::scene::Scene::of_child`], a box over the ground under it as
+/// [`Fixed::of`] has it), the one with the lowest id. None where no one child's boxes stop the walk (the ground
+/// itself, a building's floor, a part seated in a slot): the refusal then names no thing. It names; it admits nothing.
+fn met_at_rest(tree: &Tree, ground: Id, a: Vec3, b: Vec3, radius: i64) -> Option<(Id, bool)> {
+    use sim::ground::scene::{Scene, Terrain, carried};
+    let gh = tree.handle(ground)?;
+    let terrain = Terrain::of(tree, ground).ok()?;
+    let t = terrain.as_ref();
+    let mut met: Option<(Id, bool)> = None;
+    for &c in tree.children(gh)? {
+        if carried(tree, c) {
+            continue;
+        }
+        let Ok(scene) = Scene::of_child(tree, gh, c, t) else {
+            continue;
+        };
+        let (mut quads, mut heights) = (Vec::new(), Vec::new());
+        for s in &scene.solids {
+            let m = s
+                .ring
+                .iter()
+                .fold([0, 0], |a, p| [a[0] + p[0] / 4, a[1] + p[1] / 4]);
+            let g = Terrain::ground(t, m[0], m[1], s.y0);
+            if s.y1 > g {
+                quads.push(s.ring);
+                heights.push([s.y0 - g, s.y1 - g]);
+            }
+        }
+        if quads.is_empty() || walk_clear(&Fixed::with_heights(quads, heights), a, b, radius) {
+            continue;
+        }
+        let Some(id) = tree.node(c).map(|n| n.id()) else {
+            continue;
+        };
+        if met.is_none_or(|(least, _)| id < least) {
+            met = Some((id, scene.solids.iter().any(|s| s.loose)));
+        }
+    }
+    met
+}
+
 /// Whether a body of `radius` (mm, its size class's: #7230) goes straight from `a` to `b` through none of `fixed`'s
 /// boxes at a body's height (`BODY_LOW` to `BODY_HIGH` above the floor) (#5612). Read every [`BOX_STEP`] with half of
 /// it added to the radius, so nothing between two points is missed.
@@ -1057,6 +1123,7 @@ fn keep_apart(a: (Vec3, Vec3), b: (Vec3, Vec3), room: i128) -> bool {
 /// far from there it reaches, µm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Other {
+    id: Id,
     at: Vec3,
     reaches: i64,
 }
@@ -1104,6 +1171,7 @@ fn others(
             false => 0,
         };
         out.push(Other {
+            id: n.id(),
             at,
             reaches: radius + long,
         });
@@ -1774,7 +1842,7 @@ pub fn fed<T>(
     // later in admission (reach, bearing, walking or stepping aside) never select a
     // different path, even if they share the collision refusal's name.
     if let Err(blocked) = (feed.clear)(t, from, via).and_then(|()| (feed.clear)(t, via, to)) {
-        if blocked.name != "part.way-blocked" {
+        if blocked.name != WAY_BLOCKED {
             return Err(blocked);
         }
         // One deterministic existing waypoint: project the current node onto the
@@ -1956,7 +2024,14 @@ fn step_asides<T>(
         let Some(c) = carriers.iter().find(|c| c.body == *body) else {
             continue;
         };
-        let blocked = |why: String| refusal("part.way-blocked", format!("{} {why}", show(c.body)));
+        // #8717: judged against the ground and the crew's own walks, never a body outside it. Its caller folds this
+        // refusal into the put's own ([`Assembly::put`], "not fed from here"), which states no fact.
+        let rest = Tested::AtRest {
+            thing: None,
+            loose: false,
+        };
+        let blocked =
+            |why: String| way_blocked(Some(rest), format!("{} {why}", show(c.body))).refusal;
         // Review of the step (#5386, 2): each side's end is judged by how near it comes to the lines of the walkers,
         // the feet of the crew who stand, and the ends of steps already taken; the side farther from them first, and
         // only one clear of all of them by more than the two bodies' radii (#7584: each of its own size class).
@@ -2480,6 +2555,7 @@ impl Assembly {
             ),
             held: BTreeMap::new(),
             approaches: BTreeMap::new(),
+            stated: BTreeMap::new(),
             setting: BTreeMap::new(),
             committing: BTreeMap::new(),
             ready: Vec::new(),
@@ -3609,19 +3685,16 @@ impl Assembly {
                 for w in f.asides.iter().map(|(w, _)| w).chain(&f.walks) {
                     let radius = radius_of(around, w.body);
 
+                    // #8717: what stops the pass is stated here, where both facts are in hand: fixed geometry and
+                    // things at rest (the thing met, where one child of the ground is), else the body in the way. The
+                    // walker is the one that moves and is never the cause.
                     let fixed = !(around.level)(w) || !(around.clear)(tree, w.from, w.to, radius);
-                    if fixed
-                        || seen.as_ref().is_none_or(|bodies| {
-                            bodies.iter().any(|o| {
-                                !pass_clear(
-                                    w.from,
-                                    w.to,
-                                    o.at,
-                                    passing_room(radius, o.reaches / 1000),
-                                )
-                            })
+                    let in_way = seen.as_ref().and_then(|bodies| {
+                        bodies.iter().find(|o| {
+                            !pass_clear(w.from, w.to, o.at, passing_room(radius, o.reaches / 1000))
                         })
-                    {
+                    });
+                    if fixed || seen.is_none() || in_way.is_some() {
                         if !fixed
                             && seen.is_some()
                             && let (Some(slot), Some(members)) = (slot, acts.members(activity))
@@ -3637,10 +3710,33 @@ impl Assembly {
                                 },
                             );
                         }
-                        return Err(refusal(
-                            "part.way-blocked",
-                            format!("{} needs room to pass", show(w.body)),
-                        ));
+                        let walker = show(w.body);
+                        let stated = match (fixed, in_way) {
+                            (true, _) => {
+                                let met = met_at_rest(tree, ground, w.from, w.to, radius);
+                                let what = match met {
+                                    Some((thing, true)) => {
+                                        format!("{} is in its way and can be carried away", show(thing))
+                                    }
+                                    Some((thing, false)) => format!("{} is in its way", show(thing)),
+                                    None => "the ground or a thing at rest is in its way".to_owned(),
+                                };
+                                way_blocked(
+                                    Some(Tested::AtRest {
+                                        thing: met.map(|m| m.0),
+                                        loose: met.is_some_and(|m| m.1),
+                                    }),
+                                    format!("{walker} needs room to pass: {what}, no body"),
+                                )
+                            }
+                            (false, Some(o)) => way_blocked(
+                                Some(Tested::Body(o.id)),
+                                format!("{walker} needs room to pass {}", show(o.id)),
+                            ),
+                            // The bodies round it could not be read: no fact is stated.
+                            (false, None) => way_blocked(None, format!("{walker} needs room to pass")),
+                        };
+                        return Err(Self::state(&mut self.stated, activity, stated));
                     }
                 }
             }
@@ -4393,7 +4489,37 @@ impl Assembly {
     }
 
     /// The crew's activity ended: whatever it held stays where it is.
+    /// Keeps what crew `activity`'s refusal was tested against, with the refusal it belongs to, and gives the
+    /// refusal back (#8717).
+    fn state(kept: &mut BTreeMap<Id, Stated>, activity: Id, stated: Stated) -> Refusal {
+        let refusal = stated.refusal.clone();
+        match stated.tested {
+            Some(_) => kept.insert(activity, stated),
+            None => kept.remove(&activity),
+        };
+        refusal
+    }
+
+    /// What `refusal`, given to crew `activity`, was tested against (#8717): the fact kept with exactly that refusal,
+    /// name and words. None for any other: a refusal that came back from another check, or with other words, states
+    /// no fact.
+    pub fn tested(&self, activity: Id, refusal: &Refusal) -> Option<Tested> {
+        Self::stated_with(&self.stated, activity, refusal)
+    }
+
+    fn stated_with(kept: &BTreeMap<Id, Stated>, activity: Id, refusal: &Refusal) -> Option<Tested> {
+        kept.get(&activity)
+            .filter(|s| &s.refusal == refusal)
+            .and_then(|s| s.tested)
+    }
+
+    /// Forgets what crew `activity`'s last refusal was tested against, before its next put is asked (#8717).
+    pub(crate) fn unstate(&mut self, activity: Id) {
+        self.stated.remove(&activity);
+    }
+
     pub fn ended(&mut self, activity: Id) {
+        self.stated.remove(&activity);
         self.approaches.remove(&activity);
         self.held.remove(&activity);
         self.setting.remove(&activity);
@@ -4405,6 +4531,82 @@ impl Assembly {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #8717: a way that is not clear is refused in one place ([`way_blocked`]), which states what the refusal was
+    /// tested against. The name is written as a literal only at [`WAY_BLOCKED`] and at the sites listed here, each
+    /// still to be converted and stating no fact until then. Every later part shortens this list; a new literal
+    /// anywhere else in the engine's source fails here.
+    #[test]
+    fn a_blocked_way_is_named_in_one_place() {
+        // File (from `v2/crates`), how many literals, and what its conversion waits for.
+        let listed = [
+            ("worldd/src/assembly.rs", 1, "the constant itself"),
+            ("worldd/src/engine.rs", 2, "#8305: a set-in stopped for a body, a step aside with no ground"),
+            ("worldd/src/engine/fit_room.rs", 2, "#8305: the room of a set-in, judged tick by tick"),
+            ("sim/src/activity/carry/mod.rs", 1, "#8569: the load's sweep against fixed geometry"),
+        ];
+        let literal = format!("\"{WAY_BLOCKED}\"");
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut found = BTreeMap::new();
+        let mut dirs = vec![crates.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).expect("a source folder") {
+                let path = entry.expect("an entry").path();
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if path.is_dir() {
+                    // A crate's `tests` folder asserts the name as the wire has it; build output is not source.
+                    if !matches!(name, "tests" | "target" | "benches") {
+                        dirs.push(path);
+                    }
+                    continue;
+                }
+                if !name.ends_with(".rs") || name == "tests.rs" || name.ends_with("_tests.rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).expect("a source file");
+                let n = text
+                    .lines()
+                    .filter(|l| !l.trim_start().starts_with("//"))
+                    .map(|l| l.matches(&literal).count())
+                    .sum::<usize>();
+                if n > 0 {
+                    let rel = path.strip_prefix(&crates).expect("under crates");
+                    found.insert(rel.to_string_lossy().replace('\\', "/"), n);
+                }
+            }
+        }
+        let want: BTreeMap<String, usize> = listed
+            .iter()
+            .map(|(file, n, _)| ((*file).to_owned(), *n))
+            .collect();
+        assert_eq!(
+            found, want,
+            "`{WAY_BLOCKED}` is made by `way_blocked` alone; the sites still to convert: {listed:?}"
+        );
+    }
+
+    /// #8717: the fact belongs to one refusal. Another refusal given to the same crew, by name or by words, states
+    /// none, and neither does the same refusal given to another crew.
+    #[test]
+    fn a_stated_fact_is_read_only_with_its_own_refusal() {
+        let mut kept = BTreeMap::new();
+        let mut mint = Minter::new(replica::ids::Scope([0x57; 16]));
+        let mut id = || mint.mint().expect("an id");
+        let (crew, other, body) = (id(), id(), id());
+        let said = Assembly::state(
+            &mut kept,
+            crew,
+            way_blocked(Some(Tested::Body(body)), "a needs room to pass b"),
+        );
+        let read = Assembly::stated_with;
+        assert_eq!(read(&kept, crew, &said), Some(Tested::Body(body)));
+        assert_eq!(read(&kept, other, &said), None);
+        assert_eq!(read(&kept, crew, &refusal(WAY_BLOCKED, "other words")), None);
+        assert_eq!(read(&kept, crew, &refusal("part.out-of-reach", said.detail.clone())), None);
+        // A later refusal that states nothing takes the earlier fact away.
+        Assembly::state(&mut kept, crew, way_blocked(None, "a needs room to pass"));
+        assert_eq!(read(&kept, crew, &said), None);
+    }
 
     /// #7748: two linens a creator places on one laundry line stand at its first two places, not at its one point, and
     /// hang from them (the long side down, the top edge at the place); a third keeps its stated spot.
@@ -4552,7 +4754,7 @@ mod tests {
             ..Feed { ..feed }
         };
         let r = fed(&(), &crew, from, to, &pinned).expect_err("no step aside");
-        assert_eq!(r.name, "part.way-blocked");
+        assert_eq!(r.name, WAY_BLOCKED);
         assert!(r.detail.contains(&show(id(2))), "{}", r.detail);
         // Nothing under it where the carrier by the bay would let go.
         let bare = Feed {
@@ -4584,12 +4786,12 @@ mod tests {
         );
         // The way blocked: the sweep's refusal is the feed's.
         let shut = Feed {
-            clear: &|_, _, _| Err(refusal("part.way-blocked", "a post")),
+            clear: &|_, _, _| Err(refusal(WAY_BLOCKED, "a post")),
             ..Feed { ..feed }
         };
         assert_eq!(
             fed(&(), &crew, from, to, &shut).map_err(|r| r.name).err(),
-            Some("part.way-blocked")
+            Some(WAY_BLOCKED)
         );
         // Too far to slide, and held across its slot's line.
         let far = (Vec3::new(3_000_000, HEIGHT, 0), Quat::IDENTITY);
@@ -4615,7 +4817,7 @@ mod tests {
         );
         let west = Feed {
             clear: &|_, a, _| match a.0.x > 0 {
-                true => Err(refusal("part.way-blocked", "a stair")),
+                true => Err(refusal(WAY_BLOCKED, "a stair")),
                 false => Ok(()),
             },
             ..Feed { ..feed }
@@ -4820,7 +5022,7 @@ mod tests {
         assert!(!c.carried(back));
         assert_eq!(c.body(back).unwrap().pose.position, step.from);
         assert_eq!(world.asm.refused.len(), 1);
-        assert_eq!(world.asm.refused[0].2.name, "part.way-blocked");
+        assert_eq!(world.asm.refused[0].2.name, WAY_BLOCKED);
         assert_eq!(world.asm.stopped.len(), 1);
         assert!(!world.asm.setting.contains_key(&world.crew));
 
@@ -4966,10 +5168,10 @@ mod tests {
             assert_eq!((step.body, start, step.from), (id(2), at, crew[1].feet));
             assert_eq!(step.to, Vec3::new(1_000_000, 0, room + 40_000));
             assert!(step.speed <= STEP_MOST_PACE);
-            assert_eq!(check(room, at).unwrap_err().name, "part.way-blocked");
+            assert_eq!(check(room, at).unwrap_err().name, WAY_BLOCKED);
             assert_eq!(
                 check(room + 40_000, 3_700_000).unwrap_err().name,
-                "part.way-blocked"
+                WAY_BLOCKED
             );
         }
     }
@@ -5088,12 +5290,12 @@ mod tests {
             &shut,
         )
         .expect_err("no side clear");
-        assert_eq!(r.name, "part.way-blocked");
+        assert_eq!(r.name, WAY_BLOCKED);
         // Let go only a few ticks before the walker comes near: faster than a walk, refused.
         let late = [(id(2), 3_700_000)];
         let r = step_asides(&(), &crew, (-2_200_000, 0), slide, &[on_line], &late, &feed)
             .expect_err("no time");
-        assert_eq!(r.name, "part.way-blocked");
+        assert_eq!(r.name, WAY_BLOCKED);
         assert!(r.detail.contains("faster than a walk"), "{}", r.detail);
     }
 

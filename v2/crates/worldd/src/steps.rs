@@ -184,7 +184,8 @@ type Place = (Id, Id, Id, Id, Vec3, Quat);
 /// launch another round of retries to that same place on the next tick.
 #[derive(PartialEq, Eq)]
 pub(super) enum BuildWait {
-    Refused(Refusal),
+    /// The refusal, and what it was tested against where it states that (#8717).
+    Refused(Refusal, Option<sim::activity::Tested>),
     Held(Id, Vec3, Refusal),
     Off {
         join: Id,
@@ -424,7 +425,8 @@ impl Engine {
             let (job, places) = match work {
                 Ok(v) => v,
                 Err(r) => {
-                    self.build_wait(&mut tree, activity, Some(BuildWait::Refused(r)), now);
+                    let wait = self.refused_wait(&tree, activity, r);
+                    self.build_wait(&mut tree, activity, Some(wait), now);
                     continue;
                 }
             };
@@ -459,7 +461,7 @@ impl Engine {
                 self.build_wait(
                     &mut tree,
                     activity,
-                    result.err().map(BuildWait::Refused),
+                    result.err().map(|r| BuildWait::Refused(r, None)),
                     now,
                 );
                 continue;
@@ -935,19 +937,33 @@ impl Engine {
         });
     }
 
+    /// A refused step of build `activity` as its wait (#8717): with what it was tested against, when one of the
+    /// build's crews was given exactly this refusal with that fact ([`crate::assembly::Assembly::tested`]).
+    fn refused_wait(&self, tree: &Tree, activity: Id, r: Refusal) -> BuildWait {
+        let tested = self.asm.as_ref().and_then(|asm| {
+            self.activities
+                .ids()
+                .into_iter()
+                .filter(|&a| a == activity || member_parent(tree, a) == Some(activity))
+                .find_map(|a| asm.tested(a, &r))
+        });
+        BuildWait::Refused(r, tested)
+    }
+
     fn build_wait(&mut self, tree: &mut Tree, activity: Id, next: Option<BuildWait>, now: Micros) {
         if self.build_waits.get(&activity) == next.as_ref() {
             return;
         }
-        let reason = match &next {
-            Some(BuildWait::Refused(r) | BuildWait::Held(_, _, r)) => r.clone(),
-            Some(BuildWait::Off { body, node, at, .. }) => off_place(*body, *node, *at),
-            None => refusal("", ""),
+        let (reason, tested) = match &next {
+            Some(BuildWait::Refused(r, tested)) => (r.clone(), *tested),
+            Some(BuildWait::Held(_, _, r)) => (r.clone(), None),
+            Some(BuildWait::Off { body, node, at, .. }) => (off_place(*body, *node, *at), None),
+            None => (refusal("", ""), None),
         };
         self.activities.next = tree.next();
         if self
             .activities
-            .member_wait(tree, activity, now, &reason)
+            .member_wait(tree, activity, now, &reason, tested, true)
             .is_ok()
         {
             if let Some(wait) = next {
@@ -973,7 +989,8 @@ impl Engine {
             member_parent(&tree, a)
         });
         if let Some(parent) = parent {
-            self.build_wait(&mut tree, parent, Some(BuildWait::Refused(r.clone())), now);
+            let wait = self.refused_wait(&tree, parent, r.clone());
+            self.build_wait(&mut tree, parent, Some(wait), now);
         }
     }
 
@@ -2196,7 +2213,7 @@ impl Engine {
         if b.moving(body) == Some(walk) {
             return;
         }
-        let mut reason = BuildWait::Refused(why.clone());
+        let mut reason = BuildWait::Refused(why.clone(), None);
         if self
             .led
             .get(&a)
@@ -2574,7 +2591,7 @@ impl Engine {
         self.activities.next = tree.next();
         if let Err(r) = self
             .activities
-            .member_wait(tree, activity, now, why.unwrap_or(&none))
+            .member_wait(tree, activity, now, why.unwrap_or(&none), None, false)
         {
             eprintln!("worldd: why a leave waits was not said: {r}");
         }
@@ -3186,6 +3203,7 @@ impl Engine {
         } else {
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             asm.approaches.remove(&crew);
+            asm.unstate(crew);
             let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
             let Err(r) = act(self, Verb::Put, put) else {
                 return Ok(None);

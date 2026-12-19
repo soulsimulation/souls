@@ -401,6 +401,51 @@ pub const ACTIVITY_KIND_UNKNOWN: &str = "souls:activity-kind-unknown";
 /// A started parent whose live memberships authorize child work. It owns no body drivers; each working child
 /// takes its own claims. This persistent boolean (1 true, absent false) is restored with F_STATE, never used as a progress cursor.
 pub const F_MEMBER_SCOPE: u64 = 159;
+/// Why a started membership scope's work waits now (#8717): the record [`wait_record`] makes, as its
+/// `souls:member-waiting` says it, written in the same effect; an empty map once the work goes on (no change takes a
+/// field away). Written by the world alone and never read back by the engine: it is what a member's `look` reads,
+/// not a progress cursor.
+pub const F_MEMBER_WAIT: u64 = 162;
+
+/// What a refusal was tested against, stated where the refusal is made (#8717), never read from its name or words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tested {
+    /// Fixed geometry and things at rest, and no body: the thing met, where the check names one, and whether its kind
+    /// can be carried away.
+    AtRest { thing: Option<Id>, loose: bool },
+    /// The body in the way: never the one that would have moved.
+    Body(Id),
+}
+
+/// A wait's reason as it is published (#8717): `{2: name, 3: words}`, and where the refusal states what it was tested
+/// against, `4`: 0 for things at rest, 1 for a body; `5`: the body in the way (only with 4 = 1); `6`: the thing met,
+/// when known (only with 4 = 0); `7`: 1 when that thing can be carried away. No reason (an empty name) is an empty map.
+pub fn wait_record(reason: &Refusal, tested: Option<Tested>) -> BTreeMap<u64, Value> {
+    if reason.name.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut out = BTreeMap::from([
+        (2, Value::Bytes(reason.name.as_bytes().to_vec())),
+        (3, Value::Bytes(reason.detail.as_bytes().to_vec())),
+    ]);
+    match tested {
+        Some(Tested::AtRest { thing, loose }) => {
+            out.insert(4, Value::Uint(0));
+            if let Some(thing) = thing {
+                out.insert(6, thing.to_value());
+            }
+            if loose {
+                out.insert(7, Value::Uint(1));
+            }
+        }
+        Some(Tested::Body(body)) => {
+            out.insert(4, Value::Uint(1));
+            out.insert(5, body.to_value());
+        }
+        None => {}
+    }
+    out
+}
 
 /// Who turns to face its activity's middle (#423, [`Activities::turns`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1914,13 +1959,17 @@ impl Activities {
     }
 
     /// A started activity's current reason it cannot advance; public evidence, never a script cursor. An empty reason
-    /// says it waits no more.
+    /// says it waits no more. `tested` (#8717): what the refusal was tested against, where it states that, in the
+    /// record's own fields ([`wait_record`]). `kept`: the same record is written on the activity's node
+    /// ([`F_MEMBER_WAIT`]) in this effect, for a membership scope's own work.
     pub fn member_wait(
         &mut self,
         tree: &mut Tree,
         activity: Id,
         now: Micros,
         reason: &Refusal,
+        tested: Option<Tested>,
+        kept: bool,
     ) -> R<()> {
         let live = self.live.get(&activity).ok_or_else(|| Refusal {
             name: "activity-missing",
@@ -1929,18 +1978,30 @@ impl Activities {
         if live.node.state != State::Started {
             return refuse("activity-not-started", show(activity));
         }
+        let record = wait_record(reason, tested);
+        let mut fields = BTreeMap::from([
+            (1, activity.to_value()),
+            (2, Value::Bytes(reason.name.as_bytes().to_vec())),
+            (3, Value::Bytes(reason.detail.as_bytes().to_vec())),
+        ]);
+        fields.extend(record.iter().map(|(k, v)| (*k, v.clone())));
+        let changes = match kept {
+            true => vec![Change::Set {
+                node: activity,
+                field: F_MEMBER_WAIT,
+                to: Value::Map(record),
+                by: None,
+            }],
+            false => Vec::new(),
+        };
         self.emit(
             tree,
             activity,
             live.audience,
             (now, Actor::World, Cause::World),
             "souls:member-waiting",
-            BTreeMap::from([
-                (1, activity.to_value()),
-                (2, Value::Bytes(reason.name.as_bytes().to_vec())),
-                (3, Value::Bytes(reason.detail.as_bytes().to_vec())),
-            ]),
-            Vec::new(),
+            fields,
+            changes,
         )
     }
 

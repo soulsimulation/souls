@@ -63,7 +63,7 @@ fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
     catalogue
 }
 
-fn pinned(file: &Path, expected: &str) -> J {
+pub(super) fn pinned(file: &Path, expected: &str) -> J {
     let bytes = std::fs::read(file).unwrap();
     assert_eq!(
         replica::encode::to_hex(&replica::ids::sha256(&bytes)),
@@ -72,7 +72,7 @@ fn pinned(file: &Path, expected: &str) -> J {
     json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap()
 }
 
-fn field<'a>(v: &'a J, k: &str) -> &'a str {
+pub(super) fn field<'a>(v: &'a J, k: &str) -> &'a str {
     v.get(k).unwrap().str().unwrap()
 }
 fn num(v: &J) -> i64 {
@@ -84,19 +84,19 @@ fn num(v: &J) -> i64 {
 fn mm(v: &J) -> i64 {
     (v.to_json().parse::<f64>().unwrap() * 1000.).round() as i64
 }
-fn slot_kind(v: &J) -> &str {
+pub(super) fn slot_kind(v: &J) -> &str {
     let [k] = v.get("kinds").unwrap().arr().unwrap() else {
         panic!("one admitted kind")
     };
     k.str().unwrap()
 }
 type Slots = [(String, J)];
-fn number(slots: &Slots, k: &str) -> u64 {
+pub(super) fn number(slots: &Slots, k: &str) -> u64 {
     1 + slots.iter().position(|v| v.0 == k).unwrap() as u64
 }
 
 // Ground offsets in mm, in the creator's order. Row labels describe staging, not assignment.
-fn staging(slots: &Slots, root: &Path, deck: bool) -> Vec<(String, i64, i64, i64)> {
+pub(super) fn staging(slots: &Slots, root: &Path, deck: bool) -> Vec<(String, i64, i64, i64)> {
     if !deck {
         return slots
             .iter()
@@ -134,7 +134,7 @@ fn staging(slots: &Slots, root: &Path, deck: bool) -> Vec<(String, i64, i64, i64
         .collect()
 }
 
-fn place(w: &Seeded, socket: &Path, author: (Id, Actor), ops: &[Op]) -> BTreeMap<u64, Id> {
+pub(super) fn place(w: &Seeded, socket: &Path, author: (Id, Actor), ops: &[Op]) -> BTreeMap<u64, Id> {
     let mut maker = connect_socket(socket);
     maker
         .set_read_timeout(Some(Duration::from_secs(60)))
