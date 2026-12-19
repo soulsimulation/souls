@@ -81,6 +81,11 @@ export const LINES = {
   inside: { by: 'Ada', words: 'Here it is: the reading hall.', mode: 'aloud', hears: ['Ben'], deaf: ['Cyrus'] },
   stay: { by: 'Ben', words: 'I will stay by the door and read a while.', mode: 'private', hears: ['Ada'], deaf: ['Cyrus'] },
   bye: { by: 'Ada', words: 'Good night, Ben. Thank you for the walk.', mode: 'aloud', hears: ['Ben'], deaf: ['Cyrus'] },
+  // the control, after the conversation: plain talk to a Soul who has stood still, then after it has moved a step,
+  // then the other way round
+  stillListener: { by: 'Ada', words: 'Good night, Cyrus. We are done in there.', mode: 'aloud', hears: ['Cyrus'], deaf: ['Ben'] },
+  movedListener: { by: 'Ada', words: 'Cyrus, one more thing: the door is still open.', mode: 'aloud', hears: ['Cyrus'], deaf: ['Ben'] },
+  answer: { by: 'Cyrus', words: 'I hear you, Ada. I will close it.', mode: 'aloud', hears: ['Ada'], deaf: ['Ben'] },
 };
 
 // ---- the step record ------------------------------------------------------------------------------------------------
@@ -303,12 +308,23 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
     return [{ name: 'over for both', contract: true, pass: !left[0] && !left[1], detail: `Ada ${left[0] ? 'still lists' : 'no longer lists'} it, Ben ${left[1] ? 'still lists' : 'no longer lists'} it` }];
   } });
 
+  // ---- X. the control: who hears plain talk, outside any conversation ----------------------------------------------
+  // Cyrus has stood still since he left the doorway. Ada walks up to him and talks; then he takes one step and she
+  // talks again; then he answers. It tells a listener that stood still apart from one that moved.
+  const by = [STAGE.cyrusAway[0] - 1.8, STAGE.cyrusAway[1] - 0.6];
+  await step('X control', ada, walkTo(ada, by), { note: 'up to Cyrus, who stands still', check: async () => [near('beside Cyrus', ada, cyrus, 3)] });
+  await speak('X control', 'stillListener', ['say', LINES.stillListener.words]);
+  await step('X control', cyrus, walkTo(cyrus, [STAGE.cyrusAway[0] + 0.8, STAGE.cyrusAway[1]]), { note: 'one step', check: async () => [near('beside Ada', cyrus, ada, 3.5)] });
+  await speak('X control', 'movedListener', ['say', LINES.movedListener.words]);
+  await speak('X control', 'answer', ['say', LINES.answer.words]);
+
   sampling = false; await sampler;
   // what each Soul's own record holds of the thread, and what the public stream told a viewer
   const keys = Object.keys(LINES);
   for (const s of seats) {
     const evs = await eventsOf(s);
     observed[`${s.name} heard`] = keys.filter((k) => LINES[k].by !== s.name && heard(evs, LINES[k].words));
+    observed[`${s.name} event kinds`] = evs.reduce((m, e) => ({ ...m, [e.kind]: (m[e.kind] ?? 0) + 1 }), {});
     observed[`${s.name} conversation events`] = evs.filter((e) => e.kind === 'conversation' || e.kind === 'together').map((e) => ({ kind: e.kind, what: e.what ?? null, touch: e.touch ?? null }));
   }
   observed.speech = viewer.said().map((x) => ({ who: names.get(x.speaker) ?? 'someone', words: x.words ?? null, private: x.private }));
