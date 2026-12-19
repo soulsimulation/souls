@@ -229,6 +229,10 @@ type Taking = (
 /// (#5571, [`with_seated`]), and those parts alone.
 type FixedRead = (sim::ground::Versions, Vec<(Id, Micros)>, Fixed, Seated);
 
+/// How a crew held its part as a seating's track took it up ([`Engine`]'s `set_held`): the load as it was held, its
+/// node's offset off its carriers (`Carry::held`) and whether it was lifted by its side holds (`Carry::across`).
+type SetHeld = (Load, Option<(Vec3, replica::pose::Quat)>, bool);
+
 /// The parts seated on a ground whose kinds give them no boxes of their own (#5571): a part lower than a step where it
 /// lies (`replica::kinds::place::FLAT`: a beam, a 2x4, a rail) has no walk outline, so neither the walkers' ground nor
 /// [`Fixed::of`] holds it, yet seated in a slot its holder gives a point for (at knee or chest height) a body or a load
@@ -711,7 +715,7 @@ pub struct Engine {
     set_sides: BTreeMap<Id, Vec<(Id, [i64; 2])>>,
     /// Each such crew's offset its node was held at off its carriers (#6152, `Carry::held`), and whether it was lifted
     /// by its side holds (#8446, `Carry::across`), kept the same way.
-    set_held: BTreeMap<Id, (Load, Option<(Vec3, replica::pose::Quat)>, bool)>,
+    set_held: BTreeMap<Id, SetHeld>,
     /// Carriers to walk back beside their crew's part on a refused seating's way back (#5067), by crew: each begun at
     /// the next tick its body is free to be carried (`Engine::tick`).
     walk_back: Vec<(Id, Id, crate::assembly::Walk)>,
