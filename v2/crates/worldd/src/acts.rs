@@ -3785,6 +3785,12 @@ pub(crate) fn within_reach(
     reach_between(entry, b, n, more)
 }
 
+/// How far a form's reach goes beyond a thing's edge, µm: [`NEAR_MM`] and `more`, how much further than a standard
+/// body this one reaches (#6521). A set-down's reach is this one too (#8798).
+pub(crate) fn reach_um(more: i64) -> i64 {
+    NEAR_MM * 1_000 + more.max(0)
+}
+
 /// Whether a body at `b` is within a form's reach of a thing of entry `entry` at `n` (both in the zone's frame): its
 /// half size and [`NEAR_MM`], and `more` (µm, how much further than a standard body it reaches), across x and z.
 fn reach_between(entry: &Json, b: Vec3, n: Vec3, more: i64) -> bool {
@@ -3810,7 +3816,7 @@ fn reach_measured(entry: &Json, b: Vec3, n: Vec3, more: i64) -> (i128, i128) {
                 .unwrap_or(0)
                 / 2
         });
-    let reach = i128::from((half + NEAR_MM) * 1_000) + i128::from(more.max(0));
+    let reach = i128::from(half * 1_000) + i128::from(reach_um(more));
     let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
     let square = d(b.x, n.x) + d(b.z, n.z);
     let down = square.isqrt();

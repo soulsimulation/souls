@@ -168,6 +168,25 @@ test('the archive is asked only for the test person\'s own world for a sitting, 
   assert.doesNotMatch(lines.join('\n'), /someone/);
 });
 
+/** The private value that the printed lines or the public file `text` hold, in any case; null when none. A half of a pairing
+ *  code is four letters, which a sealed (random, base64) value holds by chance now and then, so a half is looked for in
+ *  the lines and in the file without its sealed value. Every other value is looked for in all of it. */
+function leaked(lines, text, pub) {
+  const { sealed } = JSON.parse(text), holds = (t, words) => words.find((w) => t.toLowerCase().includes(w.toLowerCase())) ?? null;
+  assert.ok(sealed.length > 100 && text.includes(sealed), 'the file holds one sealed value');
+  const said = `${lines.join('\n')}\n`, halves = ['BBBB', 'CCCC', 'DDDD', 'GGGG'];
+  return holds(said + text, ['rack-demo', 'rack demo', 'release look', GRANT, OTHERS, 'ab'.repeat(16), 'a-machine', pub, ...halves.map((h) => `${h}-${h}`)])
+    ?? holds(said + text.replace(sealed, ''), halves);
+}
+
+test('a sealed value that holds four letters of a code by chance is no leak; a code in a line or in the open part of the file is, and a long secret anywhere', () => {
+  const file = (sealed, more = {}) => JSON.stringify({ template: 'empty', made: true, ...more, sealed }, null, 1), random = 'Qx7+'.repeat(40), pub = 'MIIB'.repeat(30);
+  assert.equal(leaked(['made'], file(`${random}gGgG${random}`), pub), null);
+  assert.equal(leaked(['made', 'approve gggg'], file(random), pub), 'GGGG');
+  assert.equal(leaked(['made'], file(random, { made: 'bbbb' }), pub), 'BBBB');
+  for (const secret of [GRANT, 'ab'.repeat(16), pub]) assert.ok(leaked(['made'], file(`${random}${secret}${random}`), pub), secret);
+});
+
 test('no address, name, grant, code, key or device is public; the address and the grant open only with the operator\'s key', async () => {
   const lines = [], say = (l) => lines.push(String(l)), keys = join(dir, 'op');
   assert.equal(await main(['key', '--dir', keys], {}, { say }), 0);
@@ -194,7 +213,7 @@ test('no address, name, grant, code, key or device is public; the address and th
   assert.equal(await main(['make', '--world', 'Rack demo two', '--key', pub, '--out', dir], {}, io), 1);
   assert.equal(lines.at(-1), 'FAILED: the sitting\'s world was not made (409 world-limit): run this again with the same name');
   assert.deepEqual(Object.keys(JSON.parse(text)), ['template', 'unlisted', 'made', 'sealed']);
-  for (const secret of ['rack-demo', 'rack demo', 'release look', GRANT, OTHERS, 'ab'.repeat(16), 'BBBB', 'CCCC', 'DDDD', 'GGGG', 'a-machine', pub]) assert.ok(!`${lines.join('\n')}${text}`.toLowerCase().includes(secret.toLowerCase()), `a public line or file holds a private value: ${secret}`);
+  assert.equal(leaked(lines, text, pub), null, 'a public line or file holds a private value');
   assert.equal(await main(['open', '--dir', keys, '--file', file], {}, { say }), 0);
   assert.equal(lines.at(-1), `https://soul.game/w/rack-demo/ rack-demo ${GRANT}`);
   // the line goes into a shell: what anyone else sealed to the public key is not printed

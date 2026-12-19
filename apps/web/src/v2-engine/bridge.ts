@@ -63,7 +63,7 @@ type Pointer = { newest: number | null; newestTo: number | null; period: number;
   /** #8089: the reader's direct asks so far (part-ask.ts). */
   asks?: { asked: number; early: number; fallbacks: number } };
 type Msg = { t: 'pointer'; p: Pointer } | { t: 'part'; p: PartRec } | { t: 'snapshot'; s: { nodes: NodeRec[]; removed: string[] } } | { t: 'error'; message: string } | { t: 'format'; format: number }
-  | { t: 'catching'; behind: number };
+  | { t: 'catching'; behind: number } | { t: 'out-of-step'; waits: boolean };
 
 /** N14: the def of a cabin a seat that moves with its cabin is drawn in (WorldRideCars, by LiveWorld). */
 export const CABIN = 'ride-cabin';
@@ -95,6 +95,9 @@ export type V2View = {
   /** #4684: the reader is catching up: how many parts it was behind at its latest word, and how many words it has said
    *  (each one the stream alive); absent once a part or a snapshot has come since. */
   catching?: { behind: number; said: number };
+  /** #8808: the reader met a part it cannot play: it is to take a fresh copy ('anew'), or could not play it from that either
+   *  and waits for the stream's next start ('waits'); absent once a part or a snapshot has come since. */
+  outOfStep?: 'anew' | 'waits';
   /** What the Souls said aloud, as the old socket's edge `speech` messages (the dock and the speech layer read them as
    *  public, with the speaker's name), once each, in order, as their chunks come in (take-speech.ts). */
   speech: ReturnType<typeof speechOf>[];
@@ -271,6 +274,7 @@ export class V2Bridge {
 
   receive(m: Msg): void {
     if (m.t === 'error') { this.view.error = m.message; return; }
+    if (m.t === 'out-of-step') { this.view.outOfStep = m.waits ? 'waits' : 'anew'; return; }
     if (m.t === 'catching') { this.view.catching = { behind: m.behind, said: (this.view.catching?.said ?? 0) + 1 }; return; }
     // #4535: the worker posts this at each try at a baseline it cannot read; a reload refused (one a minute ago for the
     // same format) is tried again at a later one
@@ -292,7 +296,7 @@ export class V2Bridge {
       this.publish();
       return;
     }
-    if (m.t === 'snapshot') { delete this.view.catching; this.nodesChanged(m.s.nodes, m.s.removed, this.view.newestTo ?? 0); this.standingChanged(m.s.nodes, this.view.newestTo ?? 0); this.publish(); return; }
+    if (m.t === 'snapshot') { delete this.view.catching; delete this.view.outOfStep; this.nodesChanged(m.s.nodes, m.s.removed, this.view.newestTo ?? 0); this.standingChanged(m.s.nodes, this.view.newestTo ?? 0); this.publish(); return; }
     const p = m.p;
     this.liveFrom ??= p.from;
     for (const id of p.removed) for (const k of [...this.places.keys()]) if (k === id || k.startsWith(`${id}#`)) this.places.delete(k);
@@ -361,6 +365,7 @@ export class V2Bridge {
     if (this.lastPartAt !== null && now - this.lastPartAt > LATE_PART_MS) this.view.lateParts++;
     this.lastPartAt = now;
     delete this.view.catching;
+    delete this.view.outOfStep;
     this.publish();
   }
 

@@ -13,11 +13,16 @@
 //! - **At the tick** ([`still_held`] and the guard's judge): the thing is still in the same hand of the same body
 //!   and its new parent still stands; the bodies as they stand now are judged by the kept guard (lookups only).
 //!   Then the entries are written as one part under the intent: one receipt.
+//! - **Within reach** (#8798): the place is chosen within the reach a form's own put has (`acts::reach_um`, the body's
+//!   size included), from where the body is to the thing's outline there, and asked again at the tick against where the
+//!   body is then ([`still_near`]): one that walked away meanwhile is refused `out-of-reach`, the thing in its hand.
+//!   What the world itself sets down (a leave's, a retire's, a crew's) never comes through here.
 //!
 //! - **Things made at a body's feet** ([`check_makes`], #6575): the same check for a form's `create` into `here`. Each
 //!   kind is planned as E4's make (`What::Make`, `here`, as it was), in the order asked, on a copy of the tree that
 //!   already holds the pieces before it, so no two take one spot; one G2 guard is kept for them all. All or none.
-//!   Flat things only for now: a kind walkers go round needs the walkers' maps a set-down prepares.
+//!   Flat things only for now: a kind walkers go round needs the walkers' maps a set-down prepares. Each is within the
+//!   same reach, less how far the body may have moved by the tick that writes them (`acts::judge_made`).
 //!
 //! Not here: walking to the spot (a move's), the form that asks for a make (#6520), a thing's lifetime (F10).
 
@@ -175,6 +180,12 @@ pub struct Checked {
     pub walk: bool,
     pub guard: Guard,
     pub souls: Vec<Who>,
+    /// The reach it was chosen within, and the thing's outline in `parent`'s frame ([`still_near`]).
+    pub reach: e4::Reach,
+    pub outline: Vec<sim::activity::carry::Quad>,
+    /// Where the body stood when it was chosen, on the open ground's plan: where a body that walked away since is sent
+    /// back to. None for one that sat or lay.
+    pub stood: Option<Vec3>,
 }
 
 /// The ask of intent `id` driving `body`: its thing, words and facing, or the reason it is not one.
@@ -374,6 +385,8 @@ pub fn check(
             )
         })?;
     let standing = stood(&tree, bodies, classes);
+    let (frame, position) = placed(&tree, a.body)?;
+    let reach = reach_from(&tree, (frame, position), classes.get(&a.body).copied())?;
     let ask = e4::Ask {
         soul: a.soul,
         body: a.body,
@@ -382,6 +395,7 @@ pub fn check(
         anchor: a.anchor,
         facing: a.facing,
         bodies: &standing,
+        reach: Some(reach),
     };
     let header = copy.header();
     let none = |_: &Name| None;
@@ -426,6 +440,40 @@ pub fn check(
         walk: planned.walk,
         guard,
         souls,
+        reach,
+        outline: planned.outline,
+        stood: frame
+            .slot
+            .is_none()
+            .then(|| {
+                let (floor, ground) = (tree.handle(frame.node)?, tree.handle(town.ground)?);
+                xform_to(&tree, floor, ground).ok()?.point(position).ok()
+            })
+            .flatten(),
+    })
+}
+
+/// Where the tree has `body`: its frame and its position there.
+fn placed(tree: &Tree, body: Id) -> R<(Frame, Vec3)> {
+    tree.handle(body)
+        .and_then(|h| tree.node(h))
+        .and_then(|n| {
+            let frame = Frame {
+                node: n.parent()?,
+                slot: n.slot(),
+            };
+            Some((frame, n.place()?.position))
+        })
+        .ok_or_else(|| refusal("intent.no-body", show(body)))
+}
+
+/// The reach of a body of class `size` (the standard when `None`) at a place of `tree`: a form's own ([`crate::acts`]).
+fn reach_from(tree: &Tree, (frame, position): (Frame, Vec3), size: Option<Size>) -> R<e4::Reach> {
+    let size = size.unwrap_or(Size::Standard);
+    Ok(e4::Reach {
+        from: e4::body_in_root(tree, frame, position)?,
+        um: crate::acts::reach_um(size.reach_more_mm() * 1000),
+        size,
     })
 }
 
@@ -541,6 +589,13 @@ pub fn check_makes(
         .or(a.pose);
     let before = standing(copy, a.body, pose, a.at)?;
     let standing = stood(&before, bodies, classes);
+    let mut reach = reach_from(
+        &before,
+        placed(&before, a.body)?,
+        classes.get(&a.body).copied(),
+    )?;
+    // The tick that writes them takes a body this far off the pose they were planned from (`acts::judge_made`).
+    reach.um -= skills::route::AT_GOAL;
     let header = copy.header();
     // Only the kinds asked give outlines here, so a thing already made of one (with no boxes) is met by its footprint.
     let outline = |k: &Name| outlines.get(k).copied();
@@ -556,6 +611,7 @@ pub fn check_makes(
                 anchor: None,
                 facing: Facing::AsItWas,
                 bodies: &standing,
+                reach: Some(reach),
             };
             let planned = {
                 let mut w = e4::World {
@@ -692,4 +748,45 @@ pub fn still_held(tree: &Tree, c: &Checked) -> R<()> {
         return Err(refusal("setdown.gone", show(c.parent)));
     }
     Ok(())
+}
+
+/// The commit's second look at the reach (#8798), by lookups: the body where `bodies` has it now (where the tree has
+/// it, in a world with none) is still within the reach its set-down was chosen within, of the place where its parent has
+/// it now. Either may have moved. Past it: `out-of-reach`, with how far it is, and where the body stood when the place
+/// was chosen if the body is the one that moved.
+pub fn still_near(tree: &Tree, bodies: Option<&crate::bodies::Bodies>, c: &Checked) -> R<()> {
+    let now = bodies
+        .and_then(|b| b.runner.controller.body(c.body))
+        .map(|b| (b.pose.frame, b.pose.position));
+    let (frame, position) = match now {
+        Some(p) => p,
+        None => placed(tree, c.body)?,
+    };
+    near(tree, c, e4::body_in_root(tree, frame, position)?)
+}
+
+/// [`still_near`] for a body at root point `from`.
+pub fn near(tree: &Tree, c: &Checked, from: Vec3) -> R<()> {
+    let far = e4::gap(tree, c.parent, &c.outline, from)?;
+    if far <= c.reach.um {
+        return Ok(());
+    }
+    let next = match c.stood {
+        _ if from == c.reach.from => "ask again".to_owned(),
+        Some(p) => format!(
+            "stand at ({}, {}) mm, then ask again",
+            p.x / 1000,
+            p.z / 1000
+        ),
+        None => "walk nearer to that place, then ask again".to_owned(),
+    };
+    Err(refusal(
+        "out-of-reach",
+        format!(
+            "{} is now {} mm from where it would be put down, reach {} mm; next: {next}",
+            show(c.body),
+            e4::mm(far),
+            c.reach.um / 1000
+        ),
+    ))
 }
