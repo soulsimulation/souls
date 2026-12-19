@@ -20,8 +20,10 @@ use replica::intents::{Intent, Target};
 use replica::rules::json;
 use worldd::answers;
 
+mod end_group;
 mod full_pipe;
 mod world_child;
+use end_group::end_group;
 use full_pipe::fill;
 use world_child::SpawnWorld;
 
@@ -81,9 +83,7 @@ struct Run {
 impl Drop for Run {
     fn drop(&mut self) {
         // The whole group: a shell's loop and the world it runs.
-        let _ = Command::new("kill")
-            .args(["-9", &format!("-{}", self.child.id())])
-            .status();
+        let _ = end_group(self.child.id());
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -618,12 +618,70 @@ struct Group(Child);
 
 impl Drop for Group {
     fn drop(&mut self) {
-        let _ = Command::new("kill")
-            .args(["-9", &format!("-{}", self.0.id())])
-            .status();
+        let _ = end_group(self.0.id());
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+/// #8748: a dropped `Run` or `Group` ends its own group, the members its shell started too, and no other group; and a
+/// number that names no one group is refused before any signal.
+#[test]
+fn w8748_a_drop_ends_its_own_group_and_no_other() {
+    use std::os::unix::process::CommandExt;
+    for n in [0, 1, u32::MAX] {
+        let refused = end_group(n).expect_err("refused");
+        assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput, "{n}");
+    }
+    // Another group, which answers a line for as long as it lives.
+    let mut other = Command::new("cat");
+    other
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .process_group(0);
+    let mut other = Group(other.spawn().expect("it starts"));
+    let mut to = other.0.stdin.take().expect("its stdin");
+    let mut from = BufReader::new(other.0.stdout.take().expect("its stdout"));
+    let mut answers = |what: &str| {
+        writeln!(to, "{what}").expect("the other group reads");
+        let mut l = String::new();
+        from.read_line(&mut l).expect("the other group answers");
+        assert_eq!(l.trim_end(), what, "the other group is alive");
+    };
+    answers("before");
+    // A shell and a member it starts, both holding the pipe: it ends once neither is left.
+    let shell = || {
+        let (held, holds) = std::io::pipe().expect("a pipe");
+        let mut c = Command::new("sh");
+        c.args(["-c", "sleep 300 <&0 & echo up; wait"]).stdin(holds);
+        (c, held)
+    };
+    let ends = |mut held: std::io::PipeReader, what: &str| {
+        let (tx, ended) = channel();
+        std::thread::spawn(move || tx.send(held.read(&mut [0; 1]).ok()));
+        let read = ended.recv_timeout(Duration::from_secs(30));
+        assert_eq!(read, Ok(Some(0)), "{what}: its whole group ended");
+    };
+
+    let (c, held) = shell();
+    let world = run(c);
+    world.line("up");
+    drop(world);
+    ends(held, "Run");
+    answers("after a Run's drop");
+
+    let (mut c, held) = shell();
+    c.stdout(Stdio::piped()).process_group(0);
+    let mut group = Group(c.spawn().expect("it starts"));
+    // It holds a copy of the pipe's write end.
+    drop(c);
+    let mut up = String::new();
+    BufReader::new(group.0.stdout.take().expect("its stdout"))
+        .read_line(&mut up)
+        .expect("it starts its member");
+    drop(group);
+    ends(held, "Group");
+    answers("after a Group's drop");
 }
 
 /// #5634: a world whose disk fills ends with `disk-failed` (exit 87), so its supervisor starts it again from its log,

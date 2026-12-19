@@ -118,6 +118,19 @@ export function scrubLine(line, file) {
   return SCRUB_RULES.filter(([, test]) => test(line, file)).map(([name]) => name);
 }
 
+const GROUP_KILL = [
+  // A shell's or a workflow's: a signal option, then a negative number or a variable after a dash.
+  /(?<![\w.-])kill(?:\s+-(?:[sn]\s+\w+|\w+|\$\{?\w+\}?))+\s+["']?-["']?(?=[$\d{(])/g,
+  // An argument list's (Rust, JS, Python), on one line or several: the program, a signal option, then the same.
+  /["'`](?:\/usr)?(?:\/bin\/)?kill["'`][^;]{0,200}?["'`]-(?:\w+)["'`](?:\.\w+\(\))?\s*(?:,|\)\s*\.arg\()\s*(?:["'`]\w+["'`]\s*,\s*)?(?:&?\s*format!\(\s*|String\(\s*|f)?(?:["'`]-(?:[{$\d]|["'`]\s*\+)|-(?=[a-z]))/g,
+];
+export const GROUP_KILL_RULE = 'group kill without `--` [#8748: procps 4.0.4 reads one digit of it, so a number starting with 1 signals every process of the account] fix: the system call (end_group in v2/crates/worldd/tests/end_group, process.kill(-pid)), or `--` before the number';
+
+/** The lines (1-based) of `text` where the `kill` program is given a negative number with no `--` before it. */
+export const groupKills = text => GROUP_KILL.flatMap(re => [...text.matchAll(re)])
+  .map(m => [text.slice(0, m.index).split('\n').length, m[0].split('\n').length])
+  .filter(([at, n]) => !text.split('\n').slice(at - 1, at - 1 + n).some(l => l.includes('scrub-guard: allow'))).map(([at]) => at);
+
 /** Added lines of a unified diff (`git diff -U0`), as {file, line, text}. */
 export function addedLines(diff) {
   const out = []; let file = null, n = 0;
@@ -131,7 +144,13 @@ export function addedLines(diff) {
 }
 
 export function checkScrub(lines) {
-  return lines.filter(l => !SKIP_FILES.has(l.file)).flatMap(l => scrubLine(l.text, l.file).map(rule => `${l.file}:${l.line}: ${rule}`));
+  const checked = lines.filter(l => !SKIP_FILES.has(l.file)), runs = [];
+  // A call can span lines, so this rule reads each run of added lines whole.
+  checked.forEach((l, i) => { const p = checked[i - 1]; if (p && p.file === l.file && p.line === l.line - 1) runs.at(-1).push(l); else runs.push([l]); });
+  return [
+    ...checked.flatMap(l => scrubLine(l.text, l.file).map(rule => `${l.file}:${l.line}: ${rule}`)),
+    ...runs.flatMap(r => groupKills(r.map(l => l.text).join('\n')).map(n => `${r[0].file}:${r[0].line + n - 1}: ${GROUP_KILL_RULE}`)),
+  ];
 }
 
 // ── main ────────────────────────────────────────────────────────────────────────────────────────────────────────
