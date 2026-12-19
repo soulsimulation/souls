@@ -149,7 +149,8 @@ fn start(y: &mut Yard, s: &Stopped) -> Vec<String> {
             y._s.lines
                 .recv_timeout(Duration::from_secs(120))
                 .expect("listening");
-        if l.contains("not restored") || l.contains("resume-") || l.contains("left out") {
+        let of_holds = ["not restored", "did not leave", "resume-", "left out"];
+        if of_holds.iter().any(|o| l.contains(o)) {
             println!("K7773 start: {l}");
             said.push(l.clone());
         }
