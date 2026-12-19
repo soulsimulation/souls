@@ -21,7 +21,7 @@ export const REQUIRED_STEPS = [
 // V3-bundle (lane BUDGET, 2026-10-22): web chunk/total sizes of V2-build-root's apps/web/dist against tools/test-harness/bundle-budget/baseline.json.
 const TAP_STEPS = new Set(['V3-packages', 'V3-mars-engine', 'V3-client-cli', 'V3-launcher-unit', 'V3-harness', 'V3-walk', 'V3-bundle', 'V4-web']);
 // V5-server-full (the old server's suite) left the contract with apps/server (#2839).
-export const REQUIRED_PACKAGES = ['music', 'world-compiler', 'generators', 'ground', 'kernel', 'engine-contract', 'protocol', 'engine-native', 'conformance'];
+export const REQUIRED_PACKAGES = ['music', 'world-compiler', 'generators', 'ground', 'kernel', 'engine-contract', 'protocol', 'conformance'];
 /** Runs made before 2026-10-16 name the EF4 conformance package by its old directory, packages/catalog. */
 const PACKAGE_ALIASES = { catalog: 'conformance' };
 const STEP_EXCLUSIONS = new Set(); // No step is excluded whole any more (the launcher e2e moved to V7, see above).
@@ -726,7 +726,7 @@ export function scopeFor(files) {
 //     step (a skip passes CI, but the gate counts it as unproved).
 // CI runs Node 22, so another --node takes no evidence. Not covered, on purpose: V2-build-worlds (CI builds only the
 // root base), V3-harness, V3-walk (no CI job), V3-bundle (CI runs the budget comparison, not the bundle tests),
-// V3-packages (CI's `pnpm -r test` misses protocol and engine-native), V3-mars-engine (CI skips the full campus
+// V3-packages (CI's packages job runs daily only), V3-mars-engine (CI skips the full campus
 // re-extraction), V6 (no CI job runs the scenarios).
 export const CI_COVERED = {
   'V1-types': { jobs: ['types-web'], command: 'pnpm typecheck', defs: ['package.json#typecheck'], tests: false },

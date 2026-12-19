@@ -6,7 +6,7 @@
 //
 //   node tools/world-launcher/travel.e2e.mjs [--port 6110] [--range 6111-6114] [--out <dir>] [--keep] [--cli]
 //
-// --cli also drives the Soul CLI (tools/edge-skill/eden-agent.mjs): `travel birch`, `observe` there, `travel home`.
+// --cli also drives the Soul CLI (tools/world-launcher/soul/eden-agent.mjs): `travel birch`, `observe` there, `travel home`.
 // Writes report.json in --out (default .local/travel/e2e-<stamp>). Runs headless (no browser).
 import { execFile, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync, copyFileSync, readFileSync } from 'node:fs';

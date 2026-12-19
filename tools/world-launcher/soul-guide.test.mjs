@@ -9,7 +9,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mergeSoulGuide, SOUL_GUIDE_START, SOUL_GUIDE_END, guideHomeHead as homeHead } from './soul/home.mjs';
-import { mergeSoulGuide as legacyMerge } from '../edge-skill/client-folder-guide.mjs';
 
 const cli = fileURLToPath(new URL('./soul/eden.mjs', import.meta.url));
 // Every child the CLI starts stays attached to the fixture's pipes, so 'close' below waits for the whole tree.
@@ -55,9 +54,11 @@ test('merge: an empty guide removes ours and keeps the rest', () => {
 });
 
 test('merge: the legacy client and this one replace each other\'s block and nothing more', () => {
-  const ours = mergeSoulGuide(OWNER, 'from eden.mjs');
-  assert.equal(legacyMerge(ours, 'from eden-agent.mjs'), mergeSoulGuide(OWNER, 'from eden-agent.mjs'));
-  assert.equal(mergeSoulGuide(legacyMerge(OWNER, 'from eden-agent.mjs'), 'from eden.mjs'), ours);
+  // the legacy client (deleted, #8840) wrote this block after the owner's text, and replaced the last complete one between
+  // these two marks
+  const written = (text) => `${OWNER}\n<!-- eden-soul-guide:start -->\n${text}\n<!-- eden-soul-guide:end -->\n`;
+  assert.equal(mergeSoulGuide(OWNER, 'from eden.mjs'), written('from eden.mjs'), 'ours is the block it replaces');
+  assert.equal(mergeSoulGuide(written('from eden-agent.mjs'), 'from eden.mjs'), written('from eden.mjs'), 'and its block becomes ours');
 });
 
 // One world, /w/a, that makes and pairs Souls.

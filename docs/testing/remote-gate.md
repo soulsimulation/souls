@@ -65,7 +65,7 @@ table.
 | V2-build-worlds | Modal | CI builds only the root base |
 | V3-harness, V3-walk | Modal | no CI job runs them |
 | V3-bundle | Modal | CI runs the budget comparison, not the bundle tests |
-| V3-packages | Modal | CI's `pnpm -r test` does not run `protocol` and `engine-native` |
+| V3-packages | Modal | CI runs its `packages` job daily only |
 | V3-mars-engine | Modal | CI skips the full campus re-extraction |
 | V6 (every scenario) | Modal | no CI job runs the scenarios |
 | V7 | local, required | Playwright Chromium on a hardware GPU ([below](#v7-and-the-ship-receipt)) |
@@ -247,8 +247,8 @@ node tools/test-harness/ship-receipt.mjs <out>/receipt.json <out>-v7/v7-receipt.
 
 `v7-walks.sh` builds the web app (or installs prebuilt release bundles from `SIM_PREBUILT_WEB_ROOT`, verified by
 the same checker the release uses). It needs a real GPU Chrome, the Mars web asset overlay in `.lane/mars-web`, and
-free ports 5870–5879. It walks the existing worlds, a launcher-created world, the God modal, and the two approval
-flows (approval link stays on top; in-window approval).
+free ports 5870–5879. It walks the existing worlds, a launcher-created world, the God modal, and the approval
+link (it stays on top).
 
 `ship-receipt.mjs` combines the two receipts. The result has the gate's status only when the V7 source equals the
 gate's candidate, the V7 checkout was clean, every V7 check passed, the gate was not blocked and its scope was

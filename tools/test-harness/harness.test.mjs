@@ -10,7 +10,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 test('raw package results keep an earlier failure even when the last package passes', t => {
   const dir = mkdtempSync(join(tmpdir(), 'souls-package-harness-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  for (const p of ['world-compiler', 'generators', 'ground', 'kernel', 'engine-contract', 'protocol', 'engine-native', 'conformance']) {
+  for (const p of ['world-compiler', 'generators', 'ground', 'kernel', 'engine-contract', 'protocol', 'conformance']) {
     mkdirSync(join(dir, 'packages', p, 'src'), { recursive: true });
     writeFileSync(join(dir, 'packages', p, 'src', 'stub.test.ts'), `import test from 'node:test'; test('${p}', () => { ${p === 'world-compiler' ? "throw Error('retained failure')" : ''} });\n`);
   }

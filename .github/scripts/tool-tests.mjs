@@ -24,11 +24,9 @@ const BUILT = /^tools\/test-harness\/bundle-budget\//;
 /** Too slow for a pull request: the packages job runs them, daily. */
 export const SLOW = ['tools/test-harness/release-gate.test.mjs',
   'mars/viewer/app/engine-view/humans-gesture-ground.test.ts', 'mars/viewer/app/engine-view/humans-gesture-jump.test.ts'];
-/** Deleted by the next change of #8840, with the code they test; then this goes too. */
-const GOING = /^(?:packages\/engine-native|tools\/(?:art|context-views|core|edge-skill|meaning|mars-rotation|parity|release-diagnostics|rename|template-upgrade)|worlds\/patches\/mars-chiba-seating-20261029)\/|^tools\/mars-fidelity\/patch\.test/;
 
 export const toolTests = tracked => tracked.filter(f => /\.test\.mjs$/.test(f) && (TOOL_FILES.includes(f) || TOOL_DIRS.some(d => f.startsWith(`${d}/`)))
-  && !BUILT.test(f) && !GOING.test(f) && ![...SLOW, ...MEDIA, ...BROWSER].includes(f));
+  && !BUILT.test(f) && ![...SLOW, ...MEDIA, ...BROWSER].includes(f));
 /** They import the page's modules as the browser build reads them: `node --import=./tools/test-harness/web-loader.mjs`. */
 export const rendererTests = tracked => tracked.filter(f => /^mars\/viewer\/(?:app|cinematography|lib)\/.*\.test\.ts$/.test(f) && !SLOW.includes(f));
 
@@ -61,7 +59,7 @@ export function unrun(root, tracked) {
     'v2/web/src/**/*.test.{ts,mjs}', // ci.sh web_tests
   ].map(glob);
   const listed = new Set([...webTestFiles(root), ...legTestFiles('launcher', root), ...playtestSet('ci', root), ...playtestSet('nightly', root), ...toolTests(tracked), ...rendererTests(tracked), ...SLOW]);
-  return tracked.filter(f => TEST.test(f) && !GOING.test(f) && !listed.has(f) && !globs.some(g => g.test(f)));
+  return tracked.filter(f => TEST.test(f) && !listed.has(f) && !globs.some(g => g.test(f)));
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

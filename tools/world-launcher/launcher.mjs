@@ -82,7 +82,7 @@
 // the laptop. No --base; only the forks eden/mars/littlemartians (op register-fork, removed in #6403), served at /w/<key> where the
 // laptop served them, and the root web build's "Sim" world list at /. Nothing new is created here (new worlds live under
 // /worlds). Root paths a world page asks for go where the laptop proxy sent them (tools/core/multiworld/proxy.mjs
-// worldForPath), with the laptop's public settings (INVITE_REQUIRED=0, SEED_NATIVES=0). The old->new redirect switch is <data>/redirects.json (redirects.mjs), read per request, off by default.
+// worldForPath, deleted, see git history), with the laptop's public settings (INVITE_REQUIRED=0, SEED_NATIVES=0). The old->new redirect switch is <data>/redirects.json (redirects.mjs), read per request, off by default.
 //
 // Production (lane P3; tools/world-launcher/deploy/): --base /worlds --public-origin https://sim.eden.art
 // --auth-env <path> --max-worlds N --max-running N --min-free-mb N --world-heap-mb N --create-limit N

@@ -70,7 +70,7 @@ Source inspected at `6134d3c8`:
   stored in the world's database. On the new engine a creator's uploads go through the gateway
   ([creator verbs](../../v2/docs/creator-verbs.md)) and a world's bodies are its catalogue ([bodies](../../v2/docs/bodies.md)).
 - [Body protocol](../../packages/protocol/src/body-v1.ts) and existing floaters/animals already distinguish some
-  non-humanoid bodies. The current [client instructions](../../tools/edge-skill/SKILL.md) describe uploads and
+  non-humanoid bodies. The old client's instructions (`tools/edge-skill/SKILL.md`, deleted, see git history) described uploads and
   restricted capabilities. Their presence is not fresh end-to-end qualification.
 
 Reuse these paths. Audit their limits and consumers before extending them; do not build another upload system or

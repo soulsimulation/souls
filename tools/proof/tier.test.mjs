@@ -22,7 +22,7 @@ test('body-authoring source of the pinned presets is T1; other tools stay T0', (
 test('package logic is T1; visible UI is T2; engines and the shared protocol are T3', () => {
   assert.equal(tier(['packages/world-compiler/src/x.ts', 'pnpm-lock.yaml']), 'T1');
   assert.equal(tier(['apps/web/src/hud.ts', 'docs/a.md']), 'T2');
-  for (const file of ['packages/engine-native/src/x.ts', 'packages/kernel/src/k.ts', 'packages/protocol/src/p.ts']) assert.equal(tier([file]), 'T3', file);
+  for (const file of ['packages/kernel/src/k.ts', 'packages/protocol/src/p.ts']) assert.equal(tier([file]), 'T3', file);
   assert.equal(tier(['packages/kernel/src/k.ts'], ['tier:T0']), 'T3', 'labels never lower protection');
 });
 

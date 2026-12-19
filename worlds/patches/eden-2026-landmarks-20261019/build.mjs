@@ -2,7 +2,7 @@
 // Eden 2026 landmarks (lane E2, 2026-10-19): what old Eden had and Eden 2026 lacks or does weakly, added to the Eden 2026
 // template as ordinary god ops (defines + places + a few moves), in Eden 2026's own layout. Inventory and shots:
 // team/reviews/eden2026-landmarks-20261019/. This script edits worlds/templates/eden-2026.json in place (idempotent: it
-// first drops what an earlier run added) and is the only source of those ops; the live upgrade spec is the template diff:
+// first drops what an earlier run added) and is the only source of those ops; the live upgrade spec is the template diff (upgrade.mjs: deleted, see git history):
 //   node worlds/patches/eden-2026-landmarks-20261019/build.mjs
 //   node tools/template-upgrade/upgrade.mjs spec --old <template before> --new worlds/templates/eden-2026.json \
 //     --id eden-2026-landmarks-20261019 --world eden-2026 --from <rev> --to <rev> --out worlds/patches/eden-2026-landmarks-20261019/spec.json

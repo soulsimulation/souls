@@ -5,7 +5,7 @@
 // The engine support is upper-floors/1 (packages/engine-mars/src/upper-floors.ts): the fork's descriptor names a fact file
 // (`upperFloors`) that the edge server installs once at boot as a logged rules fact, plus an activity-spots file with the
 // twelve upstairs spots. Rollback is the {remove} fact (refused while anyone is upstairs; then retry later).
-// Guarded like tools/mars-rotation/add-patch.mjs: pure reads until --confirm, a backup first, receipts on disk.
+// Guarded like tools/mars-rotation/add-patch.mjs (deleted, see git history): pure reads until --confirm, a backup first, receipts on disk.
 // Run as the launcher's user from the release dir on the launcher's machine (eden2: cd /srv/sim-worlds/legacy && sudo -u
 // simworlds node --experimental-transform-types tools/upper-floors/upper-floors.mjs ...). No credentials are read.
 //

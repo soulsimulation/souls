@@ -1,7 +1,7 @@
 # Mars College has no swimming pond (#1984)
 
 The live Mars College world (`/w/mars-college-2026/`) got a pond, `campus-swimming-pond`, as a god edit on
-2026-10-27: `tools/meaning/fixtures.mjs apply mars-two` placed it for the unified-affordances test arms, and the
+2026-10-27: `tools/meaning/fixtures.mjs apply mars-two` (deleted, see git history) placed it for the unified-affordances test arms, and the
 meaning overlay described it. It is world state, not template: a release that ships the pond-free
 `worlds/templates/mars-two.json` changes new worlds only. The live world loses the pond only through this god edit.
 
