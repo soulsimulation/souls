@@ -711,8 +711,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   `place.none-free`. A thing so chosen that the form puts into such a place with no take first (a bicycle wheeled in)
   must be held or within reach, else `out-of-reach` by its name, before any walk (#7196).
   One whose selector is `free_slots` `in` `here` or `parent` and that no body takes (a board's patch a held sheet is
-  mounted in) is bound after the things too: of the things its selector ranks, none private to someone else, the first
-  with a free place, and that thing's free slot nearest the anchor; two things that rank the same go to the one whose
+  mounted in) is bound after the things too: of the things its selector ranks, none private to someone else, carried
+  by a body or inside a closed container the Soul may not see in, the first with a free place, and that thing's free slot nearest the anchor; two things that rank the same go to the one whose
   stand point is nearer the body, else `arg-ambiguous`; none free is `thing.none-selected`. What is put there is
   checked as for a place the caller names (#8745).
   Anywhere a point, slot or value is expected, `{"arg": <name>}` uses an argument. Two more types are a **choice from

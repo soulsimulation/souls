@@ -117,12 +117,14 @@ fn kinds() -> Vec<(&'static str, String)> {
         CUT_FLOWER,
         // #8301: the shared meal's bread, Eden's roll by its own name.
         "eden:bread_roll",
-        // #8745: a board and its papers, and a made-up table that sorts tags onto hooks.
+        // #8745: a board and its papers, and a made-up table that sorts tags onto hooks, and a closed
+        // locker.
         "eden:collage_board",
         "eden:collage_paper",
         "test:pegs",
         "test:sorter",
         "test:tag",
+        "test:locker",
     ]
     .iter()
     .enumerate()
@@ -348,6 +350,29 @@ fn tree_rules() -> TreeRules {
                 k("place", &["body", "thing", PAIR, CARRY], &[], None),
             ),
             (fullname(WALLS), k("thing", &[], &[], None)),
+            // #8745: the board's six patches, the hooks and the body's place beside them, and the locker's shelf.
+            (
+                fullname("eden:collage_board"),
+                k("thing", &[], &[1, 2, 3, 4, 5, 6], Some(1)),
+            ),
+            (
+                fullname("eden:collage_paper"),
+                k("thing", &[], &[], Some(1)),
+            ),
+            (
+                fullname("test:pegs"),
+                Kind {
+                    slots: BTreeMap::from([
+                        (1, BTreeSet::from(["thing".to_owned()])),
+                        (2, BTreeSet::from(["thing".to_owned()])),
+                        (3, BTreeSet::from(["family".to_owned()])),
+                    ]),
+                    ..k("thing", &[], &[], None)
+                },
+            ),
+            (fullname("test:sorter"), k("thing", &[], &[], None)),
+            (fullname("test:tag"), k("thing", &[], &[], Some(1))),
+            (fullname("test:locker"), k("thing", &[], &[1], None)),
             (
                 fullname(WHEEL),
                 Kind {

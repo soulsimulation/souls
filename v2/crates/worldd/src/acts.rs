@@ -3824,6 +3824,11 @@ fn other_refused(
         return Some(refusal("slot-of-a-body", key));
     }
     let soul = body_of(body).unwrap_or(body);
+    // #8745: a thing's place in a closed container the Soul may not see in is answered as no place at all, before
+    // anything of the thing is said. A place the world holds for a body is that container's own matter, as before.
+    if b.slots.place_in(on, slot).is_none() && kept_from(tree, kinds, on, soul) {
+        return Some(refusal("slot-unknown", format!("{key}: slot {slot}")));
+    }
     if let Some(words) = replica::who_may::private_to(tree, on, soul) {
         return Some(refusal(
             "object.private",
@@ -3834,6 +3839,12 @@ fn other_refused(
         return Some(refusal("slot-unknown", format!("{key}: slot {slot}")));
     }
     None
+}
+
+/// Whether the places of `thing` are inside a closed container that keeps them from `soul`
+/// ([`crate::closed::Closed::keeps_places_from`]).
+fn kept_from(tree: &Tree, kinds: &Json, thing: Id, soul: Id) -> bool {
+    crate::closed::Closed::of(kinds.obj().unwrap_or(&[])).keeps_places_from(tree, thing, soul)
 }
 
 /// The name of slot `slot` (1, 2, ... in its entry's order) of `thing`, by its entry.
@@ -3931,8 +3942,8 @@ fn nearest_even(open: &[Open], at: usize, key: &str) -> R<(Id, u64)> {
 
 /// A thing's place the caller left out that the form selects from the free slots of another thing (`in` its node's
 /// `parent` or `here`, [`selects_other_slot`], #8745): of the things [`ranked_things`] ranks, none private to someone
-/// else, the first with a free place ([`free_place_of`]); two that rank the same are settled as seats are
-/// ([`nearest_even`]). `None` when none has one; a select this does not read is refused `arg-malformed`. Whether the
+/// else, carried by a body or inside a closed container that keeps it from the Soul, the first with a free place
+/// ([`free_place_of`]); two that rank the same are settled as seats are ([`nearest_even`]). `None` when none has one; a select this does not read is refused `arg-malformed`. Whether the
 /// place takes what is put there, and whether it is still free, is the put's own check, as for a place the caller
 /// names.
 #[allow(clippy::too_many_arguments)]
@@ -3944,6 +3955,7 @@ fn other_place(
     node: Id,
     body: Id,
     body_at: Option<Vec3>,
+    is_body: &dyn Fn(Id) -> bool,
     key: &str,
 ) -> R<Option<(Id, u64)>> {
     let malformed = || refusal("arg-malformed", key);
@@ -3952,13 +3964,28 @@ fn other_place(
         ranked_things(tree, kinds, near, select, node, body, body_at).map_err(|()| malformed())?;
     let soul = soul_of(tree, body);
     let anchor = slot_anchor(tree, take, node, body_at);
+    let closed = crate::closed::Closed::of(kinds.obj().unwrap_or(&[]));
+    // A carried thing offers no place until it is set down, as for a seat (#8726).
+    let carried_by_a_body = |t: Id| {
+        let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
+        std::iter::successors(Some(t), up).any(|id| {
+            is_body(id)
+                || tree
+                    .links_at(id)
+                    .iter()
+                    .any(|e| plain(tree.ty(e)) == "souls:body-of")
+        })
+    };
     let mut open: Vec<Open> = Vec::new();
     for (far, t) in ranked {
         // Only those that rank the same as the first with a free place are read after it.
         if open.first().is_some_and(|o| o.0.is_none() || o.0 != far) {
             break;
         }
-        if replica::who_may::private_to(tree, t, soul).is_some() {
+        if replica::who_may::private_to(tree, t, soul).is_some()
+            || carried_by_a_body(t)
+            || closed.keeps_places_from(tree, t, soul)
+        {
             continue;
         }
         let Some(entry) = tree
@@ -5320,6 +5347,11 @@ impl Acts {
             if none_selected.is_none()
                 && let Some(f) = entry.get("forms").and_then(|f| f.get(form))
             {
+                let is_body = |id: Id| {
+                    bodies
+                        .as_deref()
+                        .is_some_and(|b| b.runner.controller.body(id).is_some())
+                };
                 for (key, take) in f.get("takes").and_then(Json::obj).unwrap_or(&[]) {
                     if all.contains_key(key)
                         || !selects_other_slot(take)
@@ -5327,7 +5359,17 @@ impl Acts {
                     {
                         continue;
                     }
-                    match other_place(tree, &self.kinds, &near, take, *node, body, body_at, key) {
+                    match other_place(
+                        tree,
+                        &self.kinds,
+                        &near,
+                        take,
+                        *node,
+                        body,
+                        body_at,
+                        &is_body,
+                        key,
+                    ) {
                         Ok(Some((on, s))) => {
                             all.insert(key.clone(), skills::form_runner::Arg::Slot(on, s));
                             picked = true;

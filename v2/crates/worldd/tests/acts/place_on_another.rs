@@ -1,7 +1,8 @@
 //! #8745: a place on another thing that the act leaves out. The collage paper's `mount` (its entry from
 //! `content/kinds`) and a made-up sorting table's `sort` both put a held thing into a free place of another thing, and
-//! their selects say which; named by the caller the act was always done, left out it was refused `arg-missing`. The
-//! world now gives the first free place, in the select's own order.
+//! their selects say which. Named by the caller it was refused `slot-unknown` wherever the world pins the kind by
+//! another hash than its entry loads under, and left out `arg-missing`. Named it is now taken, and left out the world
+//! gives the first free place, in the select's own order.
 use super::*;
 
 const BOARD: &str = "eden:collage_board";
@@ -9,9 +10,12 @@ const PAPER: &str = "eden:collage_paper";
 const PEGS: &str = "test:pegs";
 const SORTER: &str = "test:sorter";
 const TAG: &str = "test:tag";
+/// A closed container, whose one shelf nobody but its owner sees, and nobody owns.
+const LOCKER: &str = "test:locker";
 
-/// The made-up rail of two hooks, the table beside it that sorts a held tag onto a hook, and the tag.
-fn made_up() -> [(&'static str, Json); 3] {
+/// The made-up rail of two hooks with a body's place beside them, the table near it that sorts a held tag onto a hook
+/// or onto a locker's shelf, the tag and the locker.
+fn made_up() -> [(&'static str, Json); 4] {
     let select = r#""select": { "of": "free_slots", "kind": "test:pegs", "in": "parent", "anchor": "me",
         "order": "nearest", "rank": 1 }"#;
     let sort = |take: &str| {
@@ -27,20 +31,43 @@ fn made_up() -> [(&'static str, Json); 3] {
     };
     let sorter = format!(
         r#"{{ "format": "souls-entry/1", "kind": "test:sorter", "owner": "thing",
-      "forms": {{ "sort": {}, "sort_second": {}, "sort_unsaid": {} }} }}"#,
+      "forms": {{ "sort": {}, "sort_second": {}, "sort_unsaid": {}, "sort_away": {} }} }}"#,
         sort(&format!(r#""type": "slot", {select}"#)),
         sort(&format!(r#""type": "slot", "of": ["hook_2"], {select}"#)),
         sort(r#""type": "slot""#),
+        sort(
+            r#""type": "slot", "select": { "of": "free_slots", "kind": "test:locker", "in": "here", "anchor": "me",
+        "order": "nearest", "rank": 1 }"#
+        ),
     );
     [
         (
             PEGS,
             parse(
                 r#"{ "format": "souls-entry/1", "kind": "test:pegs", "owner": "thing",
-      "points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
+      "points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 },
+        "by": { "role": "stand", "at_mm": [1500, 0, 600] } },
       "slots": { "hook_1": { "admits": "thing", "most": 1, "at_mm": [-300, 1200, 0], "stand": "front" },
-        "hook_2": { "admits": "thing", "most": 1, "at_mm": [300, 1200, 0], "stand": "front" } },
-      "geometry": { "bounds_mm": [1000, 1400, 100] } }"#,
+        "hook_2": { "admits": "thing", "most": 1, "at_mm": [300, 1200, 0], "stand": "front" },
+        "nook": { "admits": "body", "most": 1, "at_mm": [1500, 0, 0], "stand": "by" } },
+      "geometry": { "bounds_mm": [1000, 1400, 100] },
+      "forms": { "lean": { "who": "anyone", "starts": "act",
+        "takes": { "place": { "type": "slot",
+          "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
+        "needs": [{ "need": "slot_free", "slot": { "arg": "place" } }],
+        "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
+        "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "leaned" }] } } }"#,
+            )
+            .unwrap(),
+        ),
+        (
+            LOCKER,
+            parse(
+                r#"{ "format": "souls-entry/1", "kind": "test:locker", "owner": "thing",
+      "points": { "front": { "role": "stand", "at_mm": [0, 0, 900], "yaw_mdeg": 180000 } },
+      "slots": { "shelf": { "admits": "thing", "most": 1, "at_mm": [0, 1000, 0], "stand": "front" } },
+      "closed": { "audience": { "rule": "owner" }, "fields": [] },
+      "geometry": { "bounds_mm": [1600, 1800, 1000] } }"#,
             )
             .unwrap(),
         ),
@@ -112,7 +139,22 @@ fn stands() -> [Vec3; 2] {
 fn walkers() -> Result<Bodies, replica::effects::Refusal> {
     let (town, ground) = town();
     let [a, b] = stands();
-    bodies_on(town, ground, [(ground, a), (ground, b)])
+    let mut all = bodies_on(town, ground, [(ground, a), (ground, b)])?;
+    // The hooks' third place, a body's, as a served world registers it.
+    all.add_place(sim::slots::PlaceAt {
+        thing: pegs(),
+        place: replica::moves::Place {
+            slot: 3,
+            height: 0,
+            stand: [0, 600_000],
+        },
+        point: spot(1_500_000, 5_000_000),
+        facing: Quat::IDENTITY,
+        floor: ground,
+        more: Vec::new(),
+        turns: Vec::new(),
+    })?;
+    Ok(all)
 }
 
 /// What fills a place at the start: `thing` of `kind` in slot `slot` of `on`.
@@ -336,6 +378,19 @@ fn i8745_a_place_on_another_thing_named_by_the_caller_is_taken() {
     .expect("sorted onto the named hook");
     assert_eq!(parent(&w.now(), tags()[0]), (Some(pegs()), Some(2)));
     w.run.stop();
+
+    // A rack of its own kind that borrows the board's entry by its map row (field 27): the entry's places are its own.
+    let lent = borrowing(
+        create(id(140), RACK, ground(), spot(0, -4_000_000)),
+        BOARD,
+        &[],
+    );
+    let mut w = Laid::from(laid_out(false, &[], vec![lent]), Mem::with(Vec::new()));
+    let args = place("patch", id(140), 1);
+    take_then(&mut w, w1(), papers()[0], "eden:mount", papers()[0], args)
+        .expect("mounted on the borrowed entry's patch");
+    assert_eq!(parent(&w.now(), papers()[0]), (Some(id(140)), Some(1)));
+    w.run.stop();
 }
 
 /// The collage paper mounted from its own offer: on the nearer board, on the free patch nearest the Soul.
@@ -497,4 +552,89 @@ fn i8745_two_souls_given_one_place_at_once_never_share_it_and_a_replay_is_the_sa
         hash
     };
     assert_eq!(once(), once(), "the same acts choose the same places");
+}
+
+/// A board in a closed locker nobody has opened to the Soul is never given, named or counted: the next board is, and
+/// with that one full the words are those of a world with no such board. Named by the caller it is no place at all, and
+/// the locker's own shelf is never given either.
+#[test]
+fn i8745_a_place_in_a_closed_locker_is_never_given_or_told() {
+    let full: Vec<_> = (1..=6)
+        .map(|s| (id(140 + s), PAPER, far_board(), s))
+        .collect();
+    let locked = || {
+        vec![
+            create(id(150), LOCKER, ground(), spot(0, 1_000_000)),
+            inside(id(151), BOARD, id(150), 1),
+        ]
+    };
+    // The near board full too, so only the locked one has a place free.
+    let near: Vec<_> = (1..=6).map(|s| (id(130 + s), PAPER, board(), s)).collect();
+    let all: Vec<_> = near.iter().chain(&full).copied().collect();
+    let ask = |full: &[(Id, &str, Id, u64)], more, verb: &str, thing: Id, on: Id, args| {
+        let mut w = Laid::from(laid_out(false, full, more), Mem::with(Vec::new()));
+        let got = take_then(&mut w, w1(), thing, verb, on, args);
+        let at = parent(&w.now(), thing);
+        w.run.stop();
+        (got, at)
+    };
+    let paper = papers()[0];
+    let (got, at) = ask(&near, locked(), "eden:mount", paper, paper, none());
+    got.expect("mounted");
+    assert_eq!(at.0, Some(far_board()), "never the locked board");
+
+    let (with, at) = ask(&all, locked(), "eden:mount", paper, paper, none());
+    let (without, _) = ask(&all, Vec::new(), "eden:mount", paper, paper, none());
+    assert_eq!(
+        with, without,
+        "the locked board changes nothing that is said"
+    );
+    assert_eq!(
+        with.expect_err("none free").0,
+        "thing.none-selected",
+        "none is free"
+    );
+    assert_eq!(at.0, Some(w1()), "still in the hand");
+
+    let named = place("patch", id(151), 5);
+    let (got, _) = ask(&[], locked(), "eden:mount", paper, paper, named);
+    assert_eq!(
+        got,
+        Err(("slot-unknown".to_owned(), "patch: slot 5".to_owned()))
+    );
+
+    let empty = vec![create(id(150), LOCKER, ground(), spot(0, 1_000_000))];
+    let (got, _) = ask(&[], empty, "test:sort_away", tags()[0], sorter(), none());
+    assert_eq!(got.expect_err("no shelf is given").0, "thing.none-selected");
+}
+
+/// A board in another Soul's hand offers no place until it is set down: the next board is given.
+#[test]
+fn i8745_a_carried_board_is_passed_over() {
+    let held = inside(id(152), BOARD, w2(), 1);
+    let near: Vec<_> = (1..=6).map(|s| (id(130 + s), PAPER, board(), s)).collect();
+    let mut w = Laid::from(laid_out(false, &near, vec![held]), Mem::with(Vec::new()));
+    take_then(&mut w, w1(), papers()[0], "eden:mount", papers()[0], none()).expect("mounted");
+    assert_eq!(parent(&w.now(), papers()[0]).0, Some(far_board()));
+    w.run.stop();
+}
+
+/// #8725: hooks with a body in the place beside them are in use, so nobody takes them away; a tag put on a hook moves
+/// nothing from under that body, so it goes on as before, left out or named, and never into the body's place.
+#[test]
+fn i8745_a_thing_somebody_uses_still_takes_what_is_put_on_it() {
+    for args in [none(), place("hook", pegs(), 1)] {
+        let mut w = Laid::new(false, &[]);
+        w.one(1, 400, w2(), "test:lean", pegs(), none())
+            .expect("the second Soul has the place beside the hooks");
+        assert_eq!(parent(&w.now(), w2()), (Some(pegs()), Some(3)));
+        w.one(401, 600, w1(), "test:take", tags()[0], none())
+            .expect("taken in the hand");
+        let got = w.one(601, 1_200, w1(), "test:sort", sorter(), args);
+        println!("#8745 in use: {got:?}");
+        got.expect("sorted");
+        assert_eq!(parent(&w.now(), tags()[0]), (Some(pegs()), Some(1)));
+        assert_eq!(parent(&w.now(), w2()), (Some(pegs()), Some(3)));
+        w.run.stop();
+    }
 }
