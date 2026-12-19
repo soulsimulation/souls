@@ -3546,6 +3546,51 @@ fn i8744_a_thing_too_far_to_put_names_a_stand_point_only_when_there_is_one() {
     }
 }
 
+/// #8799: where a put's walk ends, by how far its thing is from the walk's point: as any walk while the thing is in reach from
+/// every place such a walk may end, 300 mm round the point; past that on the point, or as little nearer the thing as keeps it
+/// in reach wherever the walk onto it ends, never more than those 300 mm. A body that stands that near already stays when it
+/// reaches from there. Both sides of each edge, in µm.
+#[test]
+fn i8799_a_puts_walk_ends_where_its_thing_is_in_reach() {
+    let bike = content_entry("vehicles/bicycle");
+    let reach = 2_400_000;
+    let stand = Vec3::new(0, 0, 0);
+    let at = |x| Vec3::new(x, 0, 0);
+    let put = |thing: i64, here| put_reach(&bike, stand, at(thing), here, 0);
+    for (here, usual, why) in [
+        (None, reach - 300_000, "in a slot, or not known"),
+        (Some(at(-5_000_000)), reach - 300_000, "walks to it"),
+        (Some(at(5_000_000)), reach - 300_000, "walks to it"),
+        (Some(at(-300_001)), reach - 300_000, "just too far to stay"),
+        (Some(at(-300_000)), reach - 300_000, "at its furthest"),
+        (Some(at(-250_000)), reach - 250_000, "behind it"),
+        (Some(stand), reach, "on it"),
+        (
+            Some(Vec3::new(0, 2_800_000, 0)),
+            reach - 300_000,
+            "on the floor above",
+        ),
+    ] {
+        assert_eq!(put(usual, here), PutReach::Usual, "{why}");
+        assert!(matches!(put(usual + 1, here), PutReach::At(_)), "{why}");
+        for (off, ends) in [
+            (reach - 55_000, 0),
+            (reach, 55_000),
+            (reach + 245_000, 300_000),
+            (reach + 300_000, 300_000),
+        ] {
+            if off > usual {
+                assert_eq!(put(off, here), PutReach::At(at(ends)), "{why}: {off}");
+            }
+        }
+        assert_eq!(
+            put(reach + 300_001, here),
+            PutReach::Not(i128::from(reach + 300_001), i128::from(reach)),
+            "{why}"
+        );
+    }
+}
+
 /// #7417: a Soul seated by a form whose links run from its Soul (`"from": "soul"`), here the story circle's member
 /// and teller, gets up by another act: the tie's links are the ones from its body or from its Soul, so both are taken
 /// down in the tick it leaves, and its sit there again is a fresh Soul's. Before, only links at the body were read,

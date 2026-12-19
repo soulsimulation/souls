@@ -24,7 +24,7 @@
 //! - **Take and put** are B4's transfer ([`crate::slots::transfer`], called, not edited): T1's leave and arrive under
 //!   one transfer id, into a free hand of the body or a slot of the node. A put moves a thing the body holds, or one
 //!   standing loose on what the body stands on (wheeled or pushed in, C12) within the form's reach of where the body
-//!   stands at the put (#7235: the world's [`crate::host::Geometry::within_reach`]; `not-held` beyond it).
+//!   stands at the put (#7235: the world's [`crate::host::Geometry::reach_gap`]; `out-of-reach` beyond it, #8799).
 //! - **Make** creates a thing of a kind into a free hand of the body or a slot of the node, written by its parent's
 //!   entry; a place that is not free is refused (`hands-full`, `slot-occupied`). It writes nothing about how long the
 //!   thing lasts: that is its kind's data (F10). The fields its `create` sets (#4104) are read against the made kind's
@@ -490,9 +490,9 @@ pub(crate) struct Cx<'a> {
     pub stocks: &'a super::Stocks,
     /// Every kind's timed fields' defaults (#6371): a made thing has each set at the make.
     pub timed: &'a crate::timed::Defaults,
-    /// Whether the body, where it stands now, is within a form's reach of a thing (the world's geometry,
-    /// [`crate::host::Geometry::within_reach`]); `None` where it is not measured.
-    pub within_reach: &'a dyn Fn(Id) -> Option<bool>,
+    /// Whether a thing is within a form's reach of where the body stands now (the world's geometry,
+    /// [`crate::host::Geometry::reach_gap`]), or the words of why not; `None` where it is not measured.
+    pub within_reach: &'a dyn Fn(Id) -> Option<Result<(), String>>,
     /// Whether the world holds slot `slot` of a thing as a seat (#7898: a body's place, [`crate::slots::Slots`]): no
     /// thing is put or made into one.
     pub body_place: &'a dyn Fn(Id, u64) -> bool,
@@ -1247,15 +1247,8 @@ impl Cx<'_> {
                 match self.view.at(thing) {
                     Some(f) if f.node == self.body => {}
                     Some(f) if loose(f) => {
-                        if (self.within_reach)(thing) == Some(false) {
-                            return refuse(
-                                "not-held",
-                                format!(
-                                    "{} is not within reach of {}",
-                                    show(thing),
-                                    show(self.body)
-                                ),
-                            );
+                        if let Some(Err(words)) = (self.within_reach)(thing) {
+                            return refuse("out-of-reach", words);
                         }
                     }
                     _ => {

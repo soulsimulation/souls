@@ -213,8 +213,9 @@ struct Near {
 }
 
 impl Geometry for Near {
-    fn within_reach(&self, _: Id, node: Id) -> Option<bool> {
-        self.beyond.map(|far| far != node)
+    fn reach_gap(&self, _: Id, node: Id) -> Option<(i64, i64)> {
+        self.beyond
+            .map(|far| (if far == node { 1_500_001 } else { 1_500_000 }, 1_500_000))
     }
     fn ask(&self, _: Id, q: &Ask) -> Option<Answer> {
         match q {
@@ -2369,7 +2370,7 @@ fn a_transfer_lands_in_a_timed_field_in_a_finer_unit() {
 }
 
 /// #7235: a put of a thing the body does not hold takes one standing loose on the body's ground only within the form's
-/// reach of where the body stands at the put. One out of reach (on the same ground, but far) is refused `not-held` by
+/// reach of where the body stands at the put. One out of reach (on the same ground, but far) is refused `out-of-reach` by
 /// name and stays where it stands, never put in from afar; one within reach is put.
 #[test]
 fn i7235_a_loose_thing_is_put_only_from_within_reach() {
@@ -2411,7 +2412,7 @@ fn i7235_a_loose_thing_is_put_only_from_within_reach() {
         "#7235 put of a loose thing out of reach: {how}; it stands at {:?}",
         at(&b, far)
     );
-    assert_eq!(how, "not-held");
+    assert_eq!(how, "out-of-reach");
     assert_eq!(at(&b, far), (Some(id(1)), None), "not moved from afar");
     let how = put(&mut b, near, 2);
     println!(

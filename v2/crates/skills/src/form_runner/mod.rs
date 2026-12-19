@@ -2266,6 +2266,9 @@ pub struct Limits {
     /// The walk's free speed, µm a second, and the world's tick, µs (N7's walk needs both).
     pub speed: i64,
     pub tick: Micros,
+    /// Whether the run's walk right before a hand step ends on its point ([`crate::route::AT_SPOT`]), as one before a move
+    /// does (#8799): the world asks it when a hand reaches from there and might not from a walk's usual end.
+    pub on_spot: bool,
 }
 
 impl Default for Limits {
@@ -2275,8 +2278,29 @@ impl Default for Limits {
             step_move: 10_000_000,
             speed: 1_400_000,
             tick: 50_000,
+            on_spot: false,
         }
     }
+}
+
+/// Why a hand does not get to `thing` from where the body stands (#8799): how far it is and the reach, µm. For a `put`
+/// also the step that works from where the body is: as much nearer as it is too far, and the
+/// [`crate::route::AT_SPOT`] by which the next walk may end elsewhere. For a take there is none to name: bringing the
+/// thing nearer is the act refused, and the body had walked as near as it could.
+pub fn out_of_hand(thing: Id, (gap, reach): (i64, i64), put: bool) -> String {
+    let next = put.then(|| {
+        format!(
+            "; next: bring it at least {} mm nearer to the body, then ask again",
+            (gap - reach + crate::route::AT_SPOT + 999) / 1_000
+        )
+    });
+    format!(
+        "{} mm to {} from where the body stands, reach {} mm{}",
+        (gap + 999) / 1_000,
+        replica::world_model::show(thing),
+        reach / 1_000,
+        next.unwrap_or_default()
+    )
 }
 
 /// Why the world wakes a runner.
@@ -2374,6 +2398,8 @@ pub struct Runner {
     places: Option<Vec<replica::host::Made>>,
     /// The world's refusal the run ended by and its words, when its plan said why (#7192, [`Runner::words`]).
     words: Option<(Name, String)>,
+    /// Its hand step puts something and takes nothing ([`Runner::puts`]).
+    puts: bool,
 }
 
 impl Runner {
@@ -2437,7 +2463,15 @@ impl Runner {
             rising_out: false,
             makes: Vec::new(),
             places: None,
+            puts: false,
         }
+    }
+
+    /// Reads from the form's effects whether its hand step is a put alone, for the words of one out of reach (#8799).
+    pub fn puts(&mut self, effects: &[Effect]) {
+        let any = |f: fn(&Effect) -> bool| effects.iter().any(f);
+        self.puts =
+            any(|e| matches!(e, Effect::Put { .. })) && !any(|e| matches!(e, Effect::Take { .. }));
     }
 
     /// The kinds the form makes `here`, in its effects' order (#6520). With any, the effect's instant is when the
@@ -2667,10 +2701,11 @@ impl Runner {
                 // A walk right before a move ends on the point the move is reached from, as a walk to a granted
                 // standing spot does (0.135 E20): AT_GOAL short of it, the move's point can be out of its reach.
                 // An approach to a hand step's thing ends on its place too, so the body is within the world's reach
-                // ([`HAND_REACH`]); a form's own walk before a bare hand step arrives as it did.
+                // ([`HAND_REACH`]); a form's own walk before a bare hand step arrives as it did, but where the world
+                // asks it to end on its point ([`Limits::on_spot`], #8799).
                 let next = self.steps.get(self.at + 1);
                 if matches!(next, Some(Step::Move { .. }))
-                    || approach && matches!(next, Some(Step::Hand))
+                    || (approach || self.limits.on_spot) && matches!(next, Some(Step::Hand))
                 {
                     walk.arrive = crate::route::AT_SPOT;
                 }
@@ -2717,7 +2752,14 @@ impl Runner {
             // that found no way, a walk that stopped short, a thing moved meanwhile. Nothing is taken from afar.
             Step::Hand => {
                 if host.within_reach(self.node) == Some(false) {
-                    return self.end(host, name("out-of-reach"));
+                    let how = name("out-of-reach");
+                    return match host.reach_told(self.node) {
+                        Some(gap) => {
+                            let words = out_of_hand(self.node, gap, self.puts);
+                            self.end_saying(host, how, words)
+                        }
+                        None => self.end(host, how),
+                    };
                 }
                 if self.hand == Some(self.at) {
                     self.effect_now();

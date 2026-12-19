@@ -34,11 +34,15 @@ fn made_up() -> [(&'static str, Json); 6] {
     };
     let sorter = format!(
         r#"{{ "format": "souls-entry/1", "kind": "test:sorter", "owner": "thing",
-      "forms": {{ "sort": {}, "sort_unsaid": {}, "sort_away": {} }} }}"#,
+      "forms": {{ "sort": {}, "sort_unsaid": {}, "sort_away": {}, "sort_tray": {} }} }}"#,
         sort(&format!(r#""type": "slot", {select}"#)),
         sort(r#""type": "slot""#),
         sort(
             r#""type": "slot", "select": { "of": "free_slots", "kind": "test:locker", "in": "here", "anchor": "me",
+        "order": "nearest", "rank": 1 }"#
+        ),
+        sort(
+            r#""type": "slot", "select": { "of": "free_slots", "kind": "test:tray", "in": "here", "anchor": "me",
         "order": "nearest", "rank": 1 }"#
         ),
     );
@@ -47,6 +51,15 @@ fn made_up() -> [(&'static str, Json); 6] {
         r#""type": "slot", "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest",
         "rank": 1 }"#,
     );
+    // The same with no hand needed: a tag on the ground is moved into its place, as a bicycle is wheeled into a rack.
+    let tuck = r#"{ "who": "anyone", "starts": "act",
+      "takes": { "item": { "type": "thing", "select": { "of": "things", "kind": "test:tag", "in": "here",
+          "anchor": "me", "order": "nearest", "rank": 1 } },
+        "hook": { "type": "slot", "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest",
+          "rank": 1 } } },
+      "needs": [{ "need": "slot_free", "slot": { "arg": "hook" } }],
+      "steps": [{ "step": "walk_to", "point": { "arg": "hook" } }, { "step": "put", "slot": { "arg": "hook" } }],
+      "effects": [{ "change": "reparent", "what": { "arg": "item" }, "into": { "arg": "hook" }, "event": "tucked" }] }"#;
     let front = r#""points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
       "geometry": { "bounds_mm": [1000, 900, 400] }"#;
     let rail = format!(
@@ -59,7 +72,7 @@ fn made_up() -> [(&'static str, Json); 6] {
       "slots": {{ "cups": {{ "admits": "thing", "kinds": ["test:cup"], "most": 1, "at_mm": [300, 800, 0],
           "stand": "front" }},
         "tags": {{ "admits": "thing", "kinds": ["test:tag"], "most": 1, "at_mm": [-300, 800, 0],
-          "stand": "front" }} }}, "forms": {{ "stow": {stow} }} }}"#
+          "stand": "front" }} }}, "forms": {{ "stow": {stow}, "tuck": {tuck} }} }}"#
     );
     [
         (
@@ -108,7 +121,13 @@ fn made_up() -> [(&'static str, Json); 6] {
             "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } } },
           "needs": [{ "need": "held_by_actor" }],
           "steps": [{ "step": "walk_to", "point": { "arg": "hook" } }, { "step": "put", "slot": { "arg": "hook" } }],
-          "effects": [{ "change": "reparent", "what": "this", "into": { "arg": "hook" }, "event": "sorted" }] } },
+          "effects": [{ "change": "reparent", "what": "this", "into": { "arg": "hook" }, "event": "sorted" }] },
+        "slide": { "who": "anyone", "starts": "act",
+          "takes": { "hook": { "type": "slot", "select": { "of": "free_slots", "kind": "test:tray", "in": "here",
+            "anchor": "me", "order": "nearest", "rank": 1 } } },
+          "needs": [],
+          "steps": [{ "step": "walk_to", "point": { "arg": "hook" } }, { "step": "put", "slot": { "arg": "hook" } }],
+          "effects": [{ "change": "reparent", "what": "this", "into": { "arg": "hook" }, "event": "slid" }] } },
       "motion": { "how": "one_hand" }, "loose": { "ever": true } }"#,
             )
             .unwrap(),
@@ -165,8 +184,7 @@ fn stands() -> [Vec3; 2] {
     [spot(-100_000, 2_200_000), spot(900_000, 2_200_000)]
 }
 
-fn walkers() -> Result<Bodies, replica::effects::Refusal> {
-    let (town, ground) = town();
+fn walkers((town, ground): (Town, Id)) -> Result<Bodies, replica::effects::Refusal> {
     let [a, b] = stands();
     let mut all = bodies_on(town, ground, [(ground, a), (ground, b)])?;
     // The hooks' third place, a body's, as a served world registers it.
@@ -249,9 +267,13 @@ impl Laid {
     }
 
     fn from(made: Replica, store: Mem) -> Laid {
+        Laid::in_town(made, store, town)
+    }
+
+    fn in_town(made: Replica, store: Mem, town: fn() -> (Town, Id)) -> Laid {
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.lockstep = true;
-        cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| walkers()));
+        cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| walkers(town())));
         cfg.engine = Some((tree_rules(), Vec::new()));
         let rules = Rules {
             kinds: with_these().into(),
@@ -783,5 +805,277 @@ fn i8745_a_place_that_does_not_take_the_thing_is_passed_over() {
         let read = state_hash(again.now().tree()).expect("a hash");
         again.run.stop();
         assert_eq!(hash, read, "{n}: the log reads back to the same world");
+    }
+}
+
+/// #8799: a put whose act's own thing the Soul does not carry, into a place on another thing: the table that sorts a held
+/// tag onto a tray, and a tag on the ground slid onto one. The place counts only when that thing is in reach from its
+/// stand point, less what a walk may end short. With a tray 8 m off alone, the act is refused before anybody walks, with
+/// the distance and the step that works, and so with one 4.5 m off, no spot beside it being near enough; with a second in
+/// reach, that one is given though the first is nearer to the Soul. Each log reads back to the same world.
+#[test]
+fn i8799_a_place_the_put_cannot_reach_from_is_passed_over_before_the_walk() {
+    use replica::hash::state_hash;
+    let (a, b) = (id(160), id(161));
+    let tray = |who, x, z| create(who, TRAY, ground(), spot(x, z));
+    let tag = tags()[0];
+    // Each: the act, what it is asked of, whether the tag is taken in the hand first, the thing's half size and the trays;
+    // then the tray given, or how far off it is.
+    type Case = (
+        &'static str,
+        Id,
+        bool,
+        i64,
+        Vec<(Id, Change)>,
+        Result<Id, i64>,
+    );
+    let cases: [Case; 5] = [
+        // The table at (0, 3.2) m, a tray's stand point 0.7 m north of it, so 8 m from the table.
+        (
+            "sort_tray",
+            sorter(),
+            true,
+            0,
+            vec![tray(a, 0, 10_500_000)],
+            Err(8_000),
+        ),
+        // The nearer to the Soul, its stand point 1.56 m from the table, out of the reach; then one 1.08 m off.
+        (
+            "sort_tray",
+            sorter(),
+            true,
+            0,
+            vec![tray(a, -1_200_000, 1_500_000), tray(b, 600_000, 3_400_000)],
+            Ok(b),
+        ),
+        (
+            "sort_tray",
+            sorter(),
+            true,
+            0,
+            vec![tray(a, 0, 7_000_000)],
+            Err(4_500),
+        ),
+        // The tag on the ground at (-0.4, 2.2) m.
+        (
+            "slide",
+            tag,
+            false,
+            50,
+            vec![tray(a, -400_000, 9_500_000)],
+            Err(8_000),
+        ),
+        (
+            "slide",
+            tag,
+            false,
+            50,
+            vec![tray(a, -400_000, 9_500_000), tray(b, -400_000, 2_400_000)],
+            Ok(b),
+        ),
+    ];
+    for (n, (form, on, held, half, trays, then)) in cases.into_iter().enumerate() {
+        let made = laid_out(false, &[], trays);
+        let mut w = Laid::from(made, Mem::with(Vec::new()));
+        let verb = format!("test:{form}");
+        let got = if held {
+            take_then(&mut w, w1(), tag, &verb, on, none())
+        } else {
+            let got = w.one(1, 600, w1(), &verb, on, none());
+            println!("#8799 {verb}: {got:?}");
+            got
+        };
+        let r = w.now();
+        let at = parent(&r, tag);
+        let t = r.tree();
+        let stood = t
+            .node(t.handle(w1()).unwrap())
+            .unwrap()
+            .place()
+            .expect("where the Soul stands")
+            .position;
+        match then {
+            Ok(to) => {
+                got.unwrap_or_else(|e| panic!("{n}: {e:?}"));
+                assert_eq!(at, (Some(to), Some(2)), "{n}");
+            }
+            Err(gap) => {
+                let show = replica::world_model::show;
+                let reach = 1_500 + half;
+                assert_eq!(
+                    got,
+                    Err((
+                        "out-of-reach".to_owned(),
+                        format!(
+                            "hook: {gap} mm to {} from where a body puts things on {}, reach {reach} mm; \
+                             next: bring the two nearer, until that is {reach} mm or less, then ask again",
+                            show(on),
+                            show(a)
+                        )
+                    )),
+                    "{n}"
+                );
+                let held_by = if held { w1() } else { ground() };
+                assert_eq!(at.0, Some(held_by), "{n}: the tag stays");
+                assert_eq!(stood, stands()[0], "{n}: nobody walked");
+            }
+        }
+        let hash = state_hash(t).expect("a hash");
+        let Laid { run, made, .. } = w;
+        let store = run.store.clone();
+        run.stop();
+        let again = Laid::from(made, store);
+        let read = state_hash(again.now().tree()).expect("a hash");
+        again.run.stop();
+        assert_eq!(hash, read, "{n}: the log reads back to the same world");
+    }
+}
+
+/// #8799, a measurement run by hand: what an ask costs the world in a hall of 1,029 trays, two places each, all within 20 m
+/// of the Soul and none near enough to the table that sorts onto them, so every place is read in both looks.
+/// Against an ask refused before any place is read, in the same world.
+#[test]
+#[ignore = "a measurement, run by hand with nothing else running"]
+#[allow(clippy::disallowed_methods)] // It measures real time, which no rule of the world reads.
+fn i8799_what_a_hall_full_of_places_costs_one_ask() {
+    let trays: Vec<_> = (0..49)
+        .flat_map(|x| (0..21).map(move |z| (x, z)))
+        .zip(1_000..)
+        .map(|((x, z), n)| {
+            let at = spot(-12_000_000 + x * 500_000, 7_000_000 + z * 500_000);
+            create(id(n), TRAY, ground(), at)
+        })
+        .collect();
+    let made = laid_out(false, &[(id(130), TAG, w1(), 1)], trays);
+    let mut w = Laid::from(made, Mem::with(Vec::new()));
+    let mut tick = 1;
+    let mut least = |form: &str, name: &str| {
+        (0..7)
+            .map(|_| {
+                let began = std::time::Instant::now();
+                let got = w.one(tick, tick + 40, w1(), form, sorter(), none());
+                let took = began.elapsed();
+                tick += 41;
+                assert_eq!(got.expect_err("refused").0, name, "{form}");
+                took
+            })
+            .min()
+            .unwrap()
+    };
+    let (bare, hall) = (
+        least("test:sort_unsaid", "arg-missing"),
+        least("test:sort_tray", "out-of-reach"),
+    );
+    println!("#8799 a hall of 1,029 trays: {hall:?}; an ask that reads none: {bare:?}");
+    w.run.stop();
+}
+
+/// #8799, what the start does not know: a tray whose outline is 2.5 m from the table that sorts onto it. No spot by it
+/// reaches the table, but a walk may end 1.3 m from an outline it cannot come nearer to, so the act is begun. The put
+/// refuses it with how far the table is from where the Soul stands and what to do, and the tag stays in the hand.
+#[test]
+fn i8799_a_put_begun_beside_another_thing_and_out_of_reach_says_how_far() {
+    let tray = create(id(160), TRAY, ground(), spot(0, 5_900_000));
+    let mut w = Laid::from(laid_out(false, &[], vec![tray]), Mem::with(Vec::new()));
+    let tag = tags()[0];
+    let got = take_then(&mut w, w1(), tag, "test:sort_tray", sorter(), none());
+    println!("#8799 begun beside and out of reach: {got:?}");
+    let (name, words) = got.expect_err("refused");
+    assert_eq!(name, "out-of-reach");
+    let shown = replica::world_model::show(sorter());
+    let said = format!(" mm to {shown} from where the body stands, reach 1500 mm; next: bring it");
+    assert!(words.contains(&said), "{words}");
+    let r = w.now();
+    assert_eq!(parent(&r, tag).0, Some(w1()), "the tag stays in the hand");
+    w.run.stop();
+}
+
+/// #8799: a thing in a closed locker nobody owns, with no way to stand near it, is refused `out-of-reach` and no word of
+/// how far it is: from a few places that would tell where it is. The same thing in the open there is told, with no next
+/// step, since bringing it nearer is what was refused.
+#[test]
+fn i8799_a_take_out_of_reach_never_tells_how_far_a_hidden_thing_is() {
+    let tag = id(153);
+    let take = |more: Vec<(Id, Change)>| {
+        let made = laid_out(false, &[], more);
+        // A block 5 m wide and deep round the place, 8 m from the walkers: nowhere within reach of it to stand.
+        let mut w = Laid::in_town(made, Mem::with(Vec::new()), || {
+            put_reach::walled(-6_000, [2_500, 2_500])
+        });
+        let got = w.one(1, 1_200, w1(), "test:take", tag, none());
+        let at = parent(&w.now(), tag).0;
+        w.run.stop();
+        println!("#8799 a take with no way near: {got:?}");
+        (got.expect_err("out of reach"), at)
+    };
+    let shut = spot(0, -6_000_000);
+    let ((name, words), at) = take(vec![
+        create(id(150), LOCKER, ground(), shut),
+        inside(tag, TAG, id(150), 1),
+    ]);
+    assert_eq!((name.as_str(), words.as_str()), ("out-of-reach", ""));
+    assert_eq!(at, Some(id(150)), "it stays in the locker");
+    let ((name, words), _) = take(vec![create(tag, TAG, ground(), shut)]);
+    assert_eq!(name, "out-of-reach");
+    let shown = replica::world_model::show(tag);
+    let said = format!(" mm to {shown} from where the body stands, reach ");
+    assert!(words.contains(&said) && !words.contains("next:"), "{words}");
+}
+
+/// The answer of `verb` on a tray 3 m north of the nearer board, in a closed locker nobody owns when `shut`, with a loose
+/// tag `off` µm east of the tray's stand point, `named` by the caller or left out.
+fn put_in_tray(shut: bool, verb: &str, off: i64, named: bool) -> Result<(), (String, String)> {
+    let (tray, tag, at) = (id(160), id(153), spot(0, -3_000_000));
+    let mut more = vec![create(tag, TAG, ground(), spot(off, -2_300_000))];
+    if shut {
+        more.push(create(id(150), LOCKER, ground(), at));
+        more.push(inside(tray, TRAY, id(150), 1));
+    } else {
+        more.push(create(tray, TRAY, ground(), at));
+    }
+    let item = BTreeMap::from([(
+        1,
+        Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"item".to_vec()),
+            tag.to_value(),
+        ])]),
+    )]);
+    let mut w = Laid::from(laid_out(false, &[], more), Mem::with(Vec::new()));
+    let got = w.one(1, 800, w1(), verb, tray, if named { item } else { none() });
+    w.run.stop();
+    println!("#8799 {verb}, shut {shut}, {off} µm off, named {named}: {got:?}");
+    got
+}
+
+/// #8799: a put that is out of reach never tells where a place in a closed locker is. One the world chose the thing for
+/// says only which argument; one whose thing the caller names is begun as before and judged from where the Soul stands.
+/// The same tray in the open is told.
+#[test]
+fn i8799_a_put_out_of_reach_never_tells_where_a_hidden_place_is() {
+    let far = |shut, named| {
+        let (name, words) =
+            put_in_tray(shut, "test:tuck", 6_000_000, named).expect_err("out of reach");
+        assert_eq!(name, "out-of-reach", "{words}");
+        words
+    };
+    assert_eq!(far(true, false), "item");
+    let words = far(true, true);
+    assert!(words.contains(" from where the body stands, "), "{words}");
+    let words = far(false, true);
+    assert!(words.contains(" from where it is put, "), "{words}");
+}
+
+/// #8799: an act that needs its thing in the hand (a tray's `stow`, the shape of the pantry's `stock`) is refused the
+/// same, code and words, however near the thing the caller names lies: not in the hand, and to pick it up. So it never
+/// tells how near a hidden tray is either.
+#[test]
+fn i8799_a_thing_named_that_must_be_in_the_hand_is_refused_the_same_near_and_far() {
+    for shut in [true, false] {
+        let all = [500_000, 1_400_000, 1_700_000, 3_000_000, 6_000_000]
+            .map(|off| put_in_tray(shut, "test:stow", off, true).expect_err("not in the hand"));
+        let (name, words) = &all[0];
+        assert_eq!(name, "not_held", "{words}");
+        assert!(words.contains("not in your hand; next: pick_up"), "{words}");
+        assert!(all.iter().all(|a| a == &all[0]), "shut {shut}: {all:?}");
     }
 }
