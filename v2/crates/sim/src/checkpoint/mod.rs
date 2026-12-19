@@ -644,9 +644,24 @@ fn io(path: &Path, e: std::io::Error) -> Refusal {
 }
 
 /// The writer thread: each checkpoint becomes one file, written whole or not at all (rules 3, 4 and 6).
+/// #8770 diagnostic, not to land.
+pub fn diag(what: std::fmt::Arguments<'_>) {
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_micros();
+    eprintln!("D8770 {t} {what}");
+}
+
 fn write_loop(dir: &Path, rx: Receiver<Job>, mut blobs: Blobs, shared: &Shared) {
     while let Ok(job) = rx.recv() {
+        let rec = job.root.record;
+        {
+            let s = shared.stats();
+            diag(format_args!("write-begin {rec} queued {}", s.taken - s.written));
+        }
         let out = write_one(dir, job, &mut blobs);
+        diag(format_args!("write-end {rec}"));
         let mut s = shared.stats();
         match out {
             Ok((bytes, syncs)) => {
@@ -739,7 +754,9 @@ fn write_one(dir: &Path, job: Job, blobs: &mut Blobs) -> R<(u64, u64)> {
     let (tmp, path) = (dir.join(format!("{name}.tmp")), dir.join(&name));
     let mut f = File::create(&tmp).map_err(|e| io(&tmp, e))?;
     f.write_all(&bytes).map_err(|e| io(&tmp, e))?;
+    diag(format_args!("file-written {} bytes {}", r.record, bytes.len()));
     f.sync_data().map_err(|e| io(&tmp, e))?;
+    diag(format_args!("file-synced {}", r.record));
     fs::rename(&tmp, &path).map_err(|e| io(&path, e))?;
     let sync_dir = || {
         File::open(dir)
@@ -747,6 +764,7 @@ fn write_one(dir: &Path, job: Job, blobs: &mut Blobs) -> R<(u64, u64)> {
             .map_err(|e| io(dir, e))
     };
     sync_dir()?;
+    diag(format_args!("dir-synced {}", r.record));
     // The last two are kept.
     let mut syncs = 2;
     let old: Vec<_> = listed(dir)?.into_iter().skip(2).collect();
