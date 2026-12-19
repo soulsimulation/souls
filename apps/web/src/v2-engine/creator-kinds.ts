@@ -19,9 +19,8 @@ import {entityId} from './entity-id.ts';
 // of a kind the page has no entry for at all (#7242: a content kind newer than the page's build), from its solids.
 import { defSchema, hashOf, coreLibrary, type StoredDef } from '@souls/world-compiler';
 import { KIT_ROLES } from '@souls/generators';
-import { drawnState, inHand, placedOf, thingState, tintState, turnOf, type LayerLike, type WorldDiff } from './world-state.ts';
+import { drawnState, inHand, placedOf, thingState, tintState, turnOf, within, type LayerLike, type WorldDiff } from './world-state.ts';
 import { isFrame, layerDraws } from './layer-draws.ts';
-import { TICK_US } from './takes.ts';
 import { planPlaces } from './plan-entry.ts';
 import { outlineParam, placedDef, shapeOf } from './source/stream-scene.ts';
 import { KIND_COVER } from './source/kind-bounds.ts';
@@ -218,8 +217,6 @@ export class CreatorKinds {
   private sent = new Map<string, string>();
   /** #8364: the things taken out of the layer because they are in a hand: each set down is drawn where it rests at once. */
   private inHands = new Set<string>();
-  /** #8364: the world's time of each thing's newest change of frame (its transfer record), µs, by node id. */
-  private readonly moves = new Map<string, number>();
   /** K5: the things last sent tilted. */
   private readonly tilted = new Set<string>();
   /** V2: the old def each kind's own things have in the layer (its plain name → the def's ref), and the old entities
@@ -350,26 +347,32 @@ export class CreatorKinds {
   watch<W extends { addEventListener(type: 'message', fn: (e: MessageEvent) => void): void }>(w: W): W {
     w.addEventListener('message', (e: MessageEvent) => {
       const m = e.data as Msg;
-      if (m.t === 'part' && 'p' in m) { this.transfers((m.p as { carryChanges?: { at: number; node: string; pose?: unknown }[] }).carryChanges); this.apply(m.p.nodes, m.p.removed); }
+      if (m.t === 'part' && 'p' in m) this.apply(m.p.nodes, m.p.removed.filter((id) => !this.keeps(id)));
       else if (m.t === 'snapshot' && 's' in m) this.apply(m.s.nodes, m.s.removed);
     });
     return w;
   }
 
-  /** #8364: a part's dated changes of frame (its transfer records): a thing handed into or out of a hand is drawn so from
-   *  the tick of its own, not from when the part is read. */
-  transfers(changes: readonly { at: number; node: string; pose?: unknown }[] | undefined): void {
-    for (const c of changes ?? []) if (c.pose) this.moves.set(c.node, c.at);
+  /** #8850: whether a thing that leaves the world still has changes the picture has not reached (take-parts.ts): it stays
+   *  until they and its leaving are drawn (`hand`). */
+  keeps: (id: string) => boolean = () => false;
+
+  /** #8850: these things as the picture has them now, and those gone from the world by now: the diff that puts them, and what
+   *  is in or on them, right in the layer; null when they are. Nothing else is in it. */
+  hand(layer: LayerLike | null | undefined, nodes: NodeLike[], removed: string[]): WorldDiff | null {
+    const ids = new Set([...nodes.map((n) => n.id), ...removed]), only = new Set<string>();
+    for (const id of this.nodes.keys()) if (within(this.nodes, id, ids)) only.add(id);
+    this.apply(nodes, removed);
+    return this.next(layer, 0, undefined, only);
   }
 
   /** The things of a creator's kind the layer does not draw as v2 has them yet, as one diff after sequence `after` (the
-   *  layer's, or a diff already made this turn); null when there is nothing to send or no layer yet. */
-  next(layer: LayerLike | null | undefined, at: number, after?: number): WorldDiff | null {
+   *  layer's, or a diff already made this turn); null when there is nothing to send or no layer yet. `only`: of these nodes. */
+  next(layer: LayerLike | null | undefined, at: number, after?: number, only?: ReadonlySet<string>): WorldDiff | null {
     const m = layer?.model, seq = layer?.seq;
     if (!m || typeof seq !== 'number') return null;
-    const defs: StoredDef[] = [], upserts: unknown[] = [], removes: string[] = [], handed: string[] = [], inHandNow = new Set<string>(), nodeOf = new Map<string, string>();
-    let handTick = 0;
-    const hand = (eid: string) => { handed.push(eid); const at = this.moves.get(nodeOf.get(eid) ?? ''); if (at !== undefined) handTick = Math.max(handTick, Math.ceil(at / TICK_US)); };
+    const defs: StoredDef[] = [], upserts: unknown[] = [], removes: string[] = [], handed: string[] = [], inHandNow = new Set<string>();
+    const hand = (eid: string) => { handed.push(eid); };
     // a def goes with each diff while the layer does not hold it (a resync takes the world's own defs again)
     const held = (m as { defs?: { has(k: string): boolean } }).defs, need = (d: StoredDef) => !held?.has(d.ref) && !defs.includes(d);
     // V2: the old def of each kind the world's own things show (a node's origin is its entity in the layer)
@@ -379,13 +382,13 @@ export class CreatorKinds {
     }
     const live = new Set<string>();
     for (const [id, n] of this.nodes) {
+      if (only && !only.has(id)) continue;
       if (layerDraws(n)) continue; // the world's own scene: the layer has it, and world-state.ts moves it
       // W2 (0.135): a kind neither defined by a creator nor shown by the world's own things draws by its library def,
       // else by its content entry's own shape
       const own = this.defs.get(n.kind), old = own ? undefined : this.oldDefs.get(plain(n.kind));
       const tint = tintState(n.tint); // R4: a creator's tint, as world-state.ts gives the world's own things theirs
       const eid = entityId(id);
-      nodeOf.set(eid, id);
       // a road or an area a creator lays (`place --path | --area`): world-frame geometry along its line or outline, as an
       // imported one is (stream-scene.ts), with no pose of its own; by the world's own roads' def, else the library's
       const shaped = own || isBody(n) ? undefined : placedDef(n.kind, n), shape = shaped ? shapeOf(shaped, n) : null;
@@ -429,14 +432,15 @@ export class CreatorKinds {
       this.sent.set(eid, key);
     }
     // sent again with each diff until the layer has dropped it (a diff it did not apply loses nothing)
-    for (const o of this.gone) { if (m.entities.has(o) && !this.holds(o)) removes.push(o); else this.gone.delete(o); }
+    if (!only) for (const o of this.gone) { if (m.entities.has(o) && !this.holds(o)) removes.push(o); else this.gone.delete(o); }
+    const asked = only && new Set([...only].map(entityId));
     for (const eid of [...this.sent.keys()]) {
-      if (live.has(eid)) continue;
+      if (live.has(eid) || (asked && !asked.has(eid))) continue;
       this.sent.delete(eid);
       if (m.entities.has(eid)) { removes.push(eid); if (inHandNow.has(eid)) { hand(eid); this.inHands.add(eid); } }
     }
     if (!upserts.length && !removes.length) return null;
-    return { type: 'edge', kind: 'world-diff', seq: Math.max(seq, after ?? seq) + 1, at, by: 'engine', ...(handed.length ? { handed, ...(handTick ? { handTick } : {}) } : {}), diff: { upserts, removes, defs, tiles: [] } };
+    return { type: 'edge', kind: 'world-diff', seq: Math.max(seq, after ?? seq) + 1, at, by: 'engine', ...(handed.length ? { handed } : {}), diff: { upserts, removes, defs, tiles: [] } };
   }
 }
 

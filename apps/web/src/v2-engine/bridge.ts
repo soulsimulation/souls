@@ -3,6 +3,7 @@
 // public nodes and body samples it hands on, and keeps the page's `takes` and Souls list as the old socket would: the
 // last chunks of every Soul's body (takes.ts) and one PublicSoul a body. Nothing here draws or decides; LiveWorld does.
 import type { PlayDelay } from '../play-delay.ts';
+import { quickTransfers } from './hand-line.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, TICK_US, type BeatGesture, heldToBeat, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
 import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, seededLookOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
 import type { DefaultFamily } from './source/family-record.ts';
@@ -315,7 +316,7 @@ export class V2Bridge {
     // Only a live part's nodes describe its end; a history bundle's nodes precede its motion.
     const sampleTimes = p.to > p.from ? new Map<string, number>() : undefined;
     if (sampleTimes) for (const [id, , , at] of p.samples) sampleTimes.set(id, Math.max(at, sampleTimes.get(id) ?? -Infinity));
-    const hands = this.handChanges(p);
+    const quick = quickTransfers(p.carryChanges), hands = quick ? this.handSteps(quick) : this.handChanges(p.carryChanges ?? []);
     const moved = this.nodesChanged(p.nodes, p.removed, p.from, p.to > p.from ? 'walk' : 'frame', sampleTimes, p.to, hands);
     this.reach(hands);
     for (const [id, frame, slot, at, x, y, z] of p.samples) this.sample(id, frame, slot, at, [x, y, z]);
@@ -399,8 +400,9 @@ export class V2Bridge {
       if (n.parent === null) this.view.world = n.id;
       if (!isBody(n)) {
         // A thing whose frame is a body is in its hand (souls:hold); put down, it is not. #8364: from the world's own time
-        // of the take, and to that of the put (the layer draws it where it rests from that tick: its diff's handTick)
-        const holder = n.parent && this.tracks.has(n.parent) ? n.parent : null, h = hands.find((x) => x.node === n.id);
+        // of the take, and to that of the put (the layer draws it where it rests from that tick: picture-hands.ts). #8850: by
+        // the last of its changes in the part; those before it are in already (handSteps)
+        const holder = n.parent && this.tracks.has(n.parent) ? n.parent : null, h = hands.filter((x) => x.node === n.id).at(-1);
         if (this.heldBy.get(n.id) !== (holder ?? undefined)) this.letGo(n.id, h?.at ?? at);
         if (holder) { this.heldBy.set(n.id, holder); inTime(this.tracks.get(holder)!.held, { at: h?.at ?? at, prop: propOf(n.kind) }); }
         continue;
@@ -525,9 +527,9 @@ export class V2Bridge {
   /** #8364: the takes and puts of a part, by the world's own time of each (its transfer records), read before its
    *  records are in: a thing whose frame was or now is a body's hand, with where its holder's hand meets it. A take's
    *  thing is met where it rests until then; a put's is met where it rests from then (`landed`, once the records are in). */
-  private handChanges(p: PartRec): HandChange[] {
+  private handChanges(changes: readonly CarryChange[]): HandChange[] {
     const out: HandChange[] = [];
-    for (const c of p.carryChanges ?? []) {
+    for (const c of changes) {
       const n = this.nodes.get(c.node);
       if (!c.pose || !n || isBody(n)) continue;
       const from = n.parent && this.tracks.has(n.parent) ? n.parent : null, to = this.tracks.has(c.pose.parent) ? c.pose.parent : null;
@@ -539,12 +541,32 @@ export class V2Bridge {
     return out;
   }
 
+  /** #8850: the takes and puts of a part in which a thing changes hands more than once: one after another in their order, the
+   *  copy and what each body holds following each at its own time, so that every one is drawn and met where the thing then is. */
+  private handSteps(changes: readonly CarryChange[]): HandChange[] {
+    const out: HandChange[] = [];
+    for (const c of changes) {
+      const n = this.nodes.get(c.node);
+      if (!n || !c.pose || isBody(n)) continue;
+      const now = this.handChanges([c]);
+      this.nodes.set(n.id, { ...n, ...c.pose });
+      if (!now.length) continue;
+      for (const h of now) if (!h.take && h.inHand) h.touch = this.gripAt(h.node, h.body, h.inHand, h.at);
+      this.letGo(n.id, c.at);
+      const to = now.find((h) => h.take)?.body;
+      if (to) { this.heldBy.set(n.id, to); inTime(this.tracks.get(to)!.held, { at: c.at, prop: propOf(n.kind) }); }
+      this.observeHeld(c.at);
+      out.push(...now);
+    }
+    return out;
+  }
+
   /** #8364: each take's and put's reach on its holder's track, and the chunks it falls in made again (a reach starts
    *  before the part that names its moment is read). */
   private reach(changes: readonly HandChange[]): void {
     for (const h of changes) {
       const t = this.tracks.get(h.body);
-      const touch = h.take ? h.touch : h.inHand ? this.gripAt(h.node, h.body, h.inHand, h.at) : null;
+      const touch = h.take || h.touch ? h.touch : h.inHand ? this.gripAt(h.node, h.body, h.inHand, h.at) : null;
       if (!t || !touch) continue;
       const g = reachAt(h.at, touch, h.slot);
       addGesture(t.gestures, g);

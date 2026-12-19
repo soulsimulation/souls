@@ -27,6 +27,8 @@ import { chunkAt, recordingTick, validChunks } from '../../apps/web/src/WorldGeo
 import { PLAY_DELAY, V2Bridge } from '../../apps/web/src/v2-engine/bridge.ts';
 import { framesAt, handOver } from '../../apps/web/src/v2-engine/hand-over.ts';
 import { DT, TICK_US } from '../../apps/web/src/v2-engine/takes.ts';
+import { bodiesTick } from '../../apps/web/src/v2-engine/picture-hands.ts';
+import { CarriedParts } from '../../apps/web/src/v2-engine/take-parts.ts';
 import { sampleTake } from '../../mars/viewer/engine/take/replay.ts';
 import { askedDirectly, PERIOD, recorded, TRACES } from './traces.mjs';
 
@@ -49,8 +51,8 @@ const TPS = 1 / DT;
  * after the first arrival; `delay` plays that many ticks behind, in place of a delay that
  * follows the arrivals (`follow`: the page's own, #8093). A frame is `held` when the playhead is
  * pinned at the newest chunk's end, also where its target is not there yet: a clock ahead of it stands there too. `apart`: how far the target, by which the things
- * a crew carries are placed, is from the tick the bodies are drawn at, ticks. `handed`: the tick up to which takes and
- * puts by hand have been handed on, on the timer. `x`: where the walker is drawn, m (with `walker` only).
+ * a crew carries are placed, is from the tick the bodies are drawn at, ticks. `out`, `inHand`: with
+ * a thing on the stream (arrivalsOf `gap`), whether it is drawn out of the hands and in the walker's. `x`: where the walker is drawn, m (with `walker` only).
  */
 export function play(arrivals, { timerOnly = false, first = HANDOFF, frameAt = 0, delay, walker, follow = new PlayDelay(PLAY_DELAY) } = {}) {
   const bridge = new V2Bridge({ rulesVersion: 'smooth/1' }), clock = new LiveClock(), frames = [], realNow = performance.now;
@@ -58,7 +60,10 @@ export function play(arrivals, { timerOnly = false, first = HANDOFF, frameAt = 0
   const start = arrivals[0].at, end = arrivals.at(-1).at;
   const page = { takes: null, conn: { replica: { tick: 0 }, anchor: null } }, hand = () => handOver(bridge, page, () => {});
   const asDrawn = () => (page.takes && delay !== undefined ? { ...page.takes, playDelay: delay } : page.takes);
-  let now = start, seen = null, chunks = [], last = start, next = 0, handed = -Infinity;
+  let now = start, seen = null, chunks = [], last = start, next = 0;
+  const things = arrivals.some((a) => a.m.p?.carryChanges) ? new CarriedParts({ apply() {} }) : null;
+  let out = false;
+  const put = (nodes) => { for (const n of nodes) if (n.id === THING) out = n.parent !== 'b.1'; };
   let timer = start + first;
   if (!timerOnly) bridge.onTakes = hand;
   performance.now = () => now;
@@ -70,10 +75,11 @@ export function play(arrivals, { timerOnly = false, first = HANDOFF, frameAt = 0
       while (Math.min(arrivals[next]?.at ?? Infinity, timer) <= frame) {
         if ((arrivals[next]?.at ?? Infinity) <= timer) {
           now = arrivals[next].at;
+          things?.receive(arrivals[next].m);
           bridge.receive(arrivals[next++].m);
         } else {
           now = timer; hand(); timer += HANDOFF;
-          if (page.takes?.chunks.length) { const w = framesAt(asDrawn(), now); handed = (w.at + w.ahead) / TICK_US; }
+          if (things && page.takes?.chunks.length) put(things.frames(framesAt(asDrawn(), now)));
         }
       }
       now = frame;
@@ -82,11 +88,13 @@ export function play(arrivals, { timerOnly = false, first = HANDOFF, frameAt = 0
       if ((takes?.chunks ?? null) !== seen) { seen = takes?.chunks ?? null; chunks = validChunks(seen).filter((c) => c.fromTick <= takes.serverTick); }
       const at = stepLive(clock, (now - last) / 1000, takes, chunks, TPS, now);
       last = now;
-      const f = { at: now, tick: at.tick, delay: delay ?? follow.ticks, rate: clock.rate, held: at.newest !== null && at.tick >= at.newest, apart: at.target - at.tick, handed };
+      const f = { at: now, tick: at.tick, delay: delay ?? follow.ticks, rate: clock.rate, held: at.newest !== null && at.tick >= at.newest, apart: at.target - at.tick };
+      if (things && chunks.length) put(things.handsAt(bodiesTick(chunks, at.tick) * TICK_US)?.nodes ?? []);
       if (walker !== undefined) {
         const pick = chunkAt(chunks, at.tick);
         const drawn = pick && Object.values(sampleTake(pick.chunk.take, (recordingTick(pick.chunk, at.tick) - pick.chunk.fromTick) * DT).entities)[0];
         f.x = drawn ? drawn.p[0] : null;
+        if (things) { f.out = out; f.inHand = !!drawn?.state?.heldEntries?.entries?.some((e) => e.id === THING); }
       }
       frames.push(f);
     }
@@ -96,16 +104,28 @@ export function play(arrivals, { timerOnly = false, first = HANDOFF, frameAt = 0
 
 const Q = 2 ** 30, SPEED = 1.4, SAMPLE = 200_000;
 const node = (id, parent, kind, extra = {}) => ({ id, kind, parent, slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null, ...extra });
+const THING = 'c.1', EVERY = 3_300_000;
+/** When the walker sets the thing down: every EVERY, over the trace's parts that came. */
+const setDowns = (parts, gap) => {
+  const from = parts[0].from, to = parts.at(-1).to, out = [];
+  for (let at = from + EVERY; at + gap * 1e6 < to; at += EVERY) if (parts.some((p) => p.n !== null && p.from <= at && at < p.to)) out.push(at);
+  return out;
+};
 /** A trace's parts as the reader posts them, with one walker on a straight line at 1.4 m/s and a sample every 0.2 s of
  *  world time (what the world sends: v2/crates/worldd/src/bodies.rs KEYFRAME_US). A recorded line with no part number
- *  (a still world's quiet time) is the pointer message the reader posts for it. */
-export function arrivalsOf({ parts }) {
+ *  (a still world's quiet time) is the pointer message the reader posts for it. `gap`: the walker also holds a thing, sets
+ *  it down every EVERY of world time and takes it again `gap` s later (#8850), each dated as the world's transfers are. */
+export function arrivalsOf({ parts }, gap) {
   const from = parts[0].from, out = [{ at: parts[0].t, m: { t: 'snapshot', s: { nodes: [node('w.0', null, 'souls:place@1'), node('b.1', 'w.0', 'souls:body@1', { soul: 'soul-walker-1', name: 'Walker', at: from })], removed: [] } } }];
+  const thing = node(THING, 'b.1', 'fixture:cup@1'), down = gap === undefined ? [] : setDowns(parts, gap).flatMap((at) => [{ at, parent: 'w.0' }, { at: at + gap * 1e6, parent: 'b.1' }]);
+  if (gap !== undefined) out[0].m.s.nodes.push(thing);
   for (const { t, n, from: a, to: b } of parts) {
     if (n === null) { out.push({ at: t, m: { t: 'pointer', p: { newest: null, newestTo: null, period: PERIOD, anchorWorld: b, anchorWallMs: 0, quietUntil: b } } }); continue; }
     const samples = [];
     for (let at = Math.ceil(a / SAMPLE) * SAMPLE; at < b; at += SAMPLE) samples.push(['b.1', 'w.0', null, at, Math.round((at - from) * SPEED), 0, 0]);
-    out.push({ at: t, m: { t: 'part', p: { number: n, from: a, to: b, nodes: [], removed: [], samples } } });
+    const now = down.filter((d) => d.at >= a && d.at < b);
+    out.push({ at: t, m: { t: 'part', p: { number: n, from: a, to: b, nodes: now.length ? [{ ...thing, parent: now.at(-1).parent }] : [], removed: [], samples,
+      ...(gap === undefined ? {} : { carryChanges: now.map((d) => ({ at: d.at, node: THING, pose: { parent: d.parent, slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0] } })) }) } } });
   }
   return out;
 }
@@ -116,24 +136,31 @@ export function holdsOf(frames) {
   for (let i = 0; i < frames.length; i++) if (frames[i].held) { if (i && frames[i - 1].held) out.at(-1)[1]++; else out.push([i, 1]); }
   return out;
 }
-/** How late a take or a put at each tick is drawn: the time from the picture reaching it to its being handed on, ms (0: in
- *  time). One a tick, in order. */
-export function handsLate(frames) {
-  const out = [];
-  let i = 0, j = 0;
-  for (let tick = Math.ceil(frames[0].tick) + 1; tick <= frames.at(-1).tick; tick++) {
-    while (frames[i].tick < tick) i++;
-    while (j < frames.length && frames[j].handed < tick) j++;
-    if (j === frames.length) break;
-    out.push(Math.max(0, frames[j].at - frames[i].at));
+/** The share of the thing's set-downs around which some frame of the page draws it nowhere or twice (#8850), taken again `gap`
+ *  s later, over RUNS runs; and those frames' share of the frames from each set-down to its take. */
+export function lost(trace, gap, { runs = RUNS, delay } = {}) {
+  const arrivals = arrivalsOf(trace, gap), downs = setDowns(trace.parts, gap);
+  let bad = 0, all = 0, frames = 0, wrong = 0;
+  for (let r = 0; r < runs; r++) {
+    const part = (r + 0.5) / runs, played = play(arrivals, { delay, first: part * HANDOFF, frameAt: part * FRAME, walker: true });
+    const seen = played.filter((f) => f.at >= played[0].at + SETTLE && f.x !== null);
+    let i = 0;
+    for (const at of downs) {
+      const near = [];
+      while (i < seen.length && seen[i].tick * TICK_US < at - 200_000) i++;
+      for (let k = i; k < seen.length && seen[k].tick * TICK_US < at + gap * 1e6 + 200_000; k++) near.push(seen[k]);
+      if (!near.length) continue;
+      const n = near.filter((f) => f.out === f.inHand).length;
+      all++; frames += near.length; wrong += n; if (n) bad++;
+    }
   }
-  return out;
+  return { share: bad / all, frames: wrong / frames, setDowns: all };
 }
 const at = (sorted, f) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(f * sorted.length))] : NaN);
 
 /** The numbers for one trace (traces.mjs), over RUNS runs. Lengths, latency in ms. */
 export function measure(trace, { timerOnly = false, runs = RUNS, delay } = {}) {
-  const arrivals = arrivalsOf(trace), lengths = [], latency = [], perRun = [], hands = [];
+  const arrivals = arrivalsOf(trace), lengths = [], latency = [], perRun = [];
   let changes = 0, longest = 0, delays = 0, seconds = 0, heldFrames = 0, slow = 0, still = 0, low = Infinity, high = -Infinity;
   for (let r = 0; r < runs; r++) {
     const part = (r + 0.5) / runs;
@@ -143,7 +170,6 @@ export function measure(trace, { timerOnly = false, runs = RUNS, delay } = {}) {
     if (!frames.length) throw new Error(`${trace.name}: shorter than the ${SETTLE / 1000} s left out at the start`);
     const holds = holdsOf(frames).map(([, n]) => n * FRAME);
     lengths.push(...holds);
-    for (const ms of handsLate(frames)) hands.push(ms);
     changes += follow.changes;
     const spent = frames.length * FRAME / 1000;
     seconds += spent;
@@ -166,7 +192,6 @@ export function measure(trace, { timerOnly = false, runs = RUNS, delay } = {}) {
     heldFrames, frames: latency.length, stillFrames: still,
     latencyMs: at(latency, 0.5), latency95Ms: at(latency, 0.95), slowest: low, fastest: high, slowShare: slow / latency.length,
     delay: delays / latency.length, longestDelay: longest, changesPerMinute: changes / seconds * 60,
-    handsLateShare: hands.filter((ms) => ms > 0).length / hands.length, handsLateMs: hands.reduce((a, b) => Math.max(a, b), 0),
   };
 }
 /** Half a millisecond to spare: three frames are 50 ms but for their rounding. */

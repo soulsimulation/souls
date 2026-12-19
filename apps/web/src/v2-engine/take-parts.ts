@@ -4,6 +4,7 @@
 import {RecordedCarry} from './recorded-carry.ts';
 import type {NodeRec,PartRec,SnapshotRec} from './source/source.ts';
 import { layerDraws, OLD_ENTITY } from './layer-draws.ts';
+import { HandLine, quickTransfers } from './hand-line.ts';
 
 /** A node record, the fields read here (the reader's NodeRec). */
 export type PartNode = { id: string; kind: string; parent: string | null; slot?: number | null; pos?: [number, number, number];
@@ -15,9 +16,6 @@ type Sample = { at: number; frame: string; slot: number | null; p: [number, numb
 
 const Q = 2 ** 30;
 const plain = (k: string) => k.split('@')[0];
-/** #8364: how far ahead of the picture a take or a put is handed on (frames' `handAhead`), µs: more than the five-a-second
- *  diffs use-v2-souls.ts makes, so the layer has the diff before the picture reaches it and holds it until then. */
-export const HAND_AHEAD = 300_000;
 const isBody = (n: PartNode) => !!n.soul || /:(humanoid|body)$/.test(plain(n.kind));
 /** Whether an entry is a part's: it names the points it joins by. */
 const isPart = (entry: Uint8Array | undefined) => {
@@ -90,7 +88,14 @@ export class CarriedParts {
   private readonly points = new Map<string, number[][]>();
   /** K5: a load's record before it was lifted or set down, drawn until the time drawn reaches the end of that part.
    *  `inBody` (#5584): it was in a body, directly or in something the body holds. */
-  private readonly prior = new Map<string, { until: number; record: PartNode; inBody: boolean; handed?: boolean }>();
+  private readonly prior = new Map<string, { until: number; record: PartNode; inBody: boolean }>();
+  /** #8364, #8850: the changes of each thing that goes into or out of a hand, each shown from its own tick; `left`: it has
+   *  left the world since, and is drawn until the picture reaches that too. */
+  private readonly hands = new Map<string, { line: HandLine<{ record: PartNode; inBody: boolean }>; left?: boolean }>();
+  /** Things that have left the world and whose changes a snapshot took along. */
+  private leaving: string[] = [];
+  /** The picture's time at the last frame, µs; null before the first. */
+  private picture: number | null = null;
   private readonly kinds: { apply(nodes: PartNode[], removed: string[]): void };
   private readonly entries: ReadonlyMap<string, Uint8Array>;
   /** Content kinds' whole entries (their own shapes), by plain name, once the page has them (`addLooks`). */
@@ -111,7 +116,7 @@ export class CarriedParts {
   fork(){const out=new CarriedParts({apply:()=>{}},this.entries);out.addLooks(this.looks);return out;}
 
   receive(m: Msg): void {
-    if(m.t==='snapshot'){this.nodes.clear();this.unheld.clear();this.prior.clear();}
+    if(m.t==='snapshot'){this.nodes.clear();this.unheld.clear();this.prior.clear();for(const[id,h]of this.hands)if(h.left)this.leaving.push(id);this.hands.clear();}
     let reindex=false;
     const definitions=m.t==='part'&&'p'in m?m.p.nodes:m.t==='snapshot'&&'s'in m?m.s.nodes:[];
     for(const n of definitions)if(n.defines&&n.entry){const kind=plain(n.defines),slots=slotPoints(n.entry);if(slots)this.points.set(kind,slots);if(isPart(n.entry)){if(!this.partKinds.has(kind))reindex=true;this.partKinds.set(kind,n.entry);}}
@@ -127,7 +132,14 @@ export class CarriedParts {
     // #5584: what leaves a body in this message, by the frames as they were before it (the body may go with it)
     const fromBody = new Set<string>();
     for (const n of nodes) { const old = this.nodes.get(n.id); if (old && old.parent !== n.parent && this.inBody(old)) fromBody.add(n.id); }
-    for (const id of removed) { this.nodes.delete(id); this.unheld.delete(id); this.prior.delete(id); }
+    const end = m.t === 'part' && 'p' in m ? (m.p as { to?: number }).to : undefined;
+    for (const id of removed) {
+      const old = this.nodes.get(id), h = this.hands.get(id);
+      // #8850: one with changes the picture has not reached goes after them (world-state.ts and creator-kinds.ts keep it as
+      // long: `keeps`)
+      if (old && h && end !== undefined && this.keeps(id)) { h.line.add(end, { record: old, inBody: this.inBody(old) }); h.left = true; } else this.hands.delete(id);
+      this.nodes.delete(id); this.unheld.delete(id); this.prior.delete(id);
+    }
     const before = new Map<string, PartNode>();
     for (const n of nodes) {
       const old = this.nodes.get(n.id);
@@ -149,16 +161,59 @@ export class CarriedParts {
     if (m.t !== 'part' || !('p' in m)) return;
     // K5: a load lifted into a moving frame or set down from one changes when the part ends, as world-state.ts has a
     // change; the page draws its carriers a little behind the newest part, so until then it is drawn as it was
-    const to = (m.p as { to?: number }).to;
+    const to = end;
     if (typeof to !== 'number') return;
+    const changes = raw.t === 'part' ? raw.p.carryChanges : undefined, quick = quickTransfers(changes), done = new Set<string>();
+    // #8850: a thing that changes hands more than once in this part: each change at its own time
+    for (const { node: id } of quick ?? []) {
+      const own = quick!.filter((c) => c.node === id), n = this.nodes.get(id);
+      if (done.has(id) || own.length < 2 || !n || isBody(n)) continue;
+      const states: PartNode[] = [before.get(id) ?? n, ...own.slice(0, -1).map((c) => ({ ...n, ...c.pose! }))];
+      if (!before.has(id) && m.p.nodes.some((x) => x.id === id)) { own.shift(); states.shift(); } // new in this part: it was nowhere before
+      if (![...states, n].some((x) => this.inBody(x))) continue;
+      done.add(id);
+      own.forEach((c, i) => this.change(id, c.at, { record: states[i], inBody: this.inBody(states[i]) }));
+    }
     for (const n of m.p.nodes) {
       const was = before.get(n.id);
-      if (!was || was.parent === n.parent) continue;
+      if (!was || was.parent === n.parent || done.has(n.id)) continue;
       // #8364: and a thing taken into a hand or put from one, until the world's time of that take or put: the hand
       // reaches it where it rests, and it stays in the hand until it rests where the world names
       const handed = !isBody(n) && (fromBody.has(n.id) || this.inBody(n));
-      if (handed || (was.parent && this.recorded.hasSamples(was.parent)) || (n.parent && this.recorded.hasSamples(n.parent))) this.prior.set(n.id, { until: (raw.t==='part'?raw.p.carryChanges?.find(c=>c.node===n.id&&c.pose)?.at:undefined)??to, record: this.prior.get(n.id)?.record ?? was, inBody: this.prior.get(n.id)?.inBody ?? fromBody.has(n.id), ...(handed ? { handed } : {}) });
+      const at = changes?.find((c) => c.node === n.id && c.pose)?.at ?? to;
+      if (handed || this.keeps(n.id)) this.change(n.id, at, { record: was, inBody: fromBody.has(n.id) });
+      else if ((was.parent && this.recorded.hasSamples(was.parent)) || (n.parent && this.recorded.hasSamples(n.parent))) this.prior.set(n.id, { until: at, record: this.prior.get(n.id)?.record ?? was, inBody: this.prior.get(n.id)?.inBody ?? fromBody.has(n.id) });
     }
+  }
+
+  /** #8850: one change of a thing that is or was in a hand, after those before it. One still drawn as it was before a
+   *  carry's change (`prior`) has that one first. */
+  private change(id: string, at: number, was: { record: PartNode; inBody: boolean }): void {
+    let h = this.hands.get(id);
+    if (!h) this.hands.set(id, h = { line: new HandLine() });
+    const p = this.prior.get(id);
+    if (p) { this.prior.delete(id); h.line.add(p.until, { record: p.record, inBody: p.inBody }); }
+    h.line.add(at, was);
+  }
+
+  /** #8850: whether a thing has changes the picture has not reached: one that leaves the world meanwhile is kept till then. */
+  keeps(id: string): boolean { const h = this.hands.get(id); return !!h && h.line.stateAt(this.picture ?? -Infinity) !== null; }
+
+  /** #8850: the things in and out of hands whose state changes with the picture now at `at` (µs): each as it is then, and
+   *  those that have left the world by then; null when there are none. `again`: each thing with a kept change as it is. */
+  handsAt(at: number, again = false): { nodes: PartNode[]; removed: string[] } | null {
+    this.picture = at;
+    if (!this.hands.size && !this.leaving.length) return null;
+    const nodes: PartNode[] = [], removed = this.leaving;
+    this.leaving = [];
+    for (const [id, h] of this.hands) {
+      const was = h.line.stateAt(at);
+      if (!was && h.left) { removed.push(id); this.hands.delete(id); continue; }
+      const n = was ? this.standing(was, at) : this.nodes.get(id);
+      if ((h.line.turned(at) || again) && n) nodes.push(this.unheld.has(id) ? { ...n, origin: undefined } : n);
+      if (h.line.forget(at)) this.hands.delete(id);
+    }
+    return nodes.length || removed.length ? { nodes, removed } : null;
   }
 
   /** Content kinds' whole entries, by plain name, that reach the page after the stream (use-v2-souls.ts: the build's
@@ -201,19 +256,23 @@ export class CarriedParts {
   /** The records of the moving frames that carry something, as they stand at world time `at` (µs): each its samples'
    *  place there and its record's turn, turned as its way has turned since that record. Then the parts the layer holds
    *  no entity for, without their origin, wherever the stream has them (on a stand, in a crew's slot, in a bay's). Then
-   *  W4: each holder whose record has no slot points (placed live), with its kind's. */
-  frames(at: number, handAhead = 0): PartNode[] {
+   *  W4: each holder whose record has no slot points (placed live), with its kind's. #8850: a thing in or out of a hand is
+   *  as the picture's last frame had it (`handsAt`), never ahead of it. */
+  frames(at: number): PartNode[] {
     const out: PartNode[] = [], carrying = new Set<string>();
     // K5: a load lifted or set down after `at` is still as it was; one whose change the time drawn has reached is handed
     // on as it is now, once (the layer's own things then rest where world-state.ts has them)
     const held = new Map<string, PartNode>();
     for (const [id, p] of this.prior) {
-      // #8364: a take or a put is handed on `handAhead` early: the layer holds the diff it makes until the picture
-      // reaches it (WorldEntityLayer applyEdge, the diff's `handTick`), so it lands on the very frame the hand changes
-      if (at + (p.handed ? handAhead : 0) < p.until) { held.set(id, this.standing(p, at)); continue; }
+      if (at < p.until) { held.set(id, this.standing(p, at)); continue; }
       this.prior.delete(id);
       const n = this.nodes.get(id);
       if (n && !this.unheld.has(id)) out.push(n);
+    }
+    const shown = this.picture ?? at;
+    for (const [id, { line }] of this.hands) {
+      const was = line.stateAt(shown), n = this.nodes.get(id), turned = line.turned(shown);
+      if (was) held.set(id, this.standing(was, shown)); else if (turned && n && !this.unheld.has(id)) out.push(n);
     }
     for (const [id, n] of held) if (!this.unheld.has(id)) out.push(n);
     for (const id of this.unheld) { const n = held.get(id) ?? this.nodes.get(id); if (n) out.push({ ...n, origin: undefined }); }
