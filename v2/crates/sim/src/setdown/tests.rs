@@ -1444,7 +1444,7 @@ fn a_thing_of_one_box_is_set_on_at_its_top_as_before() {
 
 /// #8503, the rule for a footprint over two levels, on boxes alone ([`super::borne`]). A top at 760 mm, 1.2 m square,
 /// carries a layer 16 mm thick over its east half and a box standing 200 mm above it by its north edge; a shelf board
-/// hangs over all of it 1.2 m up. A thing 280 mm tall and 380 by 240 mm:
+/// hangs over all of it 1.3 m up. A thing 280 mm tall and 380 by 240 mm:
 /// - clear of both rests on the top, at 760 mm, under the board that is wholly above it;
 /// - with its middle over the layer rests on the layer, at 776 mm, though part of it lies past the layer's edge;
 /// - with its middle on the top and an edge over the layer is not placed (the layer would tip it, and it would rest
@@ -1469,7 +1469,7 @@ fn what_bears_a_thing_is_what_lies_under_its_own_footprint() {
     let top = b(-600, -600, 600, 600, 0, 760);
     let layer = b(0, -600, 600, 600, 760, 776);
     let standing = b(-600, 400, -400, 600, 760, 960);
-    let board = b(-600, -600, 600, 600, 1200, 1230);
+    let board = b(-600, -600, 600, 600, 1300, 1330);
     let own = [top.clone(), layer, standing, board];
     let at = |own: &[Solid], x: i64, z: i64| {
         let foot = [
