@@ -332,6 +332,12 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
   for (const s of players) await step('D ending', s, ['leave', ids.table], { check: async () => { await settle(1200); return [within('stood up by the table', s.body, ids.table, 3)]; } });
   const kitchen = await find(idris, ['kitchen', 'table', '--in', chairHouse], 'eden:table');
   if (kitchen) names.set(kitchen.id, 'the kitchen table');
+  // a chair somebody sits in is not taken (#8725): the helper asks for it, and its sitter gets up
+  if (viewer.node(lena.body)?.parent === pageKey(ids.chairA)) {
+    await step('D tidy', idris, ['act', `walk:${lena.body}`, '--wait']);
+    await says('D tidy', idris, lena, 'Lena, may I have that chair? It goes back to its kitchen.');
+    await step('D tidy', lena, ['act', 'stand', '--wait'], { note: 'gives the chair up', check: async () => { await settle(1200); return [within('stood up by the chair', lena.body, ids.chairA, 3)]; } });
+  }
   await picksUp('D tidy', idris, ids.chairA, { note: 'the borrowed chair goes back to its kitchen' });
   if (kitchen) {
     await step('D tidy', idris, ['act', `walk:${kitchen.id}`, '--wait']);

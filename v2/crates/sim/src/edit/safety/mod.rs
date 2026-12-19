@@ -479,8 +479,9 @@ pub fn cuts() -> u64 {
     CUTS.get()
 }
 
-/// `Town::rebuild_on`, counted: every cut the edit checker makes goes through here (its guard's, the walkers' maps'
-/// and its own town's), so an edit that cuts the same ground twice shows ([`cuts`], #8714).
+/// `Town::rebuild_on`, counted, so an edit that cuts the same ground twice shows ([`cuts`], #8714): the edit checker's
+/// guards', the walkers' maps' and its own town's cuts go through here. Not counted: a town or a guard's ground built
+/// whole, and the preview `worldd`'s `edit_places` cuts for itself when an edit has no walkers' maps.
 pub fn cut(
     base: &mut Tree,
     header: &Header,

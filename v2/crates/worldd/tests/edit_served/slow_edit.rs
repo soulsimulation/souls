@@ -199,6 +199,62 @@ async fn i5216_edits_past_the_checkers_line_are_refused_by_name_and_the_next_com
     assert_eq!(got.kind, 1, "the next edit commits: {got:?}");
 }
 
+/// #8714: an undo's check is measured as an edit's is (its stages and its ground in `health.json`), and cuts the ground
+/// once: the cut its guard made is the walkers' maps' and the checker's own town's, so the edit after it is cut once
+/// too. An edit the guard refuses is counted with the cut it made.
+#[tokio::test(flavor = "multi_thread")]
+async fn i8714_an_undo_is_measured_by_stage_and_it_and_the_next_edit_cut_the_ground_once() {
+    let text = testworld::generate(1, 0).unwrap().text;
+    let (x0, z0) = clear_row(&text);
+    let d = scratch("i8714-undo");
+    let w = seed(&d, &text, 1, (x0, z0));
+    let (c, creator) = creator(0xc0);
+    static_creator(&w, c);
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 60);
+    let (url, tokens) = gateway(&socket, &[creator]).await;
+    let mut ws = sign_in(&url, &tokens[0]).await;
+    let at = |dx: i64| wall(&w, (x0 + dx) * M, (z0 + 4) * M);
+    let asked = [
+        ("a wall", Asked::Batch(vec![at(20)], None)),
+        ("its undo", Asked::Undo),
+        ("a wall after it", Asked::Batch(vec![at(30)], None)),
+    ];
+    let mut version = 0;
+    for (k, (what, ask)) in asked.iter().enumerate() {
+        let n = k as i128 + 1;
+        let bytes = asked_intent(&w, creator, n as u64, version, ask);
+        let (got, _) = send(&mut ws, bytes).await;
+        assert_eq!(got.kind, 1, "{what} commits: {got:?}");
+        version = got.version;
+        let e = edit_check(&w, n);
+        println!("#8714 {what}: edit_check {}", e.to_json());
+        assert_eq!(gauge(&e, &["checked"]), n, "{what} is checked once");
+        assert_eq!(gauge(&e, &["cuts"]), n, "{what} cuts the ground once");
+        for stage in ["plan", "maps"] {
+            assert!(gauge(&e, &["last_us", stage]) > 0, "{what}: {stage}");
+        }
+        cut_alone(&e, 4);
+    }
+    // A wall where a Soul stands (its first act, a walk, brings it there): the guard cuts the ground, and refuses.
+    let (x, z) = ((x0 + 4) * M, (z0 + 4) * M);
+    let mut souls = connect_socket(&socket);
+    walk(&mut souls, &w, w.souls[0], 1, x, z);
+    souls
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    assert_eq!(socket_end(&mut souls).kind, 1, "the walk ends");
+    let onto = Asked::Batch(vec![wall(&w, x, z)], None);
+    let (got, _) = send(&mut ws, asked_intent(&w, creator, 4, version, &onto)).await;
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.would-bury"));
+    assert_eq!(
+        gauge(&edit_check(&w, 4), &["cuts"]),
+        4,
+        "refused, its cut counted"
+    );
+}
+
 /// The checker's gauge (`edit_check` in the world's `health.json`) once it has checked `n` edits: the last edit's
 /// stages, µs, by name, and its other numbers.
 fn edit_check(w: &Seeded, n: i128) -> json::Value {

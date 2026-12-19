@@ -690,6 +690,8 @@ export const SCOPE_RULES = [
   ['tools/world-launcher/', ['V3-launcher-unit']],
   // The page, its tests and the packages import tools/god-skill (kits, vocabularies, the world compiler's legacy core).
   ['tools/god-skill/', ['V1', 'V3-packages', 'V4']],
+  // The page's tests import the freeze yardstick (#8087), whose pinned numbers are apps/web/test/smooth-holds.test.mjs.
+  ['tools/smooth/', ['V1', 'V4']],
   // CI's packages leg runs the body-authoring renderer tests (ci.yml).
   ['tools/body-authoring/', ['V3-packages']],
   ['tools/', []],

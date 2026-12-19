@@ -951,7 +951,8 @@ fn serves_walks_and_restarts(w: Served, d: &Path, dir: &Path, body: Id, root: Id
 /// minutes behind the world, most of its time in four syncs a part one after another): the part's recovery objects,
 /// the chain's head, the part and text files and the pointer are written, synced together, then named. Its thread's
 /// count (`stream_io` in `health.json`): one wait a part, and at most one sync for each of those eight files. And
-/// `stream_behind_ms` says how far the stream is behind the world.
+/// `stream_behind_ms` says how far the stream is behind the world, `stream_named` how late its parts were named and
+/// `tick_lag` how late its ticks began (#8091).
 #[test]
 #[allow(clippy::disallowed_methods)]
 fn a_served_public_part_is_synced_in_one_wait() {
@@ -1003,6 +1004,18 @@ fn a_served_public_part_is_synced_in_one_wait() {
         "how far the stream is behind: {}",
         health.to_json()
     );
+    // #8091: its parts by how late they were named, and its ticks by how late they began.
+    for (field, over) in [("stream_named", "over_250_ms"), ("tick_lag", "overruns")] {
+        let n = |k: &str| match health.get(field).and_then(|f| f.get(k)) {
+            Some(json::Value::Int(n)) => *n,
+            other => panic!("{field}.{k}: {other:?}"),
+        };
+        assert!(
+            n("count") >= 1 && n(over) <= n("count") && n("max_us") >= n("p50_us"),
+            "{field}: {}",
+            health.to_json()
+        );
+    }
     w.kill();
     let _ = std::fs::remove_dir_all(d);
 }
