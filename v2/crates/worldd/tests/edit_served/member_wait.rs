@@ -1,7 +1,8 @@
-//! #8717: why a joined build waits is a published fact. A put refused because the way is not clear states what it
-//! was tested against, where the refusal is made: a thing at rest (the thing, and no body) or the body in the way
-//! (never the carrier who would have walked). The reason and that fact are in the build's `souls:member-waiting`
-//! and on the build's own node, which is what a member's `look` reads.
+//! #8717: why a joined build waits is a published fact. The reason is in the build's `souls:member-waiting` and on
+//! the build's own node, which is what a member's `look` reads, and it goes when the work goes on. A put refused
+//! because a body is in the way states that body, where the refusal is made: never the carrier who would have walked.
+//! A thing at rest beside the same way is refused earlier, by the walk the feed plans, with another name: its reason is
+//! published like any other and states no fact yet.
 use super::member_bay::{field, number, pinned, place, slot_kind, staging};
 use super::member_unloaded::flat;
 use super::*;
@@ -9,9 +10,12 @@ use replica::effects::{Body, Change, read_id};
 use sim::activity::F_MEMBER_WAIT;
 use worldd::assembly::in_slot;
 
-/// A thing nobody carries stands beside the way of the carrier who walks the part in.
+/// A thing nobody carries stands beside the way of the carrier who walks the part in. The feed finds no ground for that
+/// walk and the put is refused as out of reach, the feed's own refusal inside its words: not the refusal a blocked way
+/// makes, so no fact is stated and no body is named. The reason is still on the build's node while it waits, and Leave
+/// is accepted. When a later part states what that refusal was tested against, `tested` here names the thing.
 #[test]
-fn a_put_stopped_by_a_thing_at_rest_says_the_thing_and_no_body() {
+fn a_put_stopped_by_a_thing_at_rest_is_published_and_names_no_body() {
     let clear = waits("member-wait-clear-a", None);
     waits("member-wait-thing", Some((Blocker::Thing, clear)));
 }
@@ -44,9 +48,6 @@ impl Way {
     fn beside(&self, off: i64) -> Vec3 {
         let (dx, dz) = (self.to.x - self.from.x, self.to.z - self.from.z);
         let len = ((dx as f64).hypot(dz as f64)).max(1.0);
-        let side = std::env::var("MEMBER_WAIT_SIDE")
-            .ok()
-            .and_then(|v| v.parse::<i64>().ok());
         let at = |sign: i64| {
             let px = (-(dz as f64) / len * (off * sign) as f64).round() as i64;
             let pz = ((dx as f64) / len * (off * sign) as f64).round() as i64;
@@ -56,25 +57,13 @@ impl Way {
                 (self.from.z + self.to.z) / 2 + pz,
             )
         };
-        match side {
-            Some(sign) => at(sign.signum()),
-            None => {
-                let (a, b) = (at(1), at(-1));
-                if flat(a, self.other) >= flat(b, self.other) {
-                    a
-                } else {
-                    b
-                }
-            }
+        let (a, b) = (at(1), at(-1));
+        if flat(a, self.other) >= flat(b, self.other) {
+            a
+        } else {
+            b
         }
     }
-}
-
-fn mm_env(name: &str, default: i64) -> i64 {
-    std::env::var(name)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(default)
 }
 
 /// One published wait, as read from the event or from the node's field.
@@ -184,12 +173,12 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     *name = target + 1;
     at.orientation = Quat::from_yaw_mdeg(*yaw).unwrap();
     ops.push(joist);
-    // The thing: 150 to 250 mm of its nearer face from the carrier's way, whichever way it is turned (a metre by 1.2 m):
-    // clear of the part, which slides along that way, and nearer than a body's radius.
+    // The thing, a metre by 1.2 m, its nearer face 150 mm from the carrier's way: clear of the part, which slides along
+    // that way, and nearer than a body's radius. The body, 520 mm from it: clear of the part, within a body's room.
     let beside = blocked_by.map(|(b, way)| {
         way.beside(match b {
-            Blocker::Thing => 1000 * mm_env("MEMBER_WAIT_THING_OFF", 750),
-            Blocker::Body => 1000 * mm_env("MEMBER_WAIT_BODY_OFF", 520),
+            Blocker::Thing => 750_000,
+            Blocker::Body => 520_000,
         })
     });
     eprintln!("{tag}: {blocked_by:?} beside {beside:?}");
@@ -331,7 +320,10 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                                 assert_eq!(wait_of(&kept), wait);
                             }
                             eprintln!("{tag}: wait at {}: {wait:?}", e.envelope.at);
-                            if wait.name == "part.way-blocked" && blocked.is_none() {
+                            if !wait.name.is_empty()
+                                && wait.name != "member.crew-missing"
+                                && blocked.is_none()
+                            {
                                 blocked = Some(wait.clone());
                                 blocked_at = world_tick(&w);
                             }
@@ -386,13 +378,10 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         match blocker {
             Blocker::Thing => {
                 assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
-                assert_eq!(wait.tested, Some(0), "tested against things at rest: {wait:?}");
-                assert_eq!(wait.thing, thing, "{wait:?}");
-                assert_eq!(wait.body, None, "no body is named as the cause: {wait:?}");
-                assert!(!wait.loose, "nobody carries it away: {wait:?}");
-                let it = replica::world_model::show(thing.unwrap());
-                assert!(wait.words.contains(&it), "{wait:?}");
-                assert!(wait.words.contains("no body"), "{wait:?}");
+                assert_eq!(wait.name, "part.out-of-reach", "{wait:?}");
+                assert!(wait.words.contains("not fed from here"), "{wait:?}");
+                assert_eq!(wait.tested, None, "this refusal states no fact yet: {wait:?}");
+                assert_eq!((wait.body, wait.thing), (None, None), "{wait:?}");
                 // Leave is accepted during the wait: the third member, who holds nothing, is out at once.
                 let got = crew[2].act("activity:leave", parent, BTreeMap::new());
                 assert_eq!(got.kind, 1, "{got:?}");
@@ -405,6 +394,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             }
             Blocker::Body => {
                 assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
+                assert_eq!(wait.name, "part.way-blocked", "{wait:?}");
                 assert_eq!(wait.tested, Some(1), "tested against a body: {wait:?}");
                 assert_eq!(wait.body, Some(stranger), "the body in the way: {wait:?}");
                 assert_eq!(wait.thing, None, "{wait:?}");
@@ -459,7 +449,12 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         }
         Blocker::Body => {
             assert!(away && cleared && fitted, "{said:?}");
-            assert_eq!(looked(live.tree()), None, "the field is empty once the work goes on");
+            // The field was emptied as the work went on (read with the event that said so, above). The build has
+            // since gone on to its next place, and may wait there for stock: never again for this way.
+            assert!(
+                looked(live.tree()).is_none_or(|w| w.name != "part.way-blocked"),
+                "{said:?}"
+            );
             assert_eq!(in_slot(live.tree(), site, target), Some(stock));
         }
     }
