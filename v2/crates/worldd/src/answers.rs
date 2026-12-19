@@ -9828,13 +9828,6 @@ impl Clock {
             return;
         };
         let at = self.durable.at();
-        checkpoint::diag(format_args!(
-            "tick {} records {} durable {} waiting {:?}",
-            self.tick,
-            self.records,
-            at.record,
-            self.unsynced.as_ref().map(|u| u.record)
-        ));
         // #5739: one sealed while the log was behind is handed to the writer once the log is on the disk up to its
         // record; until then the log after it counts toward the next.
         if let Some(u) = self.unsynced.take() {
@@ -9842,7 +9835,6 @@ impl Clock {
                 self.unsynced = Some(u);
                 return;
             }
-            checkpoint::diag(format_args!("handed {}", u.record));
             u.hand(c);
         }
         c.appended(std::mem::take(&mut self.since));
@@ -9889,7 +9881,6 @@ impl Clock {
             Ok(sealed) => sealed,
             Err(e) => return not_taken(&e),
         };
-        checkpoint::diag(format_args!("sealed {} durable {}", self.records, at.record));
         self.unsealed = false;
         let mut nodes = std::mem::take(&mut self.fresh);
         nodes.append(&mut sealed.nodes);
@@ -16416,11 +16407,8 @@ mod tests {
             self.disk.append(bytes)
         }
         fn sync(&mut self) -> R<()> {
-            checkpoint::diag(format_args!("log-sync-begin"));
             thread::sleep(self.delay);
-            let out = self.disk.sync();
-            checkpoint::diag(format_args!("log-sync-end"));
-            out
+            self.disk.sync()
         }
         fn read(&mut self) -> R<Vec<u8>> {
             self.disk.read()
@@ -16483,9 +16471,7 @@ mod tests {
                     answers.push(send(&world, &toggle(body, thing, sequence, expiry)));
                     thread::sleep(Duration::from_millis(5));
                 }
-                let on_disk = checkpointed(&dir);
-                checkpoint::diag(format_args!("look {on_disk:?}"));
-                seen.extend(on_disk);
+                seen.extend(checkpointed(&dir));
             }
         };
         // The ticks the world runs under the load, by the parts it logs: a tick with no change logs none, so this is
@@ -16500,9 +16486,7 @@ mod tests {
         };
         let first = checkpointed(&dir).last().copied().unwrap_or(0);
         let parts_before = logged_parts(&store.disk.bytes());
-        checkpoint::diag(format_args!("load-begin first {first}"));
         load(3.0, &mut seen);
-        checkpoint::diag(format_args!("load-end"));
         let ticks = logged_parts(&store.disk.bytes()) - parts_before;
         let under_load = seen.iter().filter(|&&r| r > first).count();
 
