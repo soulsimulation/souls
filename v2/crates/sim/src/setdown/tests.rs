@@ -23,7 +23,7 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{Audience, parse_kinds, plain, show};
 
-use super::{Ask, Chosen, SetDown, What, World, judge, judge_on, part, plan, root_of};
+use super::{Ask, Chosen, SetDown, What, World, judge, judge_on, part, plan, rest_on, root_of};
 use crate::edit::safety::{Known, Who};
 use crate::ground::scene::Scene;
 use crate::ground::{HUMAN_RADIUS, OpenGround};
@@ -1245,4 +1245,176 @@ fn root_y(e: &Eden, sd: &SetDown) -> i64 {
         .plus(sd.chosen.pose.position)
         .unwrap()
         .y
+}
+
+/// #8503: a made-up thing of several heights 3 m east of a new holder at `spot` on N2's small built world, its boxes
+/// `rows` (N1's rows, mm) and its one slot at `slot` mm up, as a table's top slot is.
+fn tiered(e: &mut Eden, spot: Vec3, rows: &[[u64; 7]], slot: u64) -> (Id, Id) {
+    let holder = e.on_ground(spot);
+    let g = e.ground;
+    let solids = rows
+        .iter()
+        .map(|r| Value::Array(r.map(Value::Uint).to_vec()))
+        .collect();
+    let slots = vec![Value::Array(
+        [1, 0, slot, 0, 0, 9].map(Value::Uint).to_vec(),
+    )];
+    let fields = BTreeMap::from([
+        (crate::ground::scene::F_SOLIDS, Value::Array(solids)),
+        (crate::ground::scene::F_SLOTS, Value::Array(slots)),
+    ]);
+    let kind = e.names[3].clone();
+    let at = Vec3::new(spot.x + 3_000_000, 0, spot.z);
+    (holder, e.create_with(kind, g, at, g, fields))
+}
+
+/// A thing's boxes where it stands, in the root's frame.
+fn boxes_of(e: &Eden, id: Id) -> Vec<replica::kinds::solid::Solid> {
+    let t = &e.town.tree;
+    let x = root_of(t, id).unwrap();
+    let n = t.node(t.handle(id).unwrap()).unwrap();
+    replica::kinds::solid::now(n.fields(), x.pos, x.rot).unwrap()
+}
+
+/// A wide low top 1.2 m by 1.8 m and 760 mm high, as [`tiered`]'s first row.
+const LOW_TOP: [u64; 7] = [0, 0, 600, 900, 0, 0, 760];
+
+/// #8503: a footprint over two levels. A wide top at 760 mm has a layer 16 mm thick and 200 mm square lying on its
+/// middle, too small for a carry weight (380 by 240 mm) to lie wholly on. Set on the thing, the weight goes down over
+/// the middle: the layer is under its middle and bears it, so it rests at 776 mm, on the layer, where a creator's
+/// place at the same point rests it ([`rest_on`]). Before #8503 it was planned at 760 mm, the top it was tried on,
+/// 16 mm inside the layer.
+#[test]
+fn a_thing_over_two_levels_rests_on_the_higher_one_under_its_middle() {
+    let mut e = built();
+    let spot = Vec3::new(-39_000_000, 0, 30_000_000);
+    let (holder, table) = tiered(&mut e, spot, &[LOW_TOP, [0, 0, 100, 100, 0, 760, 776]], 760);
+    let w = e.weight_for(holder);
+    let (c, _) = e
+        .set_down(holder, What::Held(w), Word::On, Some(table), Facing::AsItWas)
+        .unwrap_or_else(|r| panic!("set on the thing: {}: {}", r.name, r.detail));
+    assert_eq!(c.surface, table);
+    let (at, on) = (e.pos(w), e.pos(table));
+    assert_eq!([at.x, at.z], [on.x, on.z], "over the middle");
+    assert_eq!(at.y - on.y, 776_000, "on the layer under its middle");
+    let placed = rest_on(&e.town.tree, table, Vec3::new(at.x - on.x, 0, at.z - on.z));
+    assert_eq!(placed, Some(776_000), "where a creator's place rests it");
+}
+
+/// #8503: a thing of several heights fills with things set on it, each on what is under its own footprint. The wide
+/// top at 760 mm carries a strip 16 mm thick and 400 mm wide across it (a second level a weight lies wholly on) and,
+/// by one corner, a box 200 mm square standing 200 mm above the top, too narrow for a weight to lie wholly on.
+/// Weights are set on it until one is refused. Each one committed passed the set-down's judge, rests at the level a
+/// creator's place at its middle rests at ([`rest_on`]), and meets none of the thing's boxes by more than a touch:
+/// none rests in the strip or in the standing box. Both levels are used, and the refusal that ends it is
+/// `setdown.no-room`. Before #8503 a place whose footprint lay partly over the strip or the standing box was planned
+/// at the level of the top it was tried on, inside that box, and the judge refused it `edit.overlaps-thing` though
+/// free places remained.
+#[test]
+fn a_top_of_several_heights_fills_with_nothing_resting_in_its_boxes() {
+    use crate::activity::carry::overlap;
+    let mut e = built();
+    let spot = Vec3::new(-39_000_000, 0, 30_000_000);
+    let rows = [
+        LOW_TOP,
+        [0, 0, 600, 200, 0, 760, 776],
+        [400, 650, 100, 100, 0, 760, 960],
+    ];
+    let (holder, table) = tiered(&mut e, spot, &rows, 760);
+    let own = boxes_of(&e, table);
+    let on = e.pos(table);
+    let mut levels = BTreeMap::new();
+    let ended = loop {
+        let w = e.weight_for(holder);
+        match e.set_down(holder, What::Held(w), Word::On, Some(table), Facing::AsItWas) {
+            Ok(_) => {}
+            Err(r) => break r,
+        }
+        let at = e.pos(w);
+        let placed = rest_on(&e.town.tree, table, Vec3::new(at.x - on.x, 0, at.z - on.z));
+        assert_eq!(
+            placed,
+            Some(at.y - on.y),
+            "weight {}: where a creator's place rests it",
+            levels.values().sum::<usize>()
+        );
+        for b in boxes_of(&e, w) {
+            for o in own.iter().filter(|o| overlap(&b.ring, &o.ring)) {
+                let deep = b.y1.min(o.y1) - b.y0.max(o.y0);
+                assert!(
+                    deep <= crate::edit::safety::TOUCH,
+                    "a weight at {at:?} rests {deep} µm inside the box {o:?}"
+                );
+            }
+        }
+        *levels.entry(at.y - on.y).or_insert(0usize) += 1;
+        assert!(levels.values().sum::<usize>() < 60, "it fills: {levels:?}");
+    };
+    assert_eq!(ended.name, "setdown.no-room", "{}: {levels:?}", ended.detail);
+    assert!(
+        levels.get(&760_000).is_some_and(|n| *n >= 2) && levels.get(&776_000).is_some_and(|n| *n >= 2),
+        "both levels hold weights: {levels:?}"
+    );
+}
+
+/// #8503: an obstructed place is refused by the rule that was there (#8001). A weight put down on the wide top where
+/// a box stands on it (its foot at the top's height, inside the standing box) is refused `edit.overlaps-thing`, naming
+/// both, by the set-down's judge.
+#[test]
+fn a_place_inside_a_box_standing_on_a_top_is_refused_as_through_it() {
+    let mut e = built();
+    let spot = Vec3::new(-39_000_000, 0, 30_000_000);
+    let rows = [LOW_TOP, [400, 650, 100, 100, 0, 760, 960]];
+    let (holder, table) = tiered(&mut e, spot, &rows, 760);
+    let w = e.weight_for(holder);
+    let on = e.pos(table);
+    let g = e.ground;
+    let into = Pose {
+        frame: Frame {
+            node: g,
+            slot: None,
+        },
+        position: Vec3::new(on.x + 300_000, on.y + 760_000, on.z + 600_000),
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: table,
+            height: 0,
+        },
+    };
+    let id = e.mint.mint().unwrap();
+    let entries = crate::slots::hands::transfer_at(&e.header(), w, Audience::Everyone, into, id);
+    let soul = e.souls[&holder];
+    let p = part(
+        &e.header(),
+        e.town.doors.next,
+        e.at,
+        soul,
+        Cause::World,
+        entries.to_vec(),
+    )
+    .unwrap();
+    let (whos, _) = e.bodies();
+    let r = judge(&e.town.tree, &e.header(), Some(g), &p, &whos)
+        .expect_err("a place inside the standing box is refused");
+    assert_eq!(r.name, crate::edit::safety::OVERLAPS, "{}", r.detail);
+    assert!(
+        r.detail.contains(&show(w)) && r.detail.contains(&show(table)),
+        "{}",
+        r.detail
+    );
+}
+
+/// #8503: a thing whose boxes say no more than one height is set on as before. One box 975 mm high with a slot at
+/// 752 mm inside it (a model's whole bounds as its one box, its top slot below what stands on its top): a weight set
+/// on it rests on the box's top, at 975 mm, over its middle. Nothing in one box says where its top is lower.
+#[test]
+fn a_thing_of_one_box_is_set_on_at_its_top_as_before() {
+    let mut e = built();
+    let spot = Vec3::new(-39_000_000, 0, 30_000_000);
+    let (holder, table) = tiered(&mut e, spot, &[[0, 0, 382, 590, 0, 0, 975]], 752);
+    let w = e.weight_for(holder);
+    e.set_down(holder, What::Held(w), Word::On, Some(table), Facing::AsItWas)
+        .unwrap_or_else(|r| panic!("set on the thing: {}: {}", r.name, r.detail));
+    let (at, on) = (e.pos(w), e.pos(table));
+    assert_eq!([at.x - on.x, at.y - on.y, at.z - on.z], [0, 975_000, 0]);
 }
