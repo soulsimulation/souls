@@ -1555,11 +1555,24 @@ mod tests {
         assert_eq!(slots.place(moved), Some(&now));
     }
 
-    /// #8726, on what main has too. Case 4: a chair put into a slot that has a point, of a thing at rest, has its
-    /// place there, as a start registers it. Cases 1 and 5: a chair moved with its sitter has its place where it now
-    /// rests once the sitter has left, though nothing moves it again.
+    /// #8726 case 4: a chair put into a slot that has a point, of a thing at rest, has its place there, as a start
+    /// registers it.
     #[test]
-    fn i8726_places_follow_into_a_resting_slot_and_under_a_sitter() {
+    fn i8726_places_follow_into_a_resting_slot() {
+        follows_as_a_start_reads(false);
+    }
+
+    /// #8726 case 5: a chair moved while a body was in it has its place where it now rests once the body has left, though
+    /// nothing moves it again.
+    #[test]
+    fn i8726_a_place_that_could_not_follow_is_read_again_once_free() {
+        follows_as_a_start_reads(true);
+    }
+
+    /// Two chairs, each registered 20 m from where it now rests: one in a resting thing's slot, one on the ground with a
+    /// body in it. Both are moved; the body leaves; a tick passes in which nothing moves. Asserts the place of the one in
+    /// use (`used`), or of the one in the slot, is the one a start registers.
+    fn follows_as_a_start_reads(used: bool) {
         use replica::ids::Scope;
         use replica::rules::json;
         let leg = |n: &str| replica::bodies::Resource {
@@ -1654,11 +1667,14 @@ mod tests {
             &entries,
             &BTreeSet::from([put, sat]),
         );
-        assert_eq!(
-            slots.place(put),
-            Some(now(put)),
-            "in a resting slot: as a start reads it"
-        );
+        if !used {
+            assert_eq!(
+                slots.place(put),
+                Some(now(put)),
+                "in a resting slot: as a start reads it"
+            );
+            return;
+        }
         assert_eq!(slots.holder(sat), Some(body), "still in it");
         slots.release_body(body);
         // The next tick: nothing moved.
