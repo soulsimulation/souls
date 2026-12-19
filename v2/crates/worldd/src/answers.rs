@@ -9995,16 +9995,15 @@ impl Clock {
 /// again from where it stood, its place let go between sends (#5808), so the same walk ends the same way; a walk to
 /// another point moves it, and its place with it. Whole within an answer's [`replica::intents::DETAIL_MOST`] bytes.
 ///
-/// #8513: `thing` is given for a walk to a thing whose place had changed each time the walk came to where it was sent
-/// (the walk went on to its new place [`crate::bodies::WALK_AGAIN`] times): how far from the thing the body stands
-/// now, mm, when both are in one frame. Its words say only that, and name nobody and no place.
+/// #8513: `thing` is given for a walk to a thing whose place had changed when the walk came to where it was last sent
+/// and that was not sent on again: how far from the thing the body stands now, mm, when both are in one frame. Its
+/// words say only that, with no count, and name nobody and no place.
 fn stopped_short_detail(mm: u64, thing: Option<Option<u64>>) -> String {
     if let Some(away) = thing {
         let far = away.map_or_else(String::new, |mm| format!(" {mm} mm from it"));
         return format!(
-            "stopped{far}: it was no longer where the walk was sent, each of the {} times the walk came there; \
-             next: look for where it is now, then walk to it again once it is at rest",
-            u32::from(crate::bodies::WALK_AGAIN) + 1
+            "stopped{far}: it had moved again when the walk came to where it was sent; next: look for where it is \
+             now, then walk to it again once it is at rest"
         );
     }
     format!(

@@ -176,6 +176,86 @@ fn a_thing_moved_since_the_map_heard_of_it_is_walked_to_where_the_world_has_it()
     assert_ne!(b.gap_of(None, moved, walker), u64::try_from(far).ok());
 }
 
+/// A thing made after the walking map was built is in the world's tree only: a walk to it is sent to where it is, it
+/// is there for the check a client runs, and the distance told is the distance to it. With the map's tree alone (as
+/// before the fix) the walk is refused: the map has no such node.
+#[test]
+fn a_thing_made_after_the_map_was_built_is_walked_to_where_the_world_has_it() {
+    use replica::effects::{Body, Cause, Change, ChangeRec, Effect, Envelope, Rest};
+    let (mut b, live, closed) = bench();
+    let (walker, ground, root) = (
+        live.nodes["walker"],
+        live.nodes["ground"],
+        live.nodes["world"],
+    );
+    let like = live
+        .tree
+        .node(live.tree.handle(live.nodes["moved"]).unwrap())
+        .unwrap();
+    let (kind, fields) = (like.kind().clone(), like.fields().clone());
+    let header = import_eden::header(root, &live.rules).unwrap();
+    let version = live.tree.next();
+    let mut now = replica::apply::Replica::restored(header, live.tree, version);
+    let made = Id::new(Scope([0x96; 16]), 999).unwrap();
+    assert!(b.town.tree.handle(made).is_none() && now.tree().handle(made).is_none());
+    let at = Vec3::new(-20 * M, 0, 4 * M);
+    let effect = Effect {
+        envelope: Envelope {
+            sequence: now.version(),
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: ground,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: Change::Create {
+                node: made,
+                kind,
+                pose: Pose {
+                    frame: Frame {
+                        node: ground,
+                        slot: None,
+                    },
+                    position: at,
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: ground,
+                        height: 0,
+                    },
+                },
+                audience: Audience::Everyone,
+                fields,
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    sim::commit::write(&mut now, &[effect]).expect("made");
+    let world = World {
+        tree: now.tree(),
+        closed: &closed,
+    };
+    let ask = Ask::Walk {
+        node: made,
+        point: None,
+        gait: None,
+    };
+    let refused = b.goal(None, walker, made, None).unwrap_err();
+    assert_eq!(refused.name, "node-missing", "the map alone: {refused:?}");
+    assert!(!b.seen(None, walker, &ask).has);
+    let to = b.goal(Some(&world), walker, made, None).expect("a goal");
+    assert!(to.node == ground && level(to.point(), at) < 1_000, "{to:?}");
+    assert!(b.seen(Some(&world), walker, &ask).has);
+    assert_eq!(b.thing_spot(Some(&world), made), Some((ground, to.point())));
+    let far = level(Vec3::new(0, 0, 26 * M), at) / 1000;
+    assert_eq!(
+        b.gap_of(Some(&world), made, walker),
+        u64::try_from(far).ok()
+    );
+}
+
 /// A thing in a closed container is, for a walk, a node that is not there: the same name and words as an id the
 /// world never had, no place, no distance, and not there for the check a client runs. The container is walked to.
 #[test]

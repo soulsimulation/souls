@@ -31,6 +31,10 @@ use world_child::SpawnWorld;
 /// table's pitch, with another body's room beside.
 const NEAR: i64 = 1_600_000;
 
+/// How near the thing's support a done walk ends, µm: [`NEAR`] less half the fixture's table (a body's room and the
+/// spot table's pitch).
+const BESIDE: i64 = NEAR - 385_000;
+
 /// The world's end of the gateway's socket, as one Soul: its socket, id, last sequence and the world's lineage.
 struct Client(UnixStream, Id, u64, Scope);
 
@@ -565,6 +569,46 @@ fn a_walk_to_a_thing_carried_twice_ends_where_it_now_stands() {
     r.arrived("moved twice", r.other, cup);
 }
 
+/// A thing with a collision box, carried in two hands and set down on the open ground (its set-down is the one the
+/// walking map may not hear of): a walk to it ends beside it, never inside its box, and says truly how far it is.
+#[test]
+fn a_walk_to_a_boxed_thing_set_down_on_open_ground_ends_beside_it() {
+    let mut r = Run::open("boxed-ground");
+    let (chair, ground, me) = (r.id("chair"), r.id("ground"), r.me);
+    r.a.done("eden:walk", chair, BTreeMap::new());
+    let thing = Value::Array(vec![Value::Array(vec![
+        Value::Bytes(b"thing".to_vec()),
+        chair.to_value(),
+    ])]);
+    r.a.done("eden:pick_up", me, BTreeMap::from([(1, thing)]));
+    assert_eq!(placed(&r.dir, chair).0, me, "in the body's hands");
+    r.a.done("eden:walk", ground, ground_point(10_000, 30_000));
+    let on = BTreeMap::from([
+        (1, Value::Text(Name::new("place:on").unwrap())),
+        (2, ground.to_value()),
+    ]);
+    r.a.done("hands:set-down", chair, on);
+    let (parent, at) = r.now(chair);
+    assert_eq!(parent, ground, "on the ground");
+    r.a.done("eden:walk", ground, ground_point(10_000, 22_000));
+    r.b.done("eden:walk", chair, BTreeMap::new());
+    let end = last_end(&r.dir, &r.im.tree, r.other);
+    let off = flat(end.at, at);
+    println!("boxed, on the ground: the thing at {at:?}; {end:?}; {off} um from its origin");
+    assert!(end.how.starts_with("done"), "{end:?}");
+    // Its box is 200 mm each way from its origin, and a body is 280 mm wide: nearer than both, it stands in it.
+    assert!(
+        off >= 480_000,
+        "inside the thing's box: {off} um from its origin"
+    );
+    assert!(off < NEAR, "done {off} um from the thing");
+    let told = end.told.expect("a distance is told") as i64;
+    assert!(
+        (off - told * 1_000).abs() <= 300_000,
+        "told {told} mm, stood {off} um from its origin (its shape is up to 283 mm nearer)"
+    );
+}
+
 /// What the fix leaves as it was: a walk to a thing nobody moved, to a fixed place by a point, and to a body.
 #[test]
 fn a_walk_to_a_body_a_point_or_a_thing_nobody_moved_ends_as_before() {
@@ -646,8 +690,10 @@ const COFFEE_CUP: &str = "e_503a2c3b";
 const PROJECTOR_TABLE: &str = "e_d79f8ab5";
 
 /// The case as it was first seen, on the served Mars template, its layout as it is: a cup carried from the coffee
-/// table to the projector table, and a walk to it before and after. A walk answered done stands beside the cup; one
-/// that cannot come near says so by name (the way up to that table is #8412's).
+/// table to the projector table, and a walk to it before and after. A walk answered done says truly how far from the
+/// cup it stands and stands beside the table the cup is on ([`BESIDE`] of its shape: this table is not the fixture's,
+/// so the gap is to the support, not to the cup); one that cannot come near says so by name (the way up to that table
+/// is #8412's).
 #[test]
 #[ignore = "needs the Mars template's facts file and a built worldd (see tests/mars.rs)"]
 fn a_walk_to_the_cup_carried_to_the_projector_table_is_done_only_beside_it() {
@@ -705,8 +751,19 @@ fn a_walk_to_the_cup_carried_to_the_projector_table_is_done_only_beside_it() {
         "Mars, after: {after:?}; {end:?}; {off} um from the cup at {at:?}, {} um from its old home",
         flat(end.at, home)
     );
-    assert!(
-        after.is_err() || off < NEAR,
-        "done {off} um from the cup: {end:?}"
-    );
+    if after.is_ok() {
+        assert!(end.how.starts_with("done"), "{end:?}");
+        let told = end.told.expect("a distance is told") as i64;
+        assert!(
+            (told * 1_000 - off).abs() < 100_000,
+            "told {told} mm, stood {off} um from the cup"
+        );
+        let beside = replica::select::gap(&r.im.tree, table, r.id("world"), end.at)
+            .expect("the gap to the table's shape");
+        println!("Mars, after: {beside} um from the table's shape");
+        assert!(
+            beside <= BESIDE,
+            "done {beside} um from the table the cup is on: {end:?}"
+        );
+    }
 }
