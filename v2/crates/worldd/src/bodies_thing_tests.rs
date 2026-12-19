@@ -561,3 +561,77 @@ fn the_owner_of_a_closed_container_walks_to_what_is_in_it_and_nobody_else_does()
     assert_eq!(refused.name, "node-missing");
     assert_eq!(b.gap_of(Some(&world), inside, walker), None);
 }
+
+/// #8812 point 3, by hand: why a walk to a thing on the Mars dojo's projector table ends 1.42 m from the table. Prints
+/// each place the spot table tries round the table's middle (the fine ones out to 400 mm, then rings 700 mm apart),
+/// and the nearest ground the same walker may stand on and reach at all, on a 50 mm grid.
+#[test]
+#[ignore = "by hand: needs the Mars template's facts file (MARS_FACTS; tests/mars.rs)"]
+fn i8812_the_places_round_the_projector_table() {
+    let facts = std::env::var("MARS_FACTS").expect("MARS_FACTS");
+    let text = std::fs::read_to_string(facts).expect("the facts");
+    let (im, seeded) = (
+        import_eden::load(&text).expect("Mars"),
+        import_eden::load(&text).expect("Mars"),
+    );
+    let (ground, table) = (im.nodes["ground"], im.nodes["e_d79f8ab5"]);
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let mut town = Town::new(
+        im.tree,
+        ground,
+        sim::links::Doors::new(header, im.rules, next),
+    )
+    .expect("the map");
+    let tree = &seeded.tree;
+    let r = select::resolve(tree, &Spot::Middle(table), None, &|_, _| false).expect("its middle");
+    let spot::Spot::Stand(t) = spot::once(&r) else {
+        panic!("a point")
+    };
+    let (on, middle) = (t.node, t.point());
+    let from = (ground, Vec3::new(-6 * M, 0, -30 * M));
+    let view = town.view();
+    let shape = |p: Vec3| select::gap(tree, table, on, p).expect("the gap to its shape") / 1000;
+    println!("the table's middle {middle:?} on {on:?}");
+    let at = |p: Vec3, r: i64, k: i64, n: i64| {
+        let off = Quat::from_yaw_mdeg(k * 360_000 / n)
+            .and_then(|q| q.rotate(Vec3::new(0, 0, r)))
+            .unwrap();
+        Vec3::new(p.x + off.x, p.y, p.z + off.z)
+    };
+    let fine = (1..=4).map(|i| (i * sim::spots::NEAR_PITCH, sim::spots::NEAR_EACH));
+    let rings = (1..=4).map(|i| (i * sim::spots::PITCH, 6_283 * i / 1_000));
+    for (r, n) in fine.chain(rings) {
+        for k in 0..n {
+            let p = at(middle, r, k, n);
+            let why = match (view.on_map(on, p), view.stand_reached(on, p, from)) {
+                (false, _) => "no ground to stand on",
+                (true, None) => "a passage, or out of reach",
+                (true, Some(_)) => "FREE",
+            };
+            println!(
+                "ring {} mm, {k} of {n}: {} mm from its shape: {why}",
+                r / 1000,
+                shape(p)
+            );
+        }
+    }
+    let mut free: Vec<(i64, i64, Vec3)> = Vec::new();
+    for x in -60..=60 {
+        for z in -60..=60 {
+            let p = Vec3::new(middle.x + x * 50_000, middle.y, middle.z + z * 50_000);
+            if view.stand_reached(on, p, from).is_some() {
+                free.push((shape(p), level(p, middle) / 1000, p));
+            }
+        }
+    }
+    free.sort_unstable_by_key(|(s, m, _)| (*s, *m));
+    println!(
+        "on the grid, {} free; nearest its shape: {:?}",
+        free.len(),
+        &free[..free.len().min(5)]
+    );
+    free.sort_unstable_by_key(|(_, m, _)| *m);
+    println!("nearest its middle: {:?}", &free[..free.len().min(5)]);
+    assert!(!free.is_empty());
+}

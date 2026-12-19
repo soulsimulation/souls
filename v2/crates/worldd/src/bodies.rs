@@ -2263,7 +2263,7 @@ impl Bodies {
                 .map(|(frame, at)| Target::new(frame, at))
                 .ok_or_else(|| refusal("body-unknown", body)),
             ThingAt::Held(holder) => self.goal(world, body, holder, None),
-            ThingAt::At(t) => Ok(t),
+            ThingAt::At(t) => Ok(self.off_low(world, body, node, t).unwrap_or(t)),
         }
     }
 
@@ -2284,6 +2284,58 @@ impl Bodies {
             spot::Spot::Stand(t) => Ok(ThingAt::At(t)),
             spot::Spot::Slot { .. } => Err(refusal("move.no-point", node)),
         }
+    }
+
+    /// #8812: where a walk to thing `node` at `t` ends when the walkers' ground does not go round it: the thing has
+    /// boxes of its own, all lower than a step ([`sim::ground::STEP`]) and none wide enough to stand on
+    /// ([`sim::spots::ON_DEPTH`] in from each edge), and a body may stand at its middle. Beside it, on the walker's
+    /// side, a body's radius and the walk's clearance off its shape, where the granted place would be on top of it.
+    /// `None` for any other thing: the place is the spot table's. Read once as a walk starts (and as it is sent on):
+    /// its boxes, then at most [`OFF_LOW_STEPS`] measures of its shape.
+    fn off_low(
+        &mut self,
+        world: Option<&World<'_>>,
+        body: Id,
+        node: Id,
+        t: Target,
+    ) -> Option<Target> {
+        use sim::ground::{MARGIN, STEP, scene};
+        let at = t.point();
+        let tree = world.map_or(&self.town.tree, |w| w.tree);
+        let (h, floor) = (tree.handle(node)?, tree.handle(t.node)?);
+        let boxes = scene::solids_under(tree, h, floor).ok()?;
+        let foot = boxes.iter().map(|b| b.y0).min()?;
+        let wide = |b: &scene::Solid| {
+            let side = |i: usize| {
+                let (p, q) = (b.ring[i], b.ring[i + 1]);
+                let d = |k: usize| i128::from(p[k] - q[k]).pow(2);
+                (d(0) + d(1)).isqrt()
+            };
+            side(0).min(side(1)) >= 2 * i128::from(sim::spots::ON_DEPTH)
+        };
+        if boxes.iter().any(|b| b.y1 - foot > STEP * 1000 || wide(b)) {
+            return None;
+        }
+        let room = (self.town.size_of(body).radius_mm() + MARGIN) * 1000;
+        let from = self
+            .pose(body)
+            .filter(|(f, _)| *f == t.node)
+            .map(|(_, p)| p);
+        if !self.town.view_for(body).ok()?.on_map(t.node, at) {
+            return None;
+        }
+        let tree = world.map_or(&self.town.tree, |w| w.tree);
+        let mut off = room;
+        for _ in 0..OFF_LOW_STEPS {
+            let p = beside(at, from, off);
+            let gap = select::gap(tree, node, t.node, p).ok()?;
+            if gap >= room {
+                return Some(Target::new(t.node, p));
+            }
+            // No nearer way out than what is missing; a millimetre more, so the measure ends.
+            off += room - gap + 1_000;
+        }
+        None
     }
 
     /// The body that holds `node` in `tree`: the nearest body above it, at any depth (a thing in a bag in a hand).
@@ -4802,6 +4854,9 @@ mod map_tests {
         );
     }
 }
+
+/// The most measures of a low thing's shape a walk to it takes to find the point beside it ([`Bodies::off_low`]).
+const OFF_LOW_STEPS: usize = 64;
 
 /// How far from another Soul a walk to its body ends, µm (0.133 Q2): near enough to talk, out of its space.
 const SPEAKING: i64 = 1_200_000;
