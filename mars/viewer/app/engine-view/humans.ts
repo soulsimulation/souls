@@ -304,6 +304,8 @@ type View = {
   handAt?: [number, number, number];
   /** #8653: while one hand reaches for a thing, where the body's other move under way touches, world metres. */
   otherAt?: [number, number, number];
+  /** #8653: by hand, where the thing it last took had rested, world metres, and how long ago (s). */
+  takenAt?: { left?: { at: [number, number, number]; age: number }; right?: { at: [number, number, number]; age: number } };
   /** #8127: the activity this body does on the world's beat as a member of one (v2 takes.ts `onBeat`); absent: its own phase. */
   onBeat?: string;
   prevAct?: string;
@@ -371,6 +373,9 @@ export type Diag = {
 type Source = 'hands' | 'grip' | 'frame' | 'sleep' | 'expression' | 'water' | 'carry' | null;
 /** Seconds a carried thing's hand takes to come up to the carry point once it is held. */
 const CARRY_EASE = 0.4;
+/** #8653: a seated body holds a thing this far above where it took it from, m, while that place is this near, m (a listed
+ *  stand-in: the world says which hand holds a thing, not where in the air). */
+const HELD_OVER = 0.06, HELD_NEAR = 0.9;
 /**
  * One person in a random-access frame (take replay / scrubbing). `walk` is the Walk clip weight
  * (0–1) and `walkDist` the metres walked along the track so far, so the Walk phase is a pure
@@ -473,6 +478,8 @@ export type SampledHuman = {
   handAt?: [number, number, number];
   /** #8653: while one hand reaches for a thing, where the body's other move under way touches, world metres. */
   otherAt?: [number, number, number];
+  /** #8653: by hand, where the thing it last took had rested, world metres, and how long ago (s). */
+  takenAt?: { left?: { at: [number, number, number]; age: number }; right?: { at: [number, number, number]; age: number } };
   /** #8127: the activity this body does on the world's beat as a member of one (v2 takes.ts `onBeat`); absent: its own phase. */
   onBeat?: string;
   /** #5624: the newest one-off gesture as the take records it (v2 takes.ts `gestureSpan`, world µs), from its start until
@@ -1112,7 +1119,7 @@ export class HumanViews {
       v.activity = act;
       if(v.handActuator&&!f.handActuator)v.lastHandActuator=v.handActuator;else if(f.handActuator)v.lastHandActuator=undefined;
       v.handActuator=f.handActuator;v.handActuatorTime=f.handActuatorTime;v.watering=f.watering;v.wateringTime=f.wateringTime;v.letGo=f.letGo;v.letGoTime=f.letGoTime;v.cup=f.cup;v.cupTime=f.cupTime;v.transfer=f.transfer;v.transferTime=f.transferTime;
-      v.itemPose=f.itemPose; v.formPress=formPresses(f.formPress); v.pointAim=pointAimOf(f.pointAim); v.pointAimTime=f.pointAimTime; v.gestureHand=f.gestureHand; v.handAt=f.handAt; v.otherAt=f.otherAt; v.onBeat=f.onBeat; v.gestureSpan=f.gestureSpan; v.gestureSpanTime=f.gestureSpanTime;
+      v.itemPose=f.itemPose; v.formPress=formPresses(f.formPress); v.pointAim=pointAimOf(f.pointAim); v.pointAimTime=f.pointAimTime; v.gestureHand=f.gestureHand; v.handAt=f.handAt; v.otherAt=f.otherAt; v.takenAt=f.takenAt; v.onBeat=f.onBeat; v.gestureSpan=f.gestureSpan; v.gestureSpanTime=f.gestureSpanTime;
       v.sleepPose = f.sleepPose;
       v.shore = f.shore;
       v.shoreTime = f.shoreTime;
@@ -1156,7 +1163,7 @@ export class HumanViews {
       v.prevAct = f.prevActivity ?? (spanBack ? span!.activity : undefined);v.prevInstrument=f.prevInstrument;
       v.prevDuration = spanOn && spanNow! >= span!.end && v.prevAct === span!.activity ? (span!.end - span!.start) / 1e6 : f.prevActivityDuration;
       v.prevWaveDuration=f.prevWaveDuration;v.waveRestAge=f.waveRestAge;v.waveSamples=spanOn?gestureWaves(f.waveSamples,span!,spanNow!):f.waveSamples;v.waveClock=f.waveClock;
-      v.prevBase = v.prevAct === undefined ? undefined : baseOf(v.prevAct, f.prevBaseActivity);
+      v.prevBase = v.prevAct === undefined ? undefined : baseOf(v.prevAct, f.prevBaseActivity ?? (f.postureChange ? undefined : f.baseActivity)); // #8653: no base recorded in the windows kept and no change of posture: the same one
       v.partner = f.partner;
       v.partnerP = undefined;
       v.handHold = f.handHold; v.rps = f.rps; v.hgTick = f.handGameTick; v.hgDt = f.handGameDt; v.holdP = undefined;
@@ -1647,8 +1654,9 @@ export class HumanViews {
       ...heldProjections(v.heldEntries,v.nativeHands).map(p=>p.hand),
       ...v.heldArmOrigin?.hands??[],...v.heldArmOrigin?.history?.flatMap(p=>p.hands)??[]]):undefined;
     // Where a holding hand keeps its thing: the carry point from its shoulder. Seated, the thing clears the actual posed
-    // lap (never raise the body to fit it) and (#8653) the place the world says the body's other hand works at (a table's
-    // top, with the bowl on it), up to the shoulder. The other hand's place is the record's: none, no lift.
+    // lap (never raise the body to fit it) and (#8653) whatever is in front of it, so it is not drawn in the table: it is
+    // kept HELD_OVER above where the world had it rest when this hand took it there, and above the place the world says
+    // the body's other hand works at; no higher than the shoulder. Both places are the record's: none, no lift.
     const workAt = v.activity === 'reach' ? v.otherAt : act0?.mouth !== undefined ? v.handAt : undefined;
     let lapTop: number | undefined;
     const holdPoint = (i: number, current: {picture: HeldPicture}, entry: Parameters<typeof heldGripBounds>[1]) => {
@@ -1659,7 +1667,10 @@ export class HumanViews {
       if (bottom === undefined) return target;
       if (lapTop === undefined) { lapTop = -Infinity; for (const refs of v.surf.leg?.values() ?? []) eachSkinnedWorld(refs,V(),p=>{lapTop=Math.max(lapTop!,p.y);}); }
       if (Number.isFinite(lapTop)) target.y = Math.max(target.y,lapTop-bottom);
-      if (workAt) target.y = Math.max(target.y,Math.min(workAt[1]-bottom,shoulder.y));
+      const from = v.takenAt?.[armSide(v,i)], near = from && Math.hypot(from.at[0]-target.x,from.at[2]-target.z) < HELD_NEAR ? 1-smooth((from.age-50)/8) : 0;
+      let top = workAt ? workAt[1]-bottom : -Infinity;
+      if (from && near > 0) top = Math.max(top,target.y+(from.at[1]+HELD_OVER-target.y)*near);
+      target.y += Math.max(0,Math.min(top,shoulder.y)-target.y)*sitW;
       return target;
     };
     const heldIn = (side: 'left' | 'right') => { for (const [id,current] of this.heldPictures.get(h.name) ?? []) if (current.hand === side) { const entry = v.heldEntries?.entries.find(e => e.id === id); if (entry) return {current,entry}; } };

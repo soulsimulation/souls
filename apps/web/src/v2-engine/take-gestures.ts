@@ -248,6 +248,17 @@ export function cut(gestures: Gesture[], at: number, run?: string): void {
   for (const g of gestures) if ((run === undefined || g.run === run) && g.start <= at && at < g.end) g.end = at;
 }
 
+/** #8653: for each hand, where the world had the thing it last took (or put) rest, world metres, and when, world µs: a
+ *  seated body keeps what it took from beside it about that high (humans.ts). Null with none in the last TAKEN_FOR. */
+export function takenAt(gestures: readonly Gesture[] | undefined, t: number): TakenAt | null {
+  let out: TakenAt | null = null;
+  for (const g of gestures ?? []) if (g.activity === REACH && g.hand && g.touch && g.start + REACH_IN <= t && t < g.start + REACH_IN + TAKEN_FOR) (out ??= {})[g.hand] = [g.touch[0] / 1000, g.touch[2] / 1000, g.touch[1] / 1000, g.start + REACH_IN];
+  return out;
+}
+export type TakenAt = { left?: [number, number, number, number]; right?: [number, number, number, number] };
+/** How long the page goes by that place, µs: a body's gestures are kept a little over a minute (bridge.ts). */
+export const TAKEN_FOR = 60_000_000;
+
 /** #8653: the reach still under way at `t` though a looped move has begun since: a loop lasts, so it is drawn from the
  *  reach's end and the hand is not taken off the thing partway (how long an arm takes is the page's stand-in, REACH_IN
  *  and the rest, so the loop's start is drawn late by what is left of it). Any other move begun since cuts the reach. */

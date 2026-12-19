@@ -35,10 +35,10 @@ const CUP_ENTRY = { owner: 'thing', points: { grip: { role: 'grip', at_mm: [0, 4
 const family = { kind: BODY, resources: [{ name: 'souls:hand-left', class: 2 as const, slot: 1 }, { name: 'souls:hand-right', class: 2 as const, slot: 2 }] };
 /** The world's moments: the cup into the left hand and, later, out of it onto the bench's other place; the body's looped
  *  move begins again `again` after each (the other hand works, as the world's record says). */
-const TAKE = T0 + 3_500_000, PUT = T0 + 7_500_000;
+const TAKE = T0 + 3_500_000, PUT = T0 + 9_500_000;
 
 type Frame = { at: number; activity: string; palm: Record<'left' | 'right', THREE.Vector3>; cup: THREE.Vector3 | null };
-function play(tpl: Awaited<ReturnType<typeof template>>, again: number): Frame[] {
+function play(tpl: Awaited<ReturnType<typeof template>>, again: number, contact = 'work'): Frame[] {
   const b = new V2Bridge({ rulesVersion: 'hand-between-moves/1' });
   const node = (id: string, parent: string | null, kind: string, pos: number[], extra = {}) => ({ id, parent, kind, pos: pos as [number, number, number], slot: null as number | null, rot: [Q, 0, 0, 0] as [number, number, number, number], at: null, ...extra });
   const cup = node('c.1', 't.1', CUP, [0, 0, 0], { slot: 2 }), rot = [Q, 0, 0, 0] as const;
@@ -46,7 +46,7 @@ function play(tpl: Awaited<ReturnType<typeof template>>, again: number): Frame[]
     node('k.1', null, 'souls:kind@1', [0, 0, 0], { defines: CUP, entry: enc(CUP_ENTRY) }), node('k.2', null, 'souls:kind@1', [0, 0, 0], { defines: BENCH, entry: enc(BENCH_ENTRY) }),
     node('t.1', 'w.0', BENCH, [0, 0, 0], { slots: [[1, 0, 460, 0, 90_000, 1], [2, 400, 760, -300, 0, 1], [3, 400, 760, 250, 0, 1]] }),
     node('b.7', 't.1', BODY, [0, 0, 0], { soul: 'fixture-soul', slot: 1, at: T0 }), cup], removed: [] } as never });
-  const work = (start: number, limb: string, run: string) => ({ body: 'b.7', name: 'souls:dine', target: 't.1', limbs: [limb, 'souls:eyes'], contact: 'work', run, start, ends: [start + 400_000, start + 3_600_000_000] });
+  const work = (start: number, limb: string, run: string) => ({ body: 'b.7', name: 'souls:dine', target: 't.1', limbs: [limb, 'souls:eyes'], contact, run, start, ends: [start + 400_000, start + 3_600_000_000] });
   const moves = [work(T0, 'souls:hand-left', 'r1'), work(TAKE + again, 'souls:hand-right', 'r2'), work(PUT + again, 'souls:hand-left', 'r3')];
   const ends = [{ body: 'b.7', run: 'r1', at: TAKE }, { body: 'b.7', run: 'r2', at: PUT }];
   const hand = { parent: 'b.7', slot: 1, pos: [0, 0, 0] as [number, number, number], rot }, rest = { parent: 't.1', slot: 3, pos: [0, 0, 0] as [number, number, number], rot };
@@ -63,10 +63,10 @@ function play(tpl: Awaited<ReturnType<typeof template>>, again: number): Frame[]
   views.setFrame = (s, ...more) => setFrame(s.map(({ bodyModel: _, ...p }) => p as never), ...more); // each rig in turn, whatever look the id picks
   people.setTemplates([tpl]);
   try {
-    for (let t = T0 + 2_000_000; t < T0 + 10_500_000; t += FRAME) {
+    for (let t = T0 + 2_000_000; t < T0 + 12_000_000; t += FRAME) {
       const tick = t / 50_000, take = takes.find((x) => x.startTick <= tick && tick < x.startTick + x.ticks);
       assert.ok(take, 'a window holds each frame');
-      people.setTake(take); people.setWaterHistory(takes.filter((x) => x.startTick <= take.startTick + take.ticks));
+      people.setTake(take); people.setWaterHistory(takes.filter((x) => x.startTick <= take.startTick && x.startTick + x.ticks >= tick - 80)); // the four seconds the live page keeps (WorldMotionHistory)
       people.show((tick - take.startTick) * 0.05, t / 1e6);
       const [id, bones] = Object.entries(views.bones())[0], arms = (bones as unknown as { arms: { side: 'left' | 'right'; palm: [number, number, number] }[] }).arms;
       const held = [...((views as unknown as { heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D } }>> }).heldPictures.get(id)?.values() ?? [])][0];
@@ -87,8 +87,9 @@ test('#8653: a hand that takes or puts a thing while the body\'s other move begi
   try {
     for (const name of Object.keys(CHARACTER_WIRE)) {
       const tpl = await template(name);
-      for (const again of [150_000, 350_000]) await t.test(`${name}, the move again after ${again / 1e6} s`, () => {
-        const f = play(tpl, again), at = (us: number) => f.reduce((a, b) => (Math.abs(b.at - us) < Math.abs(a.at - us) ? b : a));
+      // with the other move's own contact known to the page, and with one it cannot place
+      for (const [again, contact] of [[150_000, 'work'], [350_000, 'work'], [350_000, 'unknown']] as const) await t.test(`${name}, the move again after ${again / 1e6} s at ${contact}`, () => {
+        const f = play(tpl, again, contact), at = (us: number) => f.reduce((a, b) => (Math.abs(b.at - us) < Math.abs(a.at - us) ? b : a));
         for (const side of ['left', 'right'] as const) {
           const far = steps(f, side).filter((x) => x.d > ONE_FRAME);
           assert.deepEqual(far.map((x) => `${s(x.at)} s ${x.d.toFixed(2)} m ${x.act}`), [], `the ${side} palm, frame by frame`);
