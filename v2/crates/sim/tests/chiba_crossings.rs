@@ -2,8 +2,9 @@
 //! in Chiba's frame (`sim::links::swept`). Two readings: each crossing's line as it is read by its ends alone
 //! (`Building::read_by_ends`), sampled every 10 mm and asked whole (the geometry), and a body walked by the engine's
 //! runner in the town as it is read today, sampled every tick (the movement). Prints what each met. Holds: Chiba's
-//! steps and the flights between its upper levels keep a body's room; exactly the five approaches to the first
-//! upper level that have ends do not, each passing through a partition or a table, and are `link-no-room`; the test
+//! steps and the flights between its upper levels keep a body's room; exactly four of the five approaches to the first
+//! upper level that have ends do not, each passing through a partition or the presenter's box, and are
+//! `link-no-room`, and read with room every walk up and down takes the fifth and meets nothing (#8413); the test
 //! world's stair and ladder keep theirs. The sweeps count, for a whole world, the crossings each reading offers.
 //! Needs the Mars campus's exported facts, as `chiba.rs` does:
 //! `cargo test -p sim --release --test chiba_crossings -- --ignored --nocapture`.
@@ -125,7 +126,7 @@ fn nearest(map: &Map, node: Id, x: i64, z: i64) -> [i64; 3] {
 #[ignore = "needs the Mars campus's exported facts file"]
 fn chiba_crossings_against_chibas_solids() {
     // Read by its crossings' ends, as worlds are while `links::WHOLE_BODY` is off: the walks go through what stands
-    // in the approaches (printed). Read with room: no walk is planned up or down.
+    // in the approaches (printed). Read with room: every walk takes the one approach that is clear, and meets nothing.
     for room in [false, true] {
         println!(
             "\n==== the town read {} ====",
@@ -208,8 +209,8 @@ fn chiba_trace(room: bool) {
     println!("{steps} steps, {steps_met} of them meeting a solid (printed above); the rest clear");
     assert_eq!(steps_met, 0, "every step of Chiba keeps a body's room");
 
-    // Read with the room check, exactly the first upper level's five approaches are refused, and every flight
-    // above them is kept.
+    // Read with the room check, exactly four of the first upper level's five approaches are refused, and the
+    // fifth and every flight above them are kept.
     let roomy =
         sim::links::Building::read_with_room(&t.tree, thing, None, sim::ground::HUMAN_RADIUS)
             .expect("Chiba reads");
@@ -238,8 +239,12 @@ fn chiba_trace(room: bool) {
             "#{n} is an approach to the first upper level"
         );
     }
-    assert_eq!(no_room.len(), 5, "all five approaches that have ends");
-    // The town reads Chiba as it was asked to: with room, the same five are refused in it; by ends, none.
+    assert_eq!(
+        no_room.len(),
+        4,
+        "four of the five approaches that have ends"
+    );
+    // The town reads Chiba as it was asked to: with room, the same four are refused in it; by ends, none.
     if !room {
         let shut = (t.buildings.iter())
             .filter(|b| b.thing == thing)
@@ -292,13 +297,16 @@ fn chiba_trace(room: bool) {
                             "{name} {dir}, {at:?} to {goal_name} {to:?}: refused {}: {}",
                             e.name, e.detail
                         );
+                        assert!(!room, "{name} {dir}: read with room, {goal_name} is reached");
                         break;
                     }
                 };
                 if room {
-                    panic!(
-                        "{name} {dir}: read with room, no walk between the lower level and {goal_name} is \
-                         planned through what stands in every approach"
+                    assert!(
+                        legs.iter()
+                            .filter_map(|l| l.link)
+                            .all(|k| no_room.iter().all(|n| links[*n].id != k)),
+                        "{name} {dir}: read with room, no walk takes a refused approach"
                     );
                 }
                 let crossed: Vec<String> = legs
@@ -341,29 +349,19 @@ fn chiba_trace(room: bool) {
                     tally.centre(),
                 );
                 tally.print(&names, &all, "ticks");
+                if room {
+                    assert!(
+                        refused.is_none() && arrived.is_some(),
+                        "{name} {dir}: read with room, the walk ends at {goal_name}"
+                    );
+                    assert!(
+                        tally.by.values().all(|h| h.body == 0),
+                        "{name} {dir}: read with room, the body passes through nothing"
+                    );
+                }
                 if refused.is_some() || arrived.is_none() {
                     break;
                 }
-            }
-        }
-    }
-    // The way back is the same link: read with room, a body standing on the first upper level, or on the top one,
-    // is given no walk down to the lower level either. It stays where it stands, on its level's own ground.
-    if room {
-        for (name, node) in [("the first upper level", f1), ("the top level", top)] {
-            let from = nearest(&map, node, 8_400, 300);
-            let to = nearest(&map, f0, 10_800, 225);
-            who += 1;
-            let on = stand(&t, id(who), node, um(from));
-            let mut c = Runner::new(TICK);
-            match walk(&mut c, &mut t, on, SPEED, f0, um(to)) {
-                Ok(_) => {
-                    panic!("a walk down from {name} is planned through an approach with no room")
-                }
-                Err(e) => println!(
-                    "down from {name} {from:?} to the lower level {to:?}: refused {}: {}",
-                    e.name, e.detail
-                ),
             }
         }
     }
