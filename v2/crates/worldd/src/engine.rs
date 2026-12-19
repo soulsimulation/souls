@@ -4382,8 +4382,11 @@ impl Engine {
         // The places beside are judged for burying and contact as their landing will be (`landing_blockers`: a body's
         // contact and the walkers' ground cut round the load where it rests); unjudged, a place is not clear.
         let t: &Tree = tree;
+        let entries = Arc::clone(&self.entries);
+        let with = (&*entries, by.0);
         let rests = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
-            crate::setdown::landing_blockers(t, c, ground, q, band).is_ok_and(|v| v.is_empty())
+            crate::setdown::landing_blockers(t, with, c, ground, q, band)
+                .is_ok_and(|v| v.is_empty())
         };
         // #7353: straight down when no body outside the crew is there, then the nearest places beside: each judged in
         // turn by its landing's own guard, off the clock, before the load goes down (a Soul it would cut off too). The

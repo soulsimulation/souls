@@ -416,7 +416,7 @@ impl Eden {
         };
         let size = self.sizes.get(&body).copied().unwrap_or(Size::Standard);
         Some(Reach {
-            from: super::body_in_root(t, frame, n.place()?.position, &|_, _| None)
+            from: super::body_in_root(t, frame, n.place()?.position, &|_, _| None, 0)
                 .expect("where it is"),
             um: NEAR + size.reach_more_mm() * 1000,
             size,
@@ -1145,16 +1145,20 @@ fn i8827_a_body_in_a_slot_with_no_point_is_placed_by_the_entry_or_refused_in_wor
     };
     let t = &e.town.tree;
     let off = Vec3::new(10, 0, 20);
-    let given = super::body_in_root(t, frame, off, &|_, n| {
-        (n == 3).then_some(Vec3::new(1_000, 500, 2_000))
-    });
+    let given = super::body_in_root(
+        t,
+        frame,
+        off,
+        &|_, n| (n == 3).then_some(Vec3::new(1_000, 500, 2_000)),
+        0,
+    );
     let free = Frame {
         slot: None,
         ..frame
     };
-    let there = super::body_in_root(t, free, Vec3::new(1_010, 500, 2_020), &|_, _| None);
+    let there = super::body_in_root(t, free, Vec3::new(1_010, 500, 2_020), &|_, _| None, 0);
     assert_eq!(given.expect("the entry's"), there.expect("on the ground"));
-    let r = super::body_in_root(t, frame, off, &|_, _| None).expect_err("no point anywhere");
+    let r = super::body_in_root(t, frame, off, &|_, _| None, 0).expect_err("no point anywhere");
     assert_eq!(r.name, "setdown.frame");
     assert!(
         r.detail.contains("stand up, then ask again"),

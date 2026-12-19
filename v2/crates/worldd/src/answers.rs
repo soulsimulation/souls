@@ -4272,6 +4272,7 @@ impl Clock {
                     &self.boot,
                     self.bodies.as_ref(),
                     &c,
+                    now,
                 )?;
                 let bodies = match &self.bodies {
                     Some(b) => buildsafe::judged(c.souls, &buildsafe::moving(b)),

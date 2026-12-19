@@ -72,9 +72,12 @@ fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
 /// Both physical contact and the new walk cut matter: a body just outside the load but inside its cut would be
 /// left off legal ground and could move on restart. The cut uses the existing map clearance, while contact uses
 /// the body's admitted radius and full height, including feet below the map's step-over band. Lying and slotted
-/// bodies use the same conservative horizontal reach (radius plus admitted height) as `assembly::others`.
+/// bodies use the same conservative horizontal reach (radius plus admitted height) as `assembly::others`. One held
+/// where its thing lists no point is at the point the thing's entry gives (`entries`, the world's, by kind), at world
+/// time `now` (#8827).
 pub fn landing_blockers(
     tree: &Tree,
+    (entries, now): (&Json, Micros),
     controller: &sim::controller::Controller,
     ground: Id,
     outline: &[[i64; 2]; 4],
@@ -110,8 +113,17 @@ pub fn landing_blockers(
             .handle(body.pose.frame.node)
             .ok_or_else(|| bad(format!("no frame for {}", show(id))))?;
         let slot = match body.pose.frame.slot {
-            Some(slot) => scene::slot_point(tree, from, slot)
-                .ok_or_else(|| bad(format!("no slot for {}", show(id))))?,
+            Some(slot) => match scene::slot_point(tree, from, slot) {
+                Some(p) => p,
+                None => e4::in_thing(
+                    tree,
+                    body.pose.frame,
+                    Vec3::ZERO,
+                    &|thing, slot| point_of(tree, entries, thing, slot),
+                    now,
+                )
+                .map_err(|r| bad(format!("no slot for {}: {r}", show(id))))?,
+            },
             None => Vec3::ZERO,
         };
         let in_frame = body
@@ -302,8 +314,8 @@ pub fn of_form(
 }
 
 /// The copy's tree with `body` at `pose`, where the controller has it, or where the tree has it with none. A body held
-/// in a slot its thing lists no point for is put at the point the thing's entry gives (#8827), in the thing's own axes:
-/// every reader of this tree then finds it, and what it holds, where it is.
+/// in a slot its thing lists no point for, or one that moves about its thing, is put at the point it is at now
+/// ([`e4::in_thing`], #8827), in the thing's own axes: every reader of this tree then finds it, and what it holds, where it is.
 fn standing(copy: &Replica, entries: &Json, body: Id, pose: Option<Pose>, at: Micros) -> R<Tree> {
     let mut tree = copy.tree().frozen();
     let had = || {
@@ -320,7 +332,9 @@ fn standing(copy: &Replica, entries: &Json, body: Id, pose: Option<Pose>, at: Mi
         })
     };
     let listed = |f: Frame| match (f.slot, tree.handle(f.node)) {
-        (Some(slot), Some(h)) => slot_point(&tree, h, slot).is_some(),
+        (Some(slot), Some(h)) => {
+            slot_point(&tree, h, slot).is_some() && e4::slot_course(&tree, f).is_none()
+        }
         _ => true,
     };
     let pose = match pose.or_else(had) {
@@ -329,9 +343,13 @@ fn standing(copy: &Replica, entries: &Json, body: Id, pose: Option<Pose>, at: Mi
                 node: p.frame.node,
                 slot: None,
             },
-            position: e4::in_thing(&tree, p.frame, p.position, &|thing, slot| {
-                point_of(&tree, entries, thing, slot)
-            })?,
+            position: e4::in_thing(
+                &tree,
+                p.frame,
+                p.position,
+                &|thing, slot| point_of(&tree, entries, thing, slot),
+                at,
+            )?,
             support: Support::Surface {
                 surface: p.frame.node,
                 height: 0,
@@ -379,12 +397,14 @@ fn standing(copy: &Replica, entries: &Json, body: Id, pose: Option<Pose>, at: Mi
 /// Every Soul's body where it is, in the root's frame, with its size class: no place is chosen within its own class's
 /// clearance of one, as that class's ground is cut round the thing (#6320). One held in a slot is at the slot's point,
 /// as [`e4::body_in_root`] has it (#8827); where neither its thing nor the thing's entry (`entries`) gives one, the
-/// thing's own place is kept clear for it.
+/// thing's own place is kept clear for it. One riding what is under way at world time `at` is left out: it is not where
+/// the tree has it.
 fn stood(
     tree: &Tree,
     entries: &Json,
     bodies: &[Who],
     classes: &BTreeMap<Id, Size>,
+    at: Micros,
 ) -> Vec<(Vec3, Size)> {
     let points = |thing, slot| point_of(tree, entries, thing, slot);
     bodies
@@ -397,8 +417,11 @@ fn stood(
                 slot: None,
                 ..frame
             };
-            let at = e4::body_in_root(tree, frame, position, &points)
-                .or_else(|_| e4::body_in_root(tree, bare, position, &points))
+            if !e4::rests(tree, frame, &points, at) {
+                return None;
+            }
+            let at = e4::body_in_root(tree, frame, position, &points, at)
+                .or_else(|_| e4::body_in_root(tree, bare, position, &points, at))
                 .ok()?;
             Some((at, classes.get(&w.body).copied().unwrap_or(Size::Standard)))
         })
@@ -421,13 +444,13 @@ pub fn check(
     souls: Vec<Who>,
 ) -> R<Checked> {
     let town = town.ok_or_else(|| refusal("setdown.no-ground", "the zone has no open ground"))?;
-    let tree = standing(
-        copy,
-        entries,
-        a.body,
-        bodies.iter().find(|w| w.body == a.body).map(|w| w.pose),
-        a.at,
-    )?;
+    let pose = bodies.iter().find(|w| w.body == a.body).map(|w| w.pose);
+    // Whether it stands: a seat it was in is no point to send it back to (#8827).
+    let stands = match pose {
+        Some(p) => p.frame.slot.is_none(),
+        None => placed(copy.tree(), a.body)?.0.slot.is_none(),
+    };
+    let tree = standing(copy, entries, a.body, pose, a.at)?;
     let hand = tree
         .handle(a.thing)
         .and_then(|h| tree.node(h))
@@ -439,9 +462,14 @@ pub fn check(
                 format!("{} holds no {}", show(a.body), show(a.thing)),
             )
         })?;
-    let standing = stood(&tree, entries, bodies, classes);
+    let standing = stood(&tree, entries, bodies, classes, a.at);
     let (frame, position) = placed(&tree, a.body)?;
-    let reach = reach_from(&tree, (frame, position), classes.get(&a.body).copied())?;
+    let reach = reach_from(
+        &tree,
+        (frame, position),
+        classes.get(&a.body).copied(),
+        a.at,
+    )?;
     let ask = e4::Ask {
         soul: a.soul,
         body: a.body,
@@ -497,9 +525,7 @@ pub fn check(
         souls,
         reach,
         outline: planned.outline,
-        stood: frame
-            .slot
-            .is_none()
+        stood: stands
             .then(|| {
                 let (floor, ground) = (tree.handle(frame.node)?, tree.handle(town.ground)?);
                 xform_to(&tree, floor, ground).ok()?.point(position).ok()
@@ -522,11 +548,17 @@ fn placed(tree: &Tree, body: Id) -> R<(Frame, Vec3)> {
         .ok_or_else(|| refusal("intent.no-body", show(body)))
 }
 
-/// The reach of a body of class `size` (the standard when `None`) at a place of `tree`: a form's own ([`crate::acts`]).
-fn reach_from(tree: &Tree, (frame, position): (Frame, Vec3), size: Option<Size>) -> R<e4::Reach> {
+/// The reach of a body of class `size` (the standard when `None`) at a place of `tree` at world time `at`: a form's
+/// own ([`crate::acts`]).
+fn reach_from(
+    tree: &Tree,
+    (frame, position): (Frame, Vec3),
+    size: Option<Size>,
+    at: Micros,
+) -> R<e4::Reach> {
     let size = size.unwrap_or(Size::Standard);
     Ok(e4::Reach {
-        from: e4::body_in_root(tree, frame, position, &|_, _| None)?,
+        from: e4::body_in_root(tree, frame, position, &|_, _| None, at)?,
         um: crate::acts::reach_um(size.reach_more_mm() * 1000),
         size,
     })
@@ -644,11 +676,12 @@ pub fn check_makes(
         .map(|w| w.pose)
         .or(a.pose);
     let before = standing(copy, entries, a.body, pose, a.at)?;
-    let standing = stood(&before, entries, bodies, classes);
+    let standing = stood(&before, entries, bodies, classes, a.at);
     let mut reach = reach_from(
         &before,
         placed(&before, a.body)?,
         classes.get(&a.body).copied(),
+        a.at,
     )?;
     // The tick that writes them takes a body this far off the pose they were planned from (`acts::judge_made`).
     reach.um -= skills::route::AT_GOAL;
@@ -809,12 +842,14 @@ pub fn still_held(tree: &Tree, c: &Checked) -> R<()> {
 /// The commit's second look at the reach (#8798), by lookups: the body where `bodies` has it now (where the tree has
 /// it, in a world with none) is still within the reach its set-down was chosen within, of the place where its parent has
 /// it now. Either may have moved. Past it: `out-of-reach`, with how far it is, and where the body stood when the place
-/// was chosen if the body is the one that moved. `entries` are the world's, by kind, as [`check`] had them.
+/// was chosen if the body is the one that moved. `entries` are the world's, by kind, as [`check`] had them, and `at`
+/// the world's time.
 pub fn still_near(
     tree: &Tree,
     entries: &Json,
     bodies: Option<&crate::bodies::Bodies>,
     c: &Checked,
+    at: Micros,
 ) -> R<()> {
     let now = bodies
         .and_then(|b| b.runner.controller.body(c.body))
@@ -824,7 +859,11 @@ pub fn still_near(
         None => placed(tree, c.body)?,
     };
     let points = |thing, slot| point_of(tree, entries, thing, slot);
-    near(tree, c, e4::body_in_root(tree, frame, position, &points)?)
+    near(
+        tree,
+        c,
+        e4::body_in_root(tree, frame, position, &points, at)?,
+    )
 }
 
 /// [`still_near`] for a body at root point `from`.

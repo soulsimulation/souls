@@ -2093,6 +2093,19 @@ mod makes {
             dx: i64,
             others: &[Who],
         ) -> Result<worldd::setdown::Checked, Refusal> {
+            let mut who = self.who();
+            who.pose.position.x -= dx;
+            self.put_from(word, who, others, &Json::Null)
+        }
+
+        /// [`Here::put_among`], the maker where `who` has it, the world's entries `entries`.
+        fn put_from(
+            &mut self,
+            word: replica::kinds::place::Word,
+            mut who: Who,
+            others: &[Who],
+            entries: &Json,
+        ) -> Result<worldd::setdown::Checked, Refusal> {
             let ask = worldd::setdown::Ask {
                 id: id(99),
                 soul: ada(),
@@ -2104,14 +2117,12 @@ mod makes {
                 planned: 0,
                 at: 1_000_000,
             };
-            let mut who = self.who();
             // The world names a body's Soul by the body itself (`worldd::buildsafe`).
             who.soul = maker();
-            who.pose.position.x -= dx;
             worldd::setdown::check(
                 &ask,
                 &self.copy,
-                &Json::Null,
+                entries,
                 Some(&mut self.town),
                 &self.rules,
                 &mut self.mint,
@@ -2119,6 +2130,47 @@ mod makes {
                 &BTreeMap::new(),
                 Vec::new(),
             )
+        }
+    }
+
+    /// #8827: who sat when a place was chosen and has left it since is told to walk nearer, never to stand at the point
+    /// its seat holds it at, where the seat stands. Who stood is told where it stood, as before.
+    #[test]
+    fn i8827_who_sat_is_never_sent_back_to_the_seat_as_a_place_to_stand() {
+        let here = replica::kinds::place::Word::Here;
+        let entries = parse(
+            r#"{ "test:rack": { "points": { "by": { "at_mm": [0, 0, 600] } },
+              "slots": { "spot": { "admits": "body", "at_mm": [0, 450, 0], "stand": "by" } } } }"#,
+        )
+        .unwrap();
+        let s = spot();
+        for sits in [true, false] {
+            let mut h = holding_by(s, BTreeMap::new());
+            let mut who = h.who();
+            if sits {
+                who.pose.frame = Frame {
+                    node: id(22),
+                    slot: Some(1),
+                };
+                who.pose.position = Vec3::ZERO;
+                who.pose.support = Support::Slot;
+                let header = h.copy.header().clone();
+                let (n, next) = (h.mint.mint().unwrap(), h.copy.tree().next());
+                let everyone = Audience::Everyone;
+                let sat =
+                    sim::slots::hands::transfer(&header, maker(), everyone, who.pose.frame, n);
+                let part =
+                    sim::setdown::part(&header, next, 1, maker(), Cause::World, sat.to_vec())
+                        .expect("the seating");
+                h.copy.apply(&part).expect("in its seat");
+            }
+            let c = h.put_from(here, who, &[], &entries);
+            let c = c.unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+            let off = Vec3::new(s.x + 4_000_000, 0, s.z);
+            let r = worldd::setdown::near(h.copy.tree(), &c, off).expect_err("it left");
+            println!("#8827 sat {sits}: {}", r.detail);
+            assert_eq!(r.detail.contains("next: walk nearer"), sits, "{}", r.detail);
+            assert_eq!(r.detail.contains("next: stand at ("), !sits, "{}", r.detail);
         }
     }
 
@@ -2168,7 +2220,8 @@ mod makes {
             .put(replica::kinds::place::Word::Here, 0)
             .unwrap_or_else(|r| panic!("checked: {}: {}", r.name, r.detail));
         let tree = h.copy.tree();
-        worldd::setdown::still_near(tree, &Json::Null, None, &c).expect("it still stands there");
+        worldd::setdown::still_near(tree, &Json::Null, None, &c, 1_000_000)
+            .expect("it still stands there");
         let s = spot();
         let off = Vec3::new(s.x + 3_000_000, 0, s.z);
         let r = worldd::setdown::near(tree, &c, off).expect_err("it walked away");
@@ -2190,9 +2243,10 @@ mod makes {
             .put(replica::kinds::place::Word::On, 0)
             .unwrap_or_else(|r| panic!("on the table: {}: {}", r.name, r.detail));
         assert_eq!(c.parent, id(22), "the table holds it");
-        worldd::setdown::still_near(h.copy.tree(), &Json::Null, None, &c).expect("neither moved");
+        worldd::setdown::still_near(h.copy.tree(), &Json::Null, None, &c, 1_000_000)
+            .expect("neither moved");
         let moved = on_table(3_000_000);
-        let r = worldd::setdown::still_near(moved.copy.tree(), &Json::Null, None, &c)
+        let r = worldd::setdown::still_near(moved.copy.tree(), &Json::Null, None, &c, 1_000_000)
             .expect_err("its place went with the table");
         println!("#8798 {}: {}", r.name, r.detail);
         assert_eq!(r.name, "out-of-reach");
@@ -2209,7 +2263,8 @@ mod makes {
             .put(word, 0)
             .unwrap_or_else(|r| panic!("at the edge: {}: {}", r.name, r.detail));
         let tree = h.copy.tree();
-        worldd::setdown::still_near(tree, &Json::Null, None, &c).expect("it did not move");
+        worldd::setdown::still_near(tree, &Json::Null, None, &c, 1_000_000)
+            .expect("it did not move");
         let s = spot();
         let r = worldd::setdown::near(tree, &c, Vec3::new(s.x - 10, 0, s.z))
             .expect_err("10 um past the edge, as it is written");
