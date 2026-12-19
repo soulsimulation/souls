@@ -137,7 +137,7 @@ async function film({ url, dir, camera, log }) {
   let end = null; const until = new Promise((r) => { end = r; });
   const shot = cameraShot({ fixed: { position: camera.eye, target: camera.at, fov: 50 } }, FILM.seconds, 16 / 9);
   let take = null;
-  await new Promise((play) => { take = capture({ url, out: join(dir, 'take.mp4'), seconds: FILM.seconds, size: FILM.size, hour: '12:00', shot, fps: FILM.fps, mbps: 8, preset: 'veryfast', until, log, onPlay: play }).catch((e) => { play(); return { failed: String(e.message ?? e) }; }); });
+  await new Promise((play) => { take = capture({ url, out: join(dir, 'take.mp4'), seconds: FILM.seconds, size: FILM.size, hour: '12:00', shot, fps: FILM.fps, mbps: 8, preset: 'veryfast', until, log, onPlay: play, cameraLog: process.env.LV_TAP === '1' }).catch((e) => { play(); return { failed: String(e.message ?? e) }; }); });
   return { stop: async () => { end(); return take; } };
 }
 

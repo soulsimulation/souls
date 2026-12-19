@@ -135,6 +135,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
       const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, serviceWorkers: 'block' })).newPage();
       page.on('pageerror', (e) => errors.push(String(e).slice(0, 300)));
       await page.addInitScript(PRESERVE);
+      if (process.env.LV_TAP === '1') await page.addInitScript((await import('./motion-tap.mjs')).MOTION_TAP);
       // #6992: the page's clock is Playwright's from the first script on; it runs as the wall clock until the take pauses it
       if (step) { await page.clock.install(); await page.addInitScript(SEEDED); }
       const probe = process.env.LV_PROBE === '1';
@@ -237,6 +238,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
       await profiled;
       // `cameraLog`: every frame the page drew (its tick, the camera, each Soul's place and head on screen), for reshoot.mjs
       if (cameraLog) writeFileSync(`${out}.camera-log.json`, JSON.stringify(await page.evaluate(() => window.__soulsCameraLog?.drain() ?? null)));
+      if (process.env.LV_TAP === '1') writeFileSync(`${out}.tap.json`, JSON.stringify(await page.evaluate(() => window.__lvTap ?? null)));
       await pending; await new Promise((r) => file.end(r));
     } finally { await browser.close(); }
   } finally { release(); }
