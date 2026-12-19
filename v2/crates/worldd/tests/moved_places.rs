@@ -506,8 +506,11 @@ fn a_carried_chair_and_a_pushed_table_are_sat_on_and_left_where_they_now_stand()
     a.form("sit", chair);
     a.form("stand", me);
 
-    // Occupied: the other Soul sits on it; it is not taken from under its sitter; the sitter stands by it.
+    // Occupied: the first Soul steps away from the chair's stand point, the other sits on the chair; it is not taken
+    // from under its sitter; the sitter stands by it.
+    a.walk(mark_table);
     b.form("sit", chair);
+    a.walk(chair);
     let taken = a.act("eden:pick_up", Some(me), thing_arg(chair));
     assert!(taken.is_err(), "a pick-up from under a sitter: {taken:?}");
     assert_eq!(now(chair), (parent, chair_at), "left where it is");
