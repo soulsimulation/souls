@@ -5761,7 +5761,29 @@ fn i3691_the_balloons_fly_their_loops_and_a_soul_rides_one() {
     std::thread::sleep(Duration::from_micros((period - p + 2_000_000) as u64));
     let off = soul.act("eden:rise", None, BTreeMap::new());
     println!("rise at its home: {off:?}");
-    std::thread::sleep(Duration::from_secs(3));
+    // DIAGNOSTIC (#8855), not for main: the stream and the world's record for ten seconds after the rise.
+    let rose = (std::time::Instant::now(), answers::now());
+    while rose.0.elapsed() < Duration::from_secs(10) {
+        let began = rose.0.elapsed().as_secs_f64();
+        let all = public_samples(&dir);
+        let read = rose.0.elapsed().as_secs_f64() - began;
+        let health = std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
+        let behind: String = health.split("stream_behind_ms").nth(1).unwrap_or("?").chars().take(16).collect();
+        println!(
+            "D {began:.2} s (read {read:.2} s) newest part {:?}, {} samples, behind {behind}; world body {:?}",
+            all.last().map(|s| s.0),
+            all.len(),
+            track(&dir).last()
+        );
+        for (n, h) in all.iter().rev().take(6).rev() {
+            println!(
+                "D   part {n} {:?}->{:?} at rise{:+.2} s frame {:?} pos {:?} support {:?} v {:?}",
+                h.from, h.to, (h.at - rose.1) as f64 / 1e6, h.pose.frame, h.pose.position, h.pose.support, h.linear
+            );
+        }
+        std::thread::sleep(Duration::from_millis(400));
+    }
+    println!("D ground {:?} balloon {balloon:?}", im.nodes["ground"]);
     let samples = public_samples(&dir);
     let into = samples
         .iter()
