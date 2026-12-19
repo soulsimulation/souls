@@ -144,6 +144,9 @@ async fn upstairs_a_crew_carries_a_beam_up_a_stair_through_a_doorway_and_sets_it
         .collect();
     names.sort();
     println!("upstairs: nodes {names:?}");
+    // The carry is offered on the open ground, as every carry is (a floor admits no activity): its own ground is the
+    // floor its carriers stand on at the lift.
+    let ground = im.nodes["ground"];
     let (deck, upper, beam) = (
         im.nodes["upstairs-building/floor-1"],
         im.nodes["upstairs-building/floor-2"],
@@ -168,7 +171,7 @@ async fn upstairs_a_crew_carries_a_beam_up_a_stair_through_a_doorway_and_sets_it
     let offered = a
         .act(
             "activity:offer",
-            deck,
+            ground,
             BTreeMap::from([
                 (1, carry_kind(&dir)),
                 (2, Value::Text(Name::new(FRONT).unwrap())),
