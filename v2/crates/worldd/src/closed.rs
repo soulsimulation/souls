@@ -81,6 +81,11 @@ impl Closed {
         self.kinds.is_empty()
     }
 
+    /// The closed kinds by plain name, for the public event index (`replica::history::events`, #8801).
+    pub fn names(&self) -> replica::history::events::ClosedKinds {
+        std::sync::Arc::new(self.kinds.keys().cloned().collect())
+    }
+
     /// Whether `entry`'s kind is a closed container, as [`Closed::of`] reads it: what is in it is kept from the public.
     pub fn closes(entry: &Json) -> bool {
         !Closed::of(&[(String::from("k:k"), entry.clone())]).is_empty()

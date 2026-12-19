@@ -16,16 +16,18 @@
 // guest. The host's one intention is the line in `INTENTION`; everything after it is the script's reading of it.
 //
 // What it records, per step: who sent which words, the world's answer (done, refused with its reason, or not sent),
-// and what a viewer of the public stream saw meanwhile (where each body was, sampled five times a second, by
-// observer/new-engine/stream.mjs: no token, no Soul's copy). A step fails when its answer is not the one the step
-// needs, or when its check on the public stream fails: a body that changes place faster than a body moves (`moved`),
-// a thing put down out of its holder's reach (`reach`). The run goes on after a failure where it can, and names the
-// first one. Each failure is one of: `refusal` (the world said no, with a reason), `setup` (this scenario's own world
-// or script) or `defect` (the world or the client did what its contract forbids); `classify` holds the rule.
+// and what a viewer of the public stream saw meanwhile (where each body was in each part of the stream, by
+// observer/new-engine/stream.mjs: no token, no Soul's copy). A check looks at the picture once it has reached the moment
+// of the answer: a busy disk publishes it late (#8092), which each step says as a time of its own, apart from a failure.
+// A step fails when its answer is not the one the step needs, or when its check on the public stream fails: a body that
+// changes place faster than a body moves (`moved`), a thing put down out of its holder's reach (`reach`). The run goes on
+// after a failure where it can, and names the first one. Each failure is one of: `refusal` (the world said no, with a
+// reason), `setup` (this scenario's own world or script), `picture` (the stream did not reach the moment in a minute, so
+// nothing on it was judged) or `defect` (the world or the client did what its contract forbids); `classify` holds the rule.
 //
 // Written to --dir: `rehearsal-private.json` (every command and answer; private, never attach it), `steps.json` and
-// `steps.md` (the step record: names, words, outcomes and checks only). Prints `{complete, steps, failed, byClass,
-// first, firstDefect}`. It exits 0 when the script ran to its end, failed steps or not: the record is the result.
+// `steps.md` (the step record: names, words, outcomes and checks only). Prints `{complete, steps, failed, late, copies,
+// unjudged, byClass, first, firstDefect}`. It exits 0 when the script ran to its end, failed steps or not: the record is the result.
 // Near its end one Soul sits on and rises from a bench nobody moved, as the control for the `moved` check.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -118,28 +120,69 @@ export function jumps(samples, { far = 2.5, speed = 8 } = {}) {
 }
 const round = (n) => Math.round(n * 10) / 10;
 
+/** The time one part of the stream shows, ms. */
+const PART_MS = 500;
+/** A walk is under 3 m/s; a body that covers more than `far` metres faster than this did not walk it. */
+const WALKS = { speed: 4 };
+/** Adds where a part of the stream has a body, at the world time `t` (ms) the part shows. A still world writes no part, so
+ *  the body stood at its last place until this part began: that is added first, and a move in the first part after a still
+ *  time is measured over that part alone. `copied`: the stream gave a whole copy since, so the way between is not known. */
+export function seenAt(samples, { t, x, z }, { copied = false } = {}) {
+  const last = samples.at(-1);
+  if (last && !copied && last.t < t - PART_MS) samples.push({ ...last, t: t - PART_MS });
+  samples.push({ t, x, z, ...(copied ? { copied } : {}) });
+}
+/** Follows each body of `tracks` through the stream: call the answer on every part. */
+export function follow(tracks, viewer) {
+  let copies = viewer.copies;
+  return (v) => {
+    for (const [body, samples] of tracks) if (v.nodes.has(pageKey(body))) { const [x, z] = worldXZ(v.nodes, body); seenAt(samples, { t: Number(v.played) / 1000, x, z }, { copied: v.copies !== copies }); }
+    copies = v.copies;
+  };
+}
+/** The samples from the last one before `t0` on: where the body was when the command was sent, however long ago it was seen. */
+export const fromLast = (samples, t0) => samples.slice(Math.max(0, samples.findLastIndex((p) => p.t <= t0)));
+
+/** This machine's time `ms` on the world's clock, ms, by the anchor the stream's pointer gives (as the page does it). */
+export const worldMs = (pointer, ms) => pointer.anchorWorld / 1000 + ms - pointer.anchorWallMs;
+/** How much of the world up to this machine's time `ms` the picture does not show yet, ms. `played`: the world time the
+ *  newest part shows, µs; `quietUntil`: nothing was written before it, so a still world is no late picture. */
+export const picBehind = ({ pointer, played }, ms) => (pointer ? Math.max(0, worldMs(pointer, ms) - Math.max(Number(played ?? -Infinity), Number(pointer.quietUntil ?? -Infinity)) / 1000) : Infinity);
+
 // ---- the step record ------------------------------------------------------------------------------------------------
 
-/** Which of the three a failed step is. `refusal`: the world answered no with a reason, and nothing else is wrong.
+/** A check that failed. One that could judge nothing (`unjudged`) neither passed nor failed. */
+const bad = (c) => !c.pass && !c.unjudged;
+const taken = (row) => row.takes.some((t) => row.outcome === t || (t.endsWith(':') && row.outcome.startsWith(t)));
+
+/** Which of the four a failed step is. `refusal`: the world answered no with a reason, and nothing else is wrong.
  *  `defect`: the public stream shows what the engine's contract forbids (a body changing place without the way
  *  between, a thing put down out of reach) though the answer was yes, or an answer that contradicts the world's own
- *  published state. `setup`: the scenario's own world or script (the step says so with `setup: true`). */
+ *  published state. `picture`: the answer was the one needed, but the stream did not show its moment in a minute, so what the
+ *  other checks saw is an old picture and says nothing of the world. `setup`: the scenario's own world or script (the step says so with `setup: true`). */
 export function classify(row) {
   if (row.setup) return 'setup';
-  if (row.checks?.some((c) => !c.pass && c.contract)) return 'defect';
+  const old = row.checks?.some((c) => bad(c) && c.name === 'picture');
+  if (old && taken(row)) return 'picture';
+  if (!old && row.checks?.some((c) => bad(c) && c.contract)) return 'defect';
   if (/^refused:|^not-sent:/.test(row.outcome)) return 'refusal';
   return 'defect';
 }
 
 /** A step failed when its answer is not one the step takes, or a check failed. */
-export const failed = (row) => !row.takes.some((t) => row.outcome === t || (t.endsWith(':') && row.outcome.startsWith(t))) || (row.checks ?? []).some((c) => !c.pass);
+export const failed = (row) => !taken(row) || (row.checks ?? []).some(bad);
 
-/** The record's summary: the first failed step and every failed step, each with its class. */
-export function summarise(rows) {
-  const bad = rows.filter(failed).map((r) => ({ n: r.n, phase: r.phase, who: r.who, words: r.words, outcome: r.outcome, class: classify(r), checks: (r.checks ?? []).filter((c) => !c.pass) }));
-  const firstOf = (c) => bad.find((b) => b.class === c) ?? null;
-  return { steps: rows.length, failed: bad.length, first: bad[0] ?? null, firstRefusal: firstOf('refusal'), firstSetup: firstOf('setup'), firstDefect: firstOf('defect'),
-    byClass: bad.reduce((m, b) => ({ ...m, [b.class]: (m[b.class] ?? 0) + 1 }), {}), bad };
+/** A step whose picture came more than this after the world's answer is counted as late, ms. */
+export const LATE_MS = 2000;
+
+/** The record's summary: the first failed step and every failed step, each with its class; and, apart, the late pictures, the
+ *  whole copies of the stream (`copies`) and the steps in which one left a check unjudged. */
+export function summarise(rows, { copies = 0 } = {}) {
+  const steps = rows.filter(failed).map((r) => ({ n: r.n, phase: r.phase, who: r.who, words: r.words, outcome: r.outcome, class: classify(r), checks: (r.checks ?? []).filter(bad) }));
+  const firstOf = (c) => steps.find((b) => b.class === c) ?? null;
+  const late = rows.filter((r) => r.late_ms > LATE_MS).map((r) => ({ n: r.n, s: round(r.late_ms / 1000) }));
+  return { steps: rows.length, failed: steps.length, late, copies, unjudged: rows.filter((r) => r.checks?.some((c) => c.unjudged)).map((r) => r.n), first: steps[0] ?? null, firstRefusal: firstOf('refusal'), firstSetup: firstOf('setup'), firstDefect: firstOf('defect'),
+    byClass: steps.reduce((m, b) => ({ ...m, [b.class]: (m[b.class] ?? 0) + 1 }), {}), bad: steps };
 }
 
 /** The step record as a table (names, words, outcomes, checks): what goes on an issue, after `publication.mjs`. */
@@ -147,8 +190,8 @@ export function stepsMarkdown(rows) {
   const cell = (s) => String(s ?? '').replace(/\|/g, '/').replace(/\s+/g, ' ').slice(0, 140);
   const lines = ['| # | Phase | Who | Sent | Answer | Public stream |', '| --- | --- | --- | --- | --- | --- |'];
   for (const r of rows) {
-    const checks = (r.checks ?? []).map((c) => `${c.pass ? 'ok' : 'FAIL'} ${c.name}${c.detail ? `: ${c.detail}` : ''}`).join('; ');
-    lines.push(`| ${r.n} | ${cell(r.phase)} | ${cell(r.who)} | \`${cell(r.words.join(' '))}\` | ${failed(r) ? '**' : ''}${cell(r.outcome)}${failed(r) ? `** (${classify(r)})` : ''} | ${cell(checks || r.note)} |`);
+    const checks = (r.checks ?? []).map((c) => (c.unjudged ? `${c.name} not judged: ${c.unjudged}` : `${c.pass ? 'ok' : 'FAIL'} ${c.name}${c.detail ? `: ${c.detail}` : ''}`)).join('; '), late = r.late_ms > LATE_MS ? `picture late by ${round(r.late_ms / 1000)} s` : '';
+    lines.push(`| ${r.n} | ${cell(r.phase)} | ${cell(r.who)} | \`${cell(r.words.join(' '))}\` | ${failed(r) ? '**' : ''}${cell(r.outcome)}${failed(r) ? `** (${classify(r)})` : ''} | ${cell([late, checks || r.note].filter(Boolean).join('; '))} |`);
   }
   return lines.join('\n') + '\n';
 }
@@ -172,46 +215,83 @@ export function presence(samples, t0) {
   return out;
 }
 
+/** A Soul's own events that were not there `before`, oldest first: what its client told it meanwhile. */
+export function toldSince(before, after) {
+  const had = new Set((before ?? []).map((e) => JSON.stringify(e)));
+  return (after ?? []).filter((e) => !had.has(JSON.stringify(e)));
+}
+
+/** Who holds a hand of cards, from the public stream's nodes: {name: cards in it}. A hand is given on sitting down. */
+export function handsOf(nodes, seats) {
+  const out = {};
+  for (const n of nodes.values()) {
+    if (!String(n.kind).startsWith('eden:table_hand')) continue;
+    let up = n.parent;
+    for (let hops = 0; up && hops < 8 && !seats.some((s) => pageKey(s.body) === up); hops++) up = nodes.get(up)?.parent;
+    out[seats.find((s) => pageKey(s.body) === up)?.name ?? 'nobody'] = Number(n.fields?.[28] ?? 0);
+  }
+  return out;
+}
+
 // ---- the rehearsal --------------------------------------------------------------------------------------------------
 
+/** How long a wait for the picture lasts at most, ms. */
+const PICTURE_MS = 60_000;
+
+/** Sends steps and keeps their rows. `tracks`: each body's samples (`seenAt`); `clock`: this machine's, or a test's own.
+ *  → {step, caughtUp} */
+export function stepper({ viewer, tracks, names = new Map(), rows, record = () => {}, log = () => {}, clock = { now: Date.now, sleep } }) {
+  const began = clock.now();
+  /** Waits until the picture shows the world as it is now. → how long that took, ms; null when not in a minute. */
+  async function caughtUp() {
+    const then = clock.now();
+    while (picBehind(viewer, then) > 0) { if (clock.now() - then > PICTURE_MS) return null; await clock.sleep(100); }
+    return clock.now() - then;
+  }
+  /** One step: `who` sends `words`; `takes` the outcomes the step needs; `check(answer, settle)` → [{name, pass, detail,
+   *  contract}]. `settle(ms)` waits `ms`, then for the picture; the step's row keeps the longest of its waits, and one that
+   *  ran out is a failed check of the row, wherever it was made. */
+  async function step(phase, seat, words, { takes = ['done', 'sent'], check = null, note = null, setup = false, moved = true } = {}) {
+    const t0 = clock.now(), waits = [], copies = viewer.copies;
+    const settle = async (ms = 700) => { await clock.sleep(ms); waits.push(await caughtUp()); };
+    const answer = await seat.cli(...words);
+    await settle();
+    const row = { n: 0, phase, who: seat.name, words: named(words, names), outcome: outcomeOf(answer), takes, at: Math.round((t0 - began) / 1000), ms: clock.now() - t0,
+      facts: Object.fromEntries(Object.entries(factsOf(answer)).map(([k, v]) => [k, typeof v === 'string' ? namedText(v, names) : v])), note, setup, checks: [] };
+    const checks = check ? (await check(answer, settle)).filter(Boolean) : [];
+    if (waits.includes(null)) row.checks.push({ name: 'picture', pass: false, detail: 'not at the moment looked for after a minute' });
+    if (moved) {
+      const way = fromLast(tracks.get(seat.body), worldMs(viewer.pointer, t0)), j = jumps(way, WALKS);
+      // a whole copy of the stream, in this step or just before its first part, hides the way: no jump seen is no proof
+      const hidden = !j.length && (viewer.copies !== copies || way.slice(1).some((p) => p.copied));
+      row.checks.push(hidden ? { name: 'moved', contract: true, pass: null, unjudged: 'whole copy' }
+        : { name: 'moved', contract: true, pass: j.length === 0, detail: j.length ? j.map((x) => `${x.metres} m at once, from ${x.from} to ${x.to}`).join('; ') : null });
+    }
+    row.checks.push(...checks);
+    row.late_ms = Math.max(...waits.map((w) => w ?? PICTURE_MS));
+    row.n = rows.length + 1;   // two Souls' steps can run at once: the number is the place in the record
+    rows.push(row);
+    record({ row, answer });
+    log(`${row.n} ${phase} ${seat.name}: ${row.words.join(' ')} -> ${row.outcome}${failed(row) ? ` FAILED (${classify(row)})` : ''}`);
+    return answer;
+  }
+  return { step, caughtUp };
+}
+
 /** Runs the script over five paired seats and a public-stream viewer. → {rows, room, observed} */
-export async function perform({ seats, viewer, log = () => {}, record = () => {} }) {
+export async function perform({ seats, viewer, onPart, log = () => {}, record = () => {} }) {
   const [hana, idris, juno, kofi, lena] = seats;
   const bySoul = new Map(seats.map((s) => [s.soul.replace(/^s_/, ''), s]));
   const names = new Map(seats.map((s) => [s.body, s.name]));
   const rows = [], began = Date.now();
   const observed = { turns: [], said: 0, inspectNamesLinks: null, whatson: null };
 
-  // five samples a second of where the public stream has each body
+  // where each part of the public stream has each body, on the world's own clock: two parts that come together are no jump
   const tracks = new Map(seats.map((s) => [s.body, []]));
-  let sampling = true;
-  const sampler = (async () => {
-    while (sampling) {
-      const t = Date.now();
-      for (const s of seats) { if (viewer.node(s.body)) { const [x, z] = worldXZ(viewer.nodes, s.body); tracks.get(s.body).push({ t, x, z }); } }
-      await sleep(200);
-    }
-  })();
+  const copiesFirst = viewer.copies;
+  onPart(follow(tracks, viewer));
   const where = (id) => (viewer.node(id) ? worldXZ(viewer.nodes, id).map(round) : null);
-  const settle = (ms = 700) => sleep(ms);
-
-  /** One step: `who` sends `words`; `takes` the outcomes the step needs; `check(answer)` → [{name, pass, detail, contract}]. */
-  async function step(phase, seat, words, { takes = ['done', 'sent'], check = null, note = null, setup = false, moved = true } = {}) {
-    const t0 = Date.now();
-    const answer = await seat.cli(...words);
-    await settle();
-    const row = { n: rows.length + 1, phase, who: seat.name, words: named(words, names), outcome: outcomeOf(answer), takes, at: Math.round((t0 - began) / 1000), ms: Date.now() - t0,
-      facts: Object.fromEntries(Object.entries(factsOf(answer)).map(([k, v]) => [k, typeof v === 'string' ? namedText(v, names) : v])), note, setup, checks: [] };
-    if (moved) {
-      const j = jumps(tracks.get(seat.body).filter((p) => p.t >= t0 - 400));
-      row.checks.push({ name: 'moved', contract: true, pass: j.length === 0, detail: j.length ? j.map((x) => `${x.metres} m at once, from ${x.from} to ${x.to}`).join('; ') : null });
-    }
-    if (check) row.checks.push(...(await check(answer)).filter(Boolean));
-    rows.push(row);
-    record({ row, answer });
-    log(`${row.n} ${phase} ${seat.name}: ${row.words.join(' ')} -> ${row.outcome}${failed(row) ? ` FAILED (${classify(row)})` : ''}`);
-    return answer;
-  }
+  const { step, caughtUp } = stepper({ viewer, tracks, names, rows, record, log });
   const find = async (seat, words, kind, pick = (rows_) => rows_[0]) => pick(((await seat.cli('find', ...words)).found ?? []).filter((r) => r.kind === kind));
   const heard = async (seat, words, ms = 8000) => {
     for (const until = Date.now() + ms; Date.now() < until; await sleep(250)) if (((await seat.events()).events ?? []).some((e) => e.kind === 'heard' && String(e.words).endsWith(words))) return true;
@@ -270,18 +350,18 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
       check: async (a) => [{ name: 'try', pass: a.try?.act?.startsWith('push'), detail: `its try is ${a.try?.act ? String(a.try.act).split(':')[0] : 'none'} (the body's own push takes hold of it)` }] });
     await step('B table', hana, ['act', `push:${ids.table}`, '--wait']);
     await step('B table', hana, ['act', `walk:${STAGE.tableSpot.join(',')}`, '--wait']);
-    await step('B table', hana, ['set-down', ids.table, 'here'], { check: async () => { await settle(1500); return [...(await tableIn()), within('reach', hana.body, ids.table, 2.5)]; } });
+    await step('B table', hana, ['set-down', ids.table, 'here'], { check: async (_, settle) => { await settle(1500); return [...(await tableIn()), within('reach', hana.body, ids.table, 2.5)]; } });
   })();
   const helperChair = (async () => {
     await picksUp('B chair', idris, ids.chairA);
     await hostTable;   // the helper brings the chair to the table, so the table is put down first
     await step('B chair', idris, ['act', `walk:${ids.table}`, '--wait'], { note: 'a walk to the table, by its id', check: async () => [within('at the table', idris.body, ids.table, 2.5)] });
-    await step('B chair', idris, ['set-down', ids.chairA, 'next_to', ids.table], { check: async () => { await settle(1500); return [within('by the table', ids.chairA, ids.table, 2.5), within('reach', idris.body, ids.chairA, 2.5)]; } });
+    await step('B chair', idris, ['set-down', ids.chairA, 'next_to', ids.table], { check: async (_, settle) => { await settle(1500); return [within('by the table', ids.chairA, ids.table, 2.5), within('reach', idris.body, ids.chairA, 2.5)]; } });
   })();
   await Promise.all([hostTable, helperChair]);
   await picksUp('B chair', hana, ids.chairB, { note: 'the host covers the helper who declined' });
   await step('B chair', hana, ['act', `walk:${STAGE.chairSpot.join(',')}`, '--wait']);
-  await step('B chair', hana, ['set-down', ids.chairB, 'here'], { check: async () => { await settle(1500); return [within('reach', hana.body, ids.chairB, 2.5)]; } });
+  await step('B chair', hana, ['set-down', ids.chairB, 'here'], { check: async (_, settle) => { await settle(1500); return [within('reach', hana.body, ids.chairB, 2.5)]; } });
 
   // ---- C. entry, one round, a late guest, an interrupted hand --------------------------------------------------------
   const seated = (seat) => async () => [{ name: 'seated', pass: viewer.node(seat.body)?.parent === pageKey(ids.table), detail: 'the public stream has the body in the table\'s seat' }];
@@ -289,18 +369,26 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
   observed.whatson = (await lena.cli('whatson')).souls?.find((r) => r.placeId === ids.table)?.souls ?? null;
   const linked = (await lena.cli('inspect', ids.table)).linked ?? {};
   observed.inspectNamesLinks = Object.values(linked).flat().every((l) => l.name && l.name !== l.id);
-  await step('C deal', hana, ['act', `deal:${ids.table}`, '--wait'], { moved: false, check: async () => { await settle(); const t = table(); return [{ name: 'round on', pass: t.phase === 'playing', detail: `phase ${t.phase}, turn ${t.links.find((l) => l.link === 'turn')?.who ?? 'nobody'}` }]; } });
+  await step('C deal', hana, ['act', `deal:${ids.table}`, '--wait'], { moved: false, check: async (_, settle) => { await settle(); const t = table(); return [{ name: 'round on', pass: t.phase === 'playing', detail: `phase ${t.phase}, turn ${t.links.find((l) => l.link === 'turn')?.who ?? 'nobody'}` }]; } });
+
+  const dealt = table();
+  observed.dealt = { phase: dealt.phase, cards: dealt.cards, players: dealt.links.filter((l) => l.link === 'player').map((l) => l.who), turn: dealt.links.find((l) => l.link === 'turn')?.who ?? null, hands: handsOf(viewer.nodes, seats) };
 
   let interrupted = null;
   async function play(n) {
     const who = await turn();
-    if (!who) { rows.push({ n: rows.length + 1, phase: 'C play', who: '-', words: ['(whose turn?)'], outcome: 'failed:no-turn', takes: ['done'], facts: {}, checks: [{ name: 'turn', contract: true, pass: false, detail: 'the public stream names no turn holder' }] }); return null; }
+    if (!who) {
+      const late = await caughtUp();   // an old picture names nobody either, and that is not the world's doing
+      rows.push({ n: rows.length + 1, phase: 'C play', who: '-', words: ['(whose turn?)'], outcome: 'failed:no-turn', takes: late === null ? ['failed:no-turn'] : ['done'], facts: {}, late_ms: late ?? PICTURE_MS,
+        checks: [...(late === null ? [{ name: 'picture', pass: false, detail: 'not at the moment looked for after a minute' }] : []), { name: 'turn', contract: true, pass: false, detail: 'the public stream names no turn holder' }] });
+      return null;
+    }
     observed.turns.push({ card: n, turn: who.name });
     const before = table();
     for (let tries = 0; ; tries++) {
       // the Soul's own copy can be a moment behind another Soul's act: its client then stops the act itself
       const a = await step('C play', who, ['act', `play_card:${ids.table}`, '--wait'], { moved: false, takes: tries < 3 ? ['done', 'not-sent:stopped-locally'] : ['done'],
-        check: async (ans) => { if (outcomeOf(ans) !== 'done') return []; await settle(); const t = table(); return [{ name: 'card down', pass: t.pile === Number(before.pile) + 1 && t.links.some((l) => l.link === 'top' && l.who === who.name), detail: `pile ${before.pile} to ${t.pile}, top ${t.links.find((l) => l.link === 'top')?.who ?? 'nobody'}, cards ${t.cards}` }]; } });
+        check: async (ans, settle) => { if (outcomeOf(ans) !== 'done') return []; await settle(); const t = table(); return [{ name: 'card down', pass: t.pile === Number(before.pile) + 1 && t.links.some((l) => l.link === 'top' && l.who === who.name), detail: `pile ${before.pile} to ${t.pile}, top ${t.links.find((l) => l.link === 'top')?.who ?? 'nobody'}, cards ${t.cards}` }]; } });
       if (outcomeOf(a) === 'done' || tries >= 3) return who;
       await sleep(800);
     }
@@ -315,33 +403,39 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
   if (interrupted) {
     const next = seats.find((s) => s !== interrupted && viewer.node(s.body)?.parent === pageKey(ids.table));
     await says('C interruption', interrupted, next, 'Sorry, I have to step out. Play on without me.');
+    // what each of the others is told by its own client when one leaves, and what it finds when it looks
+    const others = seats.filter((s) => s !== interrupted), own = async (s) => (await s.events()).events ?? [];
+    const was = await Promise.all(others.map(own));
     await step('C interruption', interrupted, ['leave', ids.table], { note: 'leaves while holding the turn',
-      check: async () => { await settle(1200); const t = table(), now = t.links.find((l) => l.link === 'turn')?.who; return [{ name: 'turn passed', pass: !!now && now !== interrupted.name && !t.links.some((l) => l.link === 'player' && l.who === interrupted.name), detail: `turn ${now ?? 'nobody'}, players ${t.links.filter((l) => l.link === 'player').map((l) => l.who).join(', ')}` }, within('stood up by the table', interrupted.body, ids.table, 3)]; } });
+      check: async (_, settle) => { await settle(1200); const t = table(), now = t.links.find((l) => l.link === 'turn')?.who; return [{ name: 'turn passed', pass: !!now && now !== interrupted.name && !t.links.some((l) => l.link === 'player' && l.who === interrupted.name), detail: `turn ${now ?? 'nobody'}, players ${t.links.filter((l) => l.link === 'player').map((l) => l.who).join(', ')}` }, within('stood up by the table', interrupted.body, ids.table, 3)]; } });
+    const is = await Promise.all(others.map(own));
+    const finds = await Promise.all(others.map(async (s) => ((await s.cli('whatson')).souls ?? []).find((r) => r.placeId === ids.table)?.souls ?? null));
+    observed.told = Object.fromEntries(others.map((s, i) => [s.name, { events: JSON.parse(namedText(JSON.stringify(toldSince(was[i], is[i])), names)), whatson: finds[i] }]));
     await step('C late guest', lena, ['join', ids.table], { note: 'the freed seat', check: seated(lena) });
   }
   await play(3);
   await play(4);
   const top = holder('top');
-  if (top) await step('C round ends', top, ['act', `take_the_pile:${ids.table}`, '--wait'], { moved: false, check: async () => { await settle(); const t = table(); return [{ name: 'won', pass: t.phase === 'over' && t.links.some((l) => l.link === 'winner' && l.who === top.name), detail: `phase ${t.phase}, winner ${t.links.find((l) => l.link === 'winner')?.who ?? 'nobody'}` }]; } });
+  if (top) await step('C round ends', top, ['act', `take_the_pile:${ids.table}`, '--wait'], { moved: false, check: async (_, settle) => { await settle(); const t = table(); return [{ name: 'won', pass: t.phase === 'over' && t.links.some((l) => l.link === 'winner' && l.who === top.name), detail: `phase ${t.phase}, winner ${t.links.find((l) => l.link === 'winner')?.who ?? 'nobody'}` }]; } });
   observed.said = viewer.said().length;
-  observed.afterRound = table();
+  observed.afterRound = { ...table(), hands: handsOf(viewer.nodes, seats) };
 
   // ---- D. a useful ending: thanks, everyone leaves, the borrowed chair goes home, the hall is left ready -------------
   const players = seats.filter((s) => viewer.node(s.body)?.parent === pageKey(ids.table));
   if (top && players.length > 1) await says('D ending', hana, players.find((s) => s !== hana) ?? idris, 'Thank you all. The hall is free again; the table stays for whoever comes next.');
-  for (const s of players) await step('D ending', s, ['leave', ids.table], { check: async () => { await settle(1200); return [within('stood up by the table', s.body, ids.table, 3)]; } });
+  for (const s of players) await step('D ending', s, ['leave', ids.table], { check: async (_, settle) => { await settle(1200); return [within('stood up by the table', s.body, ids.table, 3)]; } });
   const kitchen = await find(idris, ['kitchen', 'table', '--in', chairHouse], 'eden:table');
   if (kitchen) names.set(kitchen.id, 'the kitchen table');
   // a chair somebody sits in is not taken (#8725): the helper asks for it, and its sitter gets up
   if (viewer.node(lena.body)?.parent === pageKey(ids.chairA)) {
     await step('D tidy', idris, ['act', `walk:${lena.body}`, '--wait']);
     await says('D tidy', idris, lena, 'Lena, may I have that chair? It goes back to its kitchen.');
-    await step('D tidy', lena, ['act', 'stand', '--wait'], { note: 'gives the chair up', check: async () => { await settle(1200); return [within('stood up by the chair', lena.body, ids.chairA, 3)]; } });
+    await step('D tidy', lena, ['act', 'stand', '--wait'], { note: 'gives the chair up', check: async (_, settle) => { await settle(1200); return [within('stood up by the chair', lena.body, ids.chairA, 3)]; } });
   }
   await picksUp('D tidy', idris, ids.chairA, { note: 'the borrowed chair goes back to its kitchen' });
   if (kitchen) {
     await step('D tidy', idris, ['act', `walk:${kitchen.id}`, '--wait']);
-    await step('D tidy', idris, ['set-down', ids.chairA, 'next_to', kitchen.id], { check: async () => { await settle(1500); return [within('by the kitchen table', ids.chairA, kitchen.id, 3), within('reach', idris.body, ids.chairA, 2.5)]; } });
+    await step('D tidy', idris, ['set-down', ids.chairA, 'next_to', kitchen.id], { check: async (_, settle) => { await settle(1500); return [within('by the kitchen table', ids.chairA, kitchen.id, 3), within('reach', idris.body, ids.chairA, 2.5)]; } });
   }
   await step('D tidy', hana, ['act', `push_in:${ids.chairB}`, '--wait'], { note: 'the spare chair stays, pushed in' });
   await Promise.all(seats.filter((s) => s !== idris).map((s) => step('D exit', s, ['act', `walk:${STAGE.away.join(',')}`, '--wait'], { takes: ['done', 'refused:walk.stopped-short'] })));
@@ -351,18 +445,21 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
   if (bench) {
     names.set(bench.id, 'the plaza bench');
     await step('D control', lena, ['act', `sit:${bench.id}`, '--wait'], { note: 'a seat nobody moved', check: async () => [{ name: 'seated', pass: viewer.node(lena.body)?.parent === pageKey(bench.id), detail: 'the public stream has the body on the bench' }] });
-    await step('D control', lena, ['act', 'stand', '--wait'], { note: 'rising from it', check: async () => { await settle(1200); return [within('stood up by the bench', lena.body, bench.id, 3)]; } });
+    await step('D control', lena, ['act', 'stand', '--wait'], { note: 'rising from it', check: async (_, settle) => { await settle(1200); return [within('stood up by the bench', lena.body, bench.id, 3)]; } });
   }
 
   // the return: the room as the next person finds it, and whether it works for them
   const before = table();
   await step('D return', kofi, ['join', ids.table], { note: 'the next person to come: minutes later here, not a day', check: seated(kofi) });
-  await step('D return', kofi, ['act', `deal:${ids.table}`, '--wait'], { moved: false, check: async () => { await settle(); const t = table(); return [{ name: 'a new round', pass: t.phase === 'playing' && t.pile === 0 && !t.links.some((l) => l.link === 'winner'), detail: `phase ${t.phase}, pile ${t.pile}, cards ${t.cards}` }]; } });
-  await step('D return', kofi, ['leave', ids.table], { check: async () => { await settle(1200); return [within('stood up by the table', kofi.body, ids.table, 3)]; } });
+  await step('D return', kofi, ['act', `deal:${ids.table}`, '--wait'], { moved: false, check: async (_, settle) => { await settle(); const t = table(); return [{ name: 'a new round', pass: t.phase === 'playing' && t.pile === 0 && !t.links.some((l) => l.link === 'winner'), detail: `phase ${t.phase}, pile ${t.pile}, cards ${t.cards}` }]; } });
+  await step('D return', kofi, ['leave', ids.table], { check: async (_, settle) => { await settle(1200); return [within('stood up by the table', kofi.body, ids.table, 3)]; } });
 
-  sampling = false; await sampler;
+  onPart(null);
+  // the whole run, between a Soul's own commands too; the way over each whole copy of the stream was not judged
+  observed.copies = viewer.copies - copiesFirst;
+  observed.jumps = Object.fromEntries(seats.map((s) => [s.name, jumps(tracks.get(s.body), WALKS).map((j) => ({ ...j, at: Math.round((j.at - worldMs(viewer.pointer, began)) / 1000) }))]));
   observed.speech = viewer.said().map((x) => ({ who: names.get(x.speaker) ?? 'someone', words: x.words, private: x.private }));
-  observed.inTheHall = Object.fromEntries(seats.map((s) => [s.name, presence(tracks.get(s.body), began)]));
+  observed.inTheHall = Object.fromEntries(seats.map((s) => [s.name, presence(tracks.get(s.body), worldMs(viewer.pointer, began))]));
   const room = {
     start, end: { table: where(ids.table), chairA: where(ids.chairA), chairB: where(ids.chairB) },
     tableInHall: (await tableIn())[0].pass, tableAsFound: before, tableAtEnd: table(),
@@ -392,11 +489,12 @@ export async function rehearse({ directory, log = (l) => console.error(`gatherin
       assert(body, `${c.name} joined the world`);
       seats.push(Object.assign(seat, { name: c.name, role: c.role, body }));
     }
-    const viewer = await streamViewer({ world });
+    let watch = null;
+    const viewer = await streamViewer({ world, onPart: (v) => watch?.(v) });
     assert(await viewer.until((v) => seats.every((s) => v.node(s.body)), 30_000), 'the public stream shows every body');
-    const result = await perform({ seats, viewer, log, record: (c) => { report.commands.push({ at: Date.now(), ...c }); save(); } });
+    const result = await perform({ seats, viewer, onPart: (f) => { watch = f; }, log, record: (c) => { report.commands.push({ at: Date.now(), ...c }); save(); } });
     closeViewers();
-    Object.assign(report, { ...result, summary: summarise(result.rows), complete: true });
+    Object.assign(report, { ...result, summary: summarise(result.rows, result.observed), complete: true });
     save();
     writeFileSync(join(directory, 'steps.json'), JSON.stringify({ scripted: true, intention: INTENTION, cast: CAST, summary: report.summary, room: result.room, observed: result.observed, interrupted: result.interrupted, rows: result.rows }, null, 1));
     writeFileSync(join(directory, 'steps.md'), stepsMarkdown(result.rows));
@@ -409,7 +507,7 @@ if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   if (!args.includes('--dir')) { console.error('usage: rehearse.mjs --dir .local/<fresh folder>'); process.exit(2); }
   const report = await rehearse({ directory: args[args.indexOf('--dir') + 1] });
-  const { steps, failed: count, byClass, first, firstDefect } = report.summary;
-  console.log(JSON.stringify({ complete: report.complete, steps, failed: count, byClass, first, firstDefect }));
+  const { steps, failed: count, late, copies, unjudged, byClass, first, firstDefect } = report.summary;
+  console.log(JSON.stringify({ complete: report.complete, steps, failed: count, late: late.length, copies, unjudged, byClass, first, firstDefect }));
   process.exit(0);
 }
