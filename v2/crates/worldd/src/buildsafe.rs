@@ -1097,10 +1097,21 @@ impl PreparedMaps {
         crate::measures::EDIT_CHECKS.cuts(sim::edit::safety::cuts());
         let (surfaces, rebinds) = rebuilt
             .prepare_rebind_surfaces(movers, source.ground)
-            .map_err(|r| replica::edit::Refused {
-                op: None,
-                name: r.name,
-                detail: r.detail,
+            .map_err(|r| {
+                // #8774: the ground as it would be holds no floor for a body that stands on one now: who, on what.
+                let standing = movers
+                    .iter()
+                    .filter(|m| matches!(m.moved.pose.support, Support::Surface { .. }))
+                    .map(|m| (m.moved.id, m.moved.pose.frame.node));
+                let r = (r.name == sim::walk::town::NO_SURFACE)
+                    .then(|| sim::slots::thing_stood_on(copy.tree(), &part.effects, standing))
+                    .flatten()
+                    .unwrap_or(r);
+                replica::edit::Refused {
+                    op: None,
+                    name: r.name,
+                    detail: r.detail,
+                }
             })?;
         let (live, worker) = rebuilt.into_pair();
         let checker = Some(live.copy());

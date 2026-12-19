@@ -518,6 +518,132 @@ fn deck_two_carry_a_plywood_sheet_and_a_crew_seats_a_two_by_four_across_two_seat
     );
 }
 
+/// A thing a pair of hands carries, with a floor at its top `top_mm` up: `atelier:<name>`.
+fn hand_panel(name: &str, top_mm: i64) -> String {
+    format!(
+        r#"{{"format":"souls-entry/1","kind":"atelier:{name}","owner":"thing","geometry":{{"bounds_mm":[1600,{top_mm},1200],"floors":[{{"top_mm":{top_mm},"size_mm":[1600,1200]}}]}},"motion":{{"how":"two_hands"}},"loose":{{"ever":true}}}}"#
+    )
+}
+
+/// #8774: a thing somebody stands on is not taken from under them, and the refusal says who stands on what and the
+/// next step: a plywood sheet a crew of two takes, and a panel one Soul picks up (neither is a part of a rack). Once
+/// they stand beside it, it is taken; so is a canopy with a Soul under its floor. The one who asks is told the same
+/// when it stands on the thing itself. Every answer is printed before any is checked.
+#[test]
+fn i8774_a_thing_somebody_stands_on_is_not_taken_and_the_refusal_names_them() {
+    let mut y = Yard::serve_edited("stoodon", 3, |d, facts| {
+        let entries = d.join("entries");
+        for (name, top) in [("panel", 40), ("canopy", 2_400)] {
+            std::fs::write(entries.join(format!("{name}.json")), hand_panel(name, top)).unwrap();
+        }
+        let mut f = json::parse(&facts).unwrap();
+        let json::Value::Obj(top) = &mut f else {
+            panic!("facts")
+        };
+        for (k, v) in top.iter_mut() {
+            let json::Value::Arr(a) = v else { continue };
+            for (name, dz) in [("panel", 3_000), ("canopy", -3_000)] {
+                let r = format!("testworld-{name}@1");
+                let text = match k.as_str() {
+                    "kinds" => format!(
+                        r#"{{"ref":"{r}","hash":"{}","name":"atelier:{name}","form":"point"}}"#,
+                        replica::encode::to_hex(&replica::ids::sha256(r.as_bytes()))
+                    ),
+                    "things" => format!(
+                        r#"{{"id":"{name}","def":"{r}","ref":"{r}","parent":null,"pose":[{},0,{},0],"scale_ppm":1000000,"name":"{name}"}}"#,
+                        testworld::SITE_X + 5_000,
+                        testworld::YARD_Z + dz
+                    ),
+                    _ => continue,
+                };
+                a.push(json::parse(&text).unwrap());
+            }
+        }
+        f.to_json()
+    });
+    let floor_of = |y: &Yard, thing: Id| {
+        let (copy, _) = served_copy(&y.w);
+        let t = copy.tree();
+        let kids = t.children(t.handle(thing).unwrap()).unwrap();
+        kids.iter()
+            .filter_map(|h| t.node(*h))
+            .find(|n| {
+                replica::world_model::plain(n.kind().as_str()) == sim::ground::scene::FLOOR
+            })
+            .expect("its own floor")
+            .id()
+    };
+    let onto = |y: &mut Yard, k: usize, thing: Id, top_mm: i64| {
+        let floor = floor_of(y, thing);
+        let at = Value::Array(vec![int(0), int(top_mm * 1_000), int(0)]);
+        y.ok(k, "eden:walk", floor, BTreeMap::from([(1, at)]), "onto it");
+        let body = body_of(&y.w, y.w.souls[k]);
+        assert_eq!(super::deck::body_on(&y.w, body).0, floor, "on its floor");
+        body
+    };
+    let pick_up = |y: &mut Yard, k: usize, thing: Id, what: &str| {
+        let me = body_of(&y.w, y.w.souls[k]);
+        let arg = Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"thing".to_vec()),
+            thing.to_value(),
+        ])]);
+        y.act(k, "eden:pick_up", me, BTreeMap::from([(1, arg)]), what)
+    };
+    let (sheet, panel, canopy) = (y.id("plywood-sheet"), y.id("panel"), y.id("canopy"));
+    let ground = y.w.ground;
+
+    // A crew's sheet, its floor 19 mm up, with Soul 3 on it.
+    y.walk(
+        &[(0, (5_000 - 1_264, 0)), (1, (5_000 + 1_264, 0))],
+        "Souls 1 and 2 at the sheet's ends",
+    );
+    let on_sheet = onto(&mut y, 2, sheet, 19);
+    let pair = y.crew(0, &[1]);
+    let crew_take = y.act(0, "part:take", pair, Yard::part(sheet), "the sheet, Soul 3 on it");
+    let sheet_stays = where_is(&y.w, sheet).0 == Some(ground);
+    // Soul 3 beside it.
+    y.walk(&[(2, (5_000, 1_300))], "Soul 3 beside the sheet");
+    let crew_beside = y.act(0, "part:take", pair, Yard::part(sheet), "Soul 3 beside it");
+    let back = y.ground_at(5_000, 0);
+    y.ok(0, "part:put", pair, back, "the sheet laid down");
+    y.leave(0, pair);
+    y.leave(1, pair);
+
+    // One Soul's panel, with Soul 3 on it; then the one who asks on it; then nobody.
+    let on_panel = onto(&mut y, 2, panel, 40);
+    let hand_take = pick_up(&mut y, 0, panel, "the panel, Soul 3 on it");
+    let panel_stays = where_is(&y.w, panel).0 == Some(ground);
+    let own_take = pick_up(&mut y, 2, panel, "the panel, by Soul 3 on it");
+    y.walk(&[(2, (5_000, 4_300))], "Soul 3 beside the panel");
+    let hand_beside = pick_up(&mut y, 0, panel, "the panel, Soul 3 beside it");
+
+    // Soul 3 under the canopy's floor, which Soul 2 picks up.
+    y.walk(&[(2, (5_000, -3_000))], "Soul 3 under the canopy");
+    let under = pick_up(&mut y, 1, canopy, "the canopy, Soul 3 under it");
+
+    for (what, got, body, thing) in [
+        ("a crew's take", &crew_take, on_sheet, sheet),
+        ("a pick-up", &hand_take, on_panel, panel),
+        ("a pick-up by the one on it", &own_take, on_panel, panel),
+    ] {
+        super::deck::refused_as(got, "thing-stood-on", what);
+        let says = format!(
+            "{} stands on {}; next: ask again once nobody stands on it",
+            show(body),
+            show(thing)
+        );
+        assert!(got.detail.contains(&says), "{what}: {got:?}");
+    }
+    assert!(sheet_stays && panel_stays, "nothing moved");
+    for (what, got) in [
+        ("the sheet, a body beside it", &crew_beside),
+        ("the panel, a body beside it", &hand_beside),
+        ("the canopy, a body under it", &under),
+    ] {
+        assert_eq!(got.kind, 1, "{what}: {got:?}");
+    }
+}
+
 /// Racks T2's sheet, once support reaches any depth (draft PR #5256): the frame by six; joists in `j1` and `j2`; a
 /// crew of two takes the plywood sheet lying under `s1` and seats it there on the two joists (its two joints, one to
 /// each); its crew lets go and it stays; the `j1` joist cannot be unseated from under it (`support.none`); the sheet

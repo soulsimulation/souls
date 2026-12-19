@@ -238,6 +238,30 @@ pub fn show(id: Id) -> String {
     format!("{:02x}:{}", id.scope().0[0], id.counter())
 }
 
+/// The bodies in the way of what was asked, for a refusal's detail (E16): two at most, and only those everyone may see,
+/// the rest counted ("someone"), so it fits an answer. The one rule for whom such a refusal names.
+pub fn named(tree: &crate::tree::Tree, in_way: &BTreeSet<Id>) -> String {
+    let seen = |b: &Id| {
+        tree.handle(*b)
+            .and_then(|h| tree.node(h))
+            .is_some_and(|n| n.audience() == Audience::Everyone)
+    };
+    let mut who: Vec<String> = in_way
+        .iter()
+        .filter(|b| seen(b))
+        .take(2)
+        .map(|b| show(*b))
+        .collect();
+    let more = in_way.len() - who.len();
+    match (who.is_empty(), more) {
+        (_, 0) => {}
+        (true, 1) => who.push("someone".to_owned()),
+        (true, _) => who.push(format!("{more} others")),
+        (false, _) => who.push(format!("{more} more")),
+    }
+    who.join(" and ")
+}
+
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}: ", self.name())?;

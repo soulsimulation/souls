@@ -429,6 +429,14 @@ fn a4_a_refused_or_conflicting_undo_changes_nothing() {
     let r = w.undo(&mut ok()).expect_err("refused");
     assert_eq!(r.name, "undo.conflict");
     assert_eq!(unchanged(&w), was, "a conflicting undo changes nothing");
+    // #8774: the thing by its kind and its short id, never the id's parts.
+    let short = replica::world_model::show;
+    assert!(
+        r.detail.starts_with("the ")
+            && r.detail.ends_with(&format!(" {} changed since that edit", short(cr))),
+        "{}",
+        r.detail
+    );
 
     // Something put in the room since it was placed: undoing the place would take it, so undo.conflict.
     let mut w = W::new(KEPT_MOST);
@@ -448,6 +456,12 @@ fn a4_a_refused_or_conflicting_undo_changes_nothing() {
     let was = unchanged(&w);
     let r = w.undo(&mut ok()).expect_err("refused");
     assert_eq!(r.name, "undo.conflict");
+    assert!(
+        r.detail.starts_with(&format!("the key {} was put in the ", short(other)))
+            && r.detail.ends_with(&format!(" {} since that edit", short(room))),
+        "{}",
+        r.detail
+    );
     assert_eq!(unchanged(&w), was);
     println!(
         "G2 stand-in refusal, a changed node and a thing put inside: each refused, nothing changed"

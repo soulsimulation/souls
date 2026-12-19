@@ -355,7 +355,7 @@ impl Basis {
                 .floors
                 .get(&node)
                 .map(|s| s.as_ref().clone())
-                .ok_or_else(|| refusal("no-surface", "missing prepared floor"));
+                .ok_or_else(|| refusal(NO_SURFACE, "missing prepared floor"));
         }
         let empty = Piece {
             outline: Vec::new(),
@@ -401,6 +401,9 @@ impl Basis {
         self.open.squares.get(&sq).map(|p| p.as_slice())
     }
 }
+
+/// The refusal of a ground that holds no floor a body stands on.
+pub const NO_SURFACE: &str = "no-surface";
 
 /// How far past its floors and steps a building's reach is taken, µm: more than a step carried across an edge onto
 /// another thing's floor (#3227, `crate::links::floor_joins`).

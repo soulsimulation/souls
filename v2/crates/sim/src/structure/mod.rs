@@ -66,7 +66,7 @@ use replica::ids::Id;
 use replica::kinds::Kinds;
 use replica::pose::Frame;
 use replica::tree::Tree;
-use replica::world_model::{plain, show};
+use replica::world_model::{named, plain, show};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -740,8 +740,8 @@ impl Structure {
                 return Err(Refusal {
                     name: "part.stood-on",
                     detail: format!(
-                        "{} is on {}; it stays where it is until nothing is on it",
-                        show(on),
+                        "{} is on {}; next: ask again once nothing is on it",
+                        named(tree, &BTreeSet::from([on])),
                         show(part)
                     ),
                 });

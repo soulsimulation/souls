@@ -264,6 +264,17 @@ fn no_inverse<T>(detail: impl Into<String>) -> Result<T, Refused> {
     })
 }
 
+/// `id` in a refusal's words: its kind, as a person reads it, and its short id; a node gone has its short id alone.
+fn said(tree: &Tree, id: Id) -> String {
+    let kind = tree
+        .handle(id)
+        .and_then(|h| tree.node(h))
+        .map(|n| crate::slots::hands::kind_words(n.kind().as_str()))
+        .filter(|k| !k.is_empty());
+    let id = replica::world_model::show(id);
+    kind.map_or_else(|| id.clone(), |k| format!("the {k} {id}"))
+}
+
 fn conflict<T>(detail: impl Into<String>) -> Result<T, Refused> {
     Err(Refused {
         op: None,
@@ -797,7 +808,10 @@ impl History {
         for (id, was) in &b.after {
             let Some(was) = was else { continue };
             if settled(tree, *id).as_ref() != Some(was) {
-                return conflict(format!("{id:?} changed since batch {}", b.first));
+                return conflict(match tree.handle(*id) {
+                    Some(_) => format!("{} changed since that edit", said(tree, *id)),
+                    None => format!("{} was removed since that edit", said(tree, *id)),
+                });
             }
         }
         for w in &writes {
@@ -806,7 +820,11 @@ impl History {
                     .into_iter()
                     .find(|x| !b.after.contains_key(x))
             {
-                return conflict(format!("{x:?} was put in {node:?} since batch {}", b.first));
+                return conflict(format!(
+                    "{} was put in {} since that edit",
+                    said(tree, x),
+                    said(tree, node)
+                ));
             }
         }
         // `kind.in-use`, as an edit's commit: a reversal that removes a creator's definition while a thing of its kind

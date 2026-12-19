@@ -52,8 +52,7 @@ use replica::pose::Vec3;
 use replica::rules::json::Value as Json;
 use replica::time::{Mapping, Micros, Tempo, TickRate, Timeline};
 use replica::tree::{Handle, Rules, Tree};
-use replica::world_model::plain;
-use replica::world_model::show;
+use replica::world_model::{named, plain, show};
 use sim::activity::carry::grips::{self, Grip, Holds};
 use sim::activity::carry::{Carry, Fixed, Load, turn};
 use sim::activity::{Activities, Ask};
@@ -1782,30 +1781,6 @@ fn join_place(c: &Controller, slots: &Slots, body: Id) -> Option<(Id, [i64; 2])>
 
 /// Where a carry with no sample is found, for [`Carry::release`]: the node's pose, and its carriers' floor when known.
 type Here = ((Vec3, replica::pose::Quat), Option<i64>);
-
-/// Bodies standing in a load's way, for a refusal's detail (E16): two at most, and only those everyone may see, the
-/// rest counted, so it fits an answer.
-fn named(tree: &Tree, in_way: &BTreeSet<Id>) -> String {
-    let seen = |b: &Id| {
-        tree.handle(*b)
-            .and_then(|h| tree.node(h))
-            .is_some_and(|n| n.audience() == replica::world_model::Audience::Everyone)
-    };
-    let mut who: Vec<String> = in_way
-        .iter()
-        .filter(|b| seen(b))
-        .take(2)
-        .map(|b| show(*b))
-        .collect();
-    let more = in_way.len() - who.len();
-    match (who.is_empty(), more) {
-        (_, 0) => {}
-        (true, 1) => who.push("someone".to_owned()),
-        (true, _) => who.push(format!("{more} others")),
-        (false, _) => who.push(format!("{more} more")),
-    }
-    who.join(" and ")
-}
 
 /// The bodies on `ground` outside `holders` that stand inside `outline` (a load's on the plan, in `ground`'s frame),
 /// each by its own class's radius (#7129: where a load would land on a body that does not hold it).

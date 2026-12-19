@@ -282,6 +282,80 @@ fn deck_a_part_with_a_body_on_it_is_not_taken_out() {
     accepted(w.take_out(jf), "12. the front joist out");
 }
 
+/// #8774: who stands on a part is named only when everyone may see them, "someone" when not, with the next step either
+/// way; and the same for a move of the sheet that no assembly guards ([`crate::slots::thing_stood_on`]), where a body
+/// beside it or under it, on the ground, is nobody on it.
+#[test]
+fn deck_who_stands_on_a_part_is_named_only_when_everyone_may_see_them() {
+    let mut w = deck();
+    let [a, b] = w.bents;
+    let [rl, rr] = w.rails;
+    let (jb, jf, sheet, floor) = (w.id(), w.id(), w.id(), w.id());
+    accepted(w.raise(0, "bent_a", 1), "bent a");
+    accepted(w.raise(1, "bent_b", 1), "bent b");
+    accepted(w.put(rl, "mars:timber_rail", "rail_l", &[a, b]), "rail l");
+    accepted(w.put(rr, "mars:timber_rail", "rail_r", &[a, b]), "rail r");
+    for (j, slot) in [(jb, "joist_back"), (jf, "joist_front")] {
+        accepted(w.put(j, "mars:test_joist", slot, &[rl, rr]), slot);
+    }
+    accepted(
+        w.put(sheet, "mars:test_sheet", "sheet", &[jb, jf]),
+        "the sheet",
+    );
+    let make = |node: Id, kind: &str, on: Id, audience| Change::Create {
+        node,
+        kind: n(kind),
+        pose: pose(on, None),
+        audience,
+        fields: BTreeMap::new(),
+    };
+    accepted(
+        w.write(sheet, vec![make(floor, FLOOR, sheet, Audience::Everyone)]),
+        "its floor",
+    );
+    let nobody = w.id();
+    let hidden = Audience::Of(nobody);
+    let next = "; next: ask again once nothing is on it";
+    let (seen, unseen) = (w.id(), w.id());
+    for (body, audience, says) in [
+        (seen, Audience::Everyone, show(seen)),
+        (unseen, hidden, "someone".to_owned()),
+    ] {
+        accepted(
+            w.write(floor, vec![make(body, WALKER, floor, audience)]),
+            "a body onto the sheet",
+        );
+        refused(
+            w.take_out(sheet),
+            "part.stood-on",
+            &format!("{says} is on {}{next}", show(sheet)),
+            "the sheet out from under it",
+        );
+        if audience != Audience::Everyone {
+            let Err((_, detail)) = w.take_out(sheet) else {
+                panic!("taken")
+            };
+            assert!(!detail.contains(&show(body)), "never named: {detail}");
+        }
+        assert_eq!(
+            w.stood_on(sheet, &[(body, floor)]),
+            Some((
+                "thing-stood-on".to_owned(),
+                format!(
+                    "{says} stands on {}; next: ask again once nobody stands on it",
+                    show(sheet)
+                )
+            ))
+        );
+        // Beside it or under it: on the ground it stands over.
+        assert_eq!(w.stood_on(sheet, &[(body, w.site())]), None);
+        accepted(
+            w.write(body, vec![Change::Remove { node: body }]),
+            "it steps off",
+        );
+    }
+}
+
 #[test]
 fn deck_parts_of_kinds_that_name_each_other_are_held_up_by_nothing() {
     let mut w = deck();

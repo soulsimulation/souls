@@ -596,6 +596,17 @@ impl World {
             .map_err(|r| (r.name.to_owned(), r.detail))
     }
 
+    /// #8774: what a move of `thing` away is refused with, each of `standing` (a body, the node it stands on) as given.
+    pub(super) fn stood_on(&self, thing: Id, standing: &[(Id, Id)]) -> Option<(String, String)> {
+        let e = effect(
+            self.live.version(),
+            thing,
+            vec![Change::Remove { node: thing }],
+        );
+        crate::slots::thing_stood_on(self.live.tree(), &[e], standing.iter().copied())
+            .map(|r| (r.name.to_owned(), r.detail))
+    }
+
     /// The site's node.
     pub(super) fn site(&self) -> Id {
         self.site
