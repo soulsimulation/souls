@@ -1,4 +1,5 @@
-// Exercise the real playlist coordinator and FilePlayer together; only browser media and the unit-test clock are fake.
+// Exercise the real playlist coordinator and FilePlayer together; only browser media, the unit-test clock and the dice are
+// fake: the first piece and each piece's performance are picked at random, and not every piece has several performances.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { arrivalMark } from './arrival.ts';
@@ -7,6 +8,8 @@ import { musicLog, musicState, syncMusic } from './music.ts';
 test('automatic multi-performance crossfades advance playlist state, prefetch the following piece, and resume that performance', async t => {
   let now = 1000;
   t.mock.method(performance, 'now', () => now);
+  let roll = 0;   // the next pick: 0 is the first of its list, 0.99 the last
+  t.mock.method(Math, 'random', () => roll);
   const elements: Array<{ src: string; currentTime: number; paused: boolean }> = [];
   const globals = ['window', 'document', 'AudioContext'] as const;
   const original = globals.map(name => Object.getOwnPropertyDescriptor(globalThis, name));
@@ -43,7 +46,7 @@ test('automatic multi-performance crossfades advance playlist state, prefetch th
   assert.equal(first.source, 'file'); assert.equal(first.file.performances, 3);
   const next = (first.index + 1) % first.playlist.length;
   const following = (next + 1) % first.playlist.length;
-  const startTime = now;
+  const startTime = now; roll = 0.99;
   now = startTime + 220_000; syncMusic(on);
   assert.equal(elements.length, 2, 'the successor is prefetched');
   const nextUrl = elements[1].src;
@@ -53,6 +56,8 @@ test('automatic multi-performance crossfades advance playlist state, prefetch th
   assert.equal(cross.index, next); assert.equal(cross.piece, cross.playing);
   assert.equal(cross.endsInS, 240, 'outer deadline follows the new deck');
   assert.equal(cross.source, 'file'); assert.equal(cross.toneCtx, 'none');
+  assert.equal(cross.file.performances, 3); assert.equal(cross.file.performance, 2);
+  roll = 0;   // a resume that forgot the performance would now pick another
   assert.equal(elements.length, 2, 'crossfade reuses the selected prefetch');
   assert.equal(elements[1].src, nextUrl); assert.equal(elements[1].paused, false);
   assert.equal(elements[0].paused, false, 'the previous piece still fades');
