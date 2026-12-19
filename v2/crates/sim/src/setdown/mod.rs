@@ -268,7 +268,7 @@ fn out_of(over: &[[i64; 2]], y: i64) -> i64 {
 }
 
 /// Whether the plan point `p` lies in or on the ring `r`, whichever way the ring is wound.
-fn holds(r: &Quad, p: [i64; 2]) -> bool {
+fn ring_holds(r: &Quad, p: [i64; 2]) -> bool {
     let side = |i: usize| {
         let (a, b) = (r[i], r[(i + 1) % 4]);
         i128::from(b[0] - a[0]) * i128::from(p[1] - a[1])
@@ -299,7 +299,7 @@ fn borne(own: &[solid::Solid], foot: &Quad, middle: [i64; 2], y: i64, h: i64) ->
         .collect();
     let stacked: Vec<[i64; 2]> = under
         .iter()
-        .filter(|s| holds(&s.ring, middle))
+        .filter(|s| ring_holds(&s.ring, middle))
         .map(|s| [s.y0, s.y1])
         .collect();
     let level = out_of(&stacked, y);
