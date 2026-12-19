@@ -5646,6 +5646,21 @@ fn i8380_rows_that_change_nothing_are_answered_undone_alone_streamed_and_kept_ac
             .expect("the wall");
         n.fields().get(&FIELD).cloned()
     };
+    // The creator's effects in the log since the last count. An undo's receipt lists no entries whatever it wrote (its
+    // effects name the batch it reverses as their cause, not the intent), so what it wrote is read here.
+    let mut counted = 0;
+    let mut wrote = || {
+        let log = std::fs::read(w.dir.join("log")).unwrap();
+        let n = sim::log::recover(&log)
+            .unwrap()
+            .records
+            .iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .flat_map(|r| replica::effects::Part::read(r).expect("a part").effects)
+            .filter(|e| e.envelope.actor == actor)
+            .count();
+        n - std::mem::replace(&mut counted, n)
+    };
     let streamed = |version: u64, what: &str| {
         let end = Instant::now() + Duration::from_secs(60);
         while public_version(&w).is_none_or(|v| v < version) {
@@ -5693,31 +5708,34 @@ fn i8380_rows_that_change_nothing_are_answered_undone_alone_streamed_and_kept_ac
     };
     let (got, _) = go(&mut world, "its rows set", set(one.clone()));
     assert_eq!(got.kind, 1, "{got:?}");
+    assert_eq!(wrote(), 2, "the wall and its rows");
     let (got, _) = go(&mut world, "a row changed", rows(vec![row(0, 2)]));
     assert_eq!((got.kind, got.entries.len()), (1, 1), "{got:?}");
+    assert_eq!(wrote(), 1);
     assert_eq!(held(thing).as_ref(), Some(&two));
 
     let (got, _) = go(&mut world, "the same row again", rows(vec![row(0, 2)]));
     assert_eq!(got.kind, 1, "rows that change nothing are done: {got:?}");
     assert!(got.entries.is_empty(), "with no entry: {got:?}");
+    assert_eq!(wrote(), 0, "and nothing written");
     assert_eq!(held(thing).as_ref(), Some(&two));
 
     let (got, _) = go(&mut world, "undo of nothing", Asked::Undo);
     assert_eq!(got.kind, 1, "its undo is done: {got:?}");
-    assert!(got.entries.is_empty(), "and writes nothing: {got:?}");
+    assert_eq!(wrote(), 0, "and writes nothing");
     assert_eq!(held(thing).as_ref(), Some(&two), "the edit before it stays");
     let (got, _) = go(&mut world, "undo of the row", Asked::Undo);
-    assert_eq!((got.kind, got.entries.len()), (1, 1), "{got:?}");
+    assert_eq!((got.kind, wrote()), (1, 1), "{got:?}");
     assert_eq!(
         held(thing).as_ref(),
         Some(&one),
         "the next undo takes it back"
     );
     let (got, _) = go(&mut world, "redo of the row", Asked::Redo);
-    assert_eq!((got.kind, got.entries.len()), (1, 1), "{got:?}");
+    assert_eq!((got.kind, wrote()), (1, 1), "{got:?}");
     assert_eq!(held(thing).as_ref(), Some(&two));
     let (got, _) = go(&mut world, "redo of nothing", Asked::Redo);
-    assert_eq!((got.kind, got.entries.len()), (1, 0), "{got:?}");
+    assert_eq!((got.kind, wrote()), (1, 0), "{got:?}");
     let (got, _) = go(&mut world, "no redo left", Asked::Redo);
     assert_eq!(
         (got.kind, got.reason.as_str()),
@@ -5731,7 +5749,7 @@ fn i8380_rows_that_change_nothing_are_answered_undone_alone_streamed_and_kept_ac
         "a wall after it",
         Asked::Batch(vec![wall(&w, -25 * M, 30 * M)], None),
     );
-    assert_eq!(got.kind, 1, "{got:?}");
+    assert_eq!((got.kind, wrote()), (1, 1), "{got:?}");
     streamed(got.version, "before the restart");
 
     // Killed with an edit of nothing as the last one: its answer was sent, so it is on the disk.
@@ -5750,10 +5768,12 @@ fn i8380_rows_that_change_nothing_are_answered_undone_alone_streamed_and_kept_ac
     let again = put(&mut world, &bytes);
     println!("i8380 served: the same edit sent again after the restart: {again:?}");
     assert_eq!((again.kind, again.entries.len()), (1, 0), "{again:?}");
+    assert_eq!(wrote(), 0, "neither it nor the restart wrote for the creator");
     let (got, _) = go(&mut world, "a row after the restart", rows(vec![row(1, 3)]));
     assert_eq!((got.kind, got.entries.len()), (1, 1), "{got:?}");
+    assert_eq!(wrote(), 1);
     let (got, _) = go(&mut world, "its undo", Asked::Undo);
-    assert_eq!((got.kind, got.entries.len()), (1, 1), "{got:?}");
+    assert_eq!((got.kind, wrote()), (1, 1), "{got:?}");
     assert_eq!(held(thing).as_ref(), Some(&two));
     streamed(got.version, "after the restart");
 }

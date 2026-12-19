@@ -4274,6 +4274,17 @@ mod field_rows_tests {
     #[test]
     fn a_node_changed_in_some_rows_of_a_field_goes_as_those_rows_and_reads_back_whole() {
         let ground = |b: &[u8], n: u64| BTreeMap::from([(25, tiles(b)), (7, Value::Uint(n))]);
+        // Rows too small for a cells row to be smaller: written whole in either setting.
+        let little = |b: &[u8]| {
+            let rows = b.iter().zip(0..).map(|(b, k)| {
+                Value::Array(vec![
+                    Value::Uint(k),
+                    Value::Uint(0),
+                    Value::Bytes(vec![*b; 4]),
+                ])
+            });
+            BTreeMap::from([(25, Value::Array(rows.collect())), (7, Value::Uint(0))])
+        };
         let mut changed = [1u8; 32];
         changed[4] = 2;
         changed[20] = 3;
@@ -4281,33 +4292,44 @@ mod field_rows_tests {
             (1, ground(&[1; 32], 0)),
             (2, ground(&[1; 32], 0)),
             (3, ground(&[1; 2], 0)),
+            (4, little(&[1; 2])),
         ]);
         let after = projection(vec![
             (1, ground(&changed, 0)),
             (2, ground(&changed, 1)),
             (3, ground(&[1, 2], 0)),
+            (4, little(&[1, 2])),
         ]);
         let delta = context_delta(&before, &after).unwrap();
         let small = compacted(&before, delta.clone()).unwrap();
         let m = map(&small).unwrap();
         // The two rows whole, or as their changed cells where this run writes cells rows
         // (`crate::edit::cells::writing`, off unless a run turns it on by name).
-        let two = if crate::edit::cells::writing() {
-            let cells =
-                crate::edit::changed_rows_as(&tiles(&[1; 32]), &tiles(&changed), true).unwrap();
-            assert!(cells.len() == 2 && cells.iter().all(crate::edit::cells::in_place));
-            cells
+        // Node 3's one row is half its field whole, and far under half of it as its cells.
+        let writing = crate::edit::cells::writing();
+        let sent = |n: u64, rows: Vec<Value>| {
+            Value::Array(vec![
+                id(n).to_value(),
+                Value::Uint(25),
+                Value::Array(rows),
+            ])
+        };
+        let moved = if writing {
+            let cells = |was: &[u8], now: &[u8]| {
+                let c = crate::edit::changed_rows_as(&tiles(was), &tiles(now), true).unwrap();
+                assert!(c.iter().all(crate::edit::cells::in_place));
+                c
+            };
+            let two = cells(&[1; 32], &changed);
+            assert_eq!(two.len(), 2);
+            vec![sent(1, two), sent(3, cells(&[1; 2], &[1, 2]))]
         } else {
-            vec![row(4, 2), row(20, 3)]
+            vec![sent(1, vec![row(4, 2), row(20, 3)])]
         };
         assert_eq!(
             m[&FIELD_ROWS],
-            Value::Array(vec![Value::Array(vec![
-                id(1).to_value(),
-                Value::Uint(25),
-                Value::Array(two),
-            ])]),
-            "node 1 as its two rows"
+            Value::Array(moved),
+            "node 1 as its two rows, and node 3 as its one where that is its cells"
         );
         let whole: Vec<Id> = arr(&m[&2])
             .unwrap()
@@ -4316,8 +4338,12 @@ mod field_rows_tests {
             .collect();
         assert_eq!(
             whole,
-            vec![id(2), id(3)],
-            "node 2 changed in another field too, node 3's one row is half its field: both whole"
+            if writing {
+                vec![id(2), id(4)]
+            } else {
+                vec![id(2), id(3), id(4)]
+            },
+            "node 2 changed in another field too; node 4's one row, and node 3's whole, is half its field: each whole"
         );
         assert!(encoded(&small).unwrap().len() + (28 << 10) < encoded(&delta).unwrap().len());
         assert_eq!(expanded(&before, &small).unwrap(), delta, "read back whole");
