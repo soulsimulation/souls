@@ -219,6 +219,9 @@ fn ground_point(x: i64, z: i64) -> BTreeMap<u64, Value> {
 const FIRST: (i64, i64) = (-8_000, 31_000);
 const SECOND: (i64, i64) = (16_000, 31_000);
 const STILL: (i64, i64) = (4_000, 18_000);
+/// A box of its own, 84 mm high, for a thing as low as the cup: its take is written through the walkers' map (it has a
+/// box), its set-down is not (it is walked over).
+const LOW_BOX: &str = r#", "solids": [[0, 0, 45, 42, 0, 0, 84, 0, 0]]"#;
 /// A chair on the square: a thing that offers a place, unlike the cup.
 const CHAIR: (i64, i64) = (-12_000, 24_000);
 
@@ -244,10 +247,10 @@ fn world() -> String {
         ))
         .unwrap()
     };
-    let cup = |id: &str, on: &str| {
+    let cup = |id: &str, on: &str, x: i64, solids: &str| {
         json::parse(&format!(
             r#"{{"id": "{id}", "def": "core-cup@1", "ref": "core-cup@1", "parent": "{on}",
-                "pose": [0, 735, 0, 0], "scale_ppm": 1000000, "name": "{id}", "solids": []}}"#
+                "pose": [{x}, 735, 0, 0], "scale_ppm": 1000000, "name": "{id}"{solids}}}"#
         ))
         .unwrap()
     };
@@ -265,8 +268,9 @@ fn world() -> String {
                 a.push(table("first", FIRST));
                 a.push(table("second", SECOND));
                 a.push(table("still", STILL));
-                a.push(cup("cup", "first"));
-                a.push(cup("control", "still"));
+                a.push(cup("cup", "first", 0, ""));
+                a.push(cup("boxed", "first", 300, LOW_BOX));
+                a.push(cup("control", "still", 0, ""));
                 a.push(chair.clone());
             }
             _ => {}
@@ -411,9 +415,9 @@ impl Run {
         );
     }
 
-    /// The first Soul takes the cup and puts it on the second table, by ordinary acts.
-    fn carry_to_second(&mut self) {
-        let (cup, second) = (self.id("cup"), self.id("second"));
+    /// The first Soul takes `thing` and puts it on the second table, by ordinary acts.
+    fn carry_to_second(&mut self, thing: &str) {
+        let (cup, second) = (self.id(thing), self.id("second"));
         self.a.done("eden:walk", cup, BTreeMap::new());
         self.a.done("eden:take", cup, BTreeMap::new());
         assert_eq!(placed(&self.dir, cup).0, self.me, "in the body's hand");
@@ -437,12 +441,26 @@ fn a_walk_to_a_carried_thing_ends_where_it_now_stands() {
     r.arrived("before", r.other, cup);
     r.b.done("eden:walk", control, BTreeMap::new());
     r.arrived("the control, before", r.other, control);
-    r.carry_to_second();
+    r.carry_to_second("cup");
     r.a.done("eden:walk", ground, ground_point(16_000, 22_000));
     r.b.done("eden:walk", control, BTreeMap::new());
     r.arrived("the control, after", r.other, control);
     r.b.done("eden:walk", cup, BTreeMap::new());
     r.arrived("after", r.other, cup);
+}
+
+/// The same for a low thing with a box of its own: the walkers' map hears of its take and never of its set-down.
+#[test]
+fn a_walk_to_a_carried_low_thing_with_a_box_ends_where_it_now_stands() {
+    let mut r = Run::open("boxed");
+    let (boxed, ground) = (r.id("boxed"), r.id("ground"));
+    r.b.done("eden:walk", boxed, BTreeMap::new());
+    r.arrived("boxed, before", r.other, boxed);
+    r.carry_to_second("boxed");
+    r.a.done("eden:walk", ground, ground_point(16_000, 22_000));
+    r.b.done("eden:walk", ground, ground_point(0, 22_000));
+    r.b.done("eden:walk", boxed, BTreeMap::new());
+    r.arrived("boxed, after", r.other, boxed);
 }
 
 /// An occupied approach: the first Soul stays where it put the cup down, at the table; the second's walk to the cup
@@ -451,7 +469,7 @@ fn a_walk_to_a_carried_thing_ends_where_it_now_stands() {
 fn a_walk_to_a_carried_thing_with_its_approach_occupied_ends_beside_it() {
     let mut r = Run::open("occupied");
     let cup = r.id("cup");
-    r.carry_to_second();
+    r.carry_to_second("cup");
     r.b.done("eden:walk", cup, BTreeMap::new());
     r.arrived("occupied", r.other, cup);
 }
