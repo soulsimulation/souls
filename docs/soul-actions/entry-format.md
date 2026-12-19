@@ -720,9 +720,10 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   thing, and that thing's such slot nearest the anchor; two things that rank the same go to the one whose stand point
   is nearer the body, else `arg-ambiguous`; none is `thing.none-selected`, whose words say whether the places that take
   it are taken or none takes it. What is put there is checked again as for a place the caller names (#8745). A place
-  the form walks to counts only when the act's own thing and the thing put, where the body does not carry them, are
-  within reach from its stand point in the same way; when none is, the act is `out-of-reach` before any walk, with the
-  distance and what to bring nearer (#8799).
+  the form walks to is taken first when the act's own thing and the thing put, where the body does not carry them, are
+  within reach from its stand point in the same way; else one they may be reached from beside, walked to at a spot that
+  reaches them where the world finds one, and judged at the put; when there is none, the act is `out-of-reach` before
+  any walk, with the distance and what to bring nearer (#8799).
   Anywhere a point, slot or value is expected, `{"arg": <name>}` uses an argument. Two more types are a **choice from
   the form's own closed list**, `of`: `field` (two or more of this kind's state fields, of one type) and `value` (two
   or more values). A `set` or a `state` need may name a field argument as its `field`, and a value argument as its

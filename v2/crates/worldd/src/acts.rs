@@ -451,6 +451,31 @@ fn put_from(
     Ok(on_spot)
 }
 
+/// Whether every one of `needs` ([`put_needs`]) may be in reach of a body by thing `on`, where a walk to it may end
+/// (#8799): within [`skills::form_runner::REACH`] of its outline, and [`skills::route::AT_GOAL`] short of that. False only
+/// when no such place is near enough to one of them. With a point not known there is nothing to measure: true.
+fn may_reach_beside(tree: &Tree, kinds: &Json, needs: &[Id], on: Id, more: i64) -> bool {
+    let ring = || {
+        let e = entry_in(kinds, tree, &tree.node(tree.handle(on)?)?)?;
+        let (corners, _) = sim::spots::footprint(&e)?;
+        corners
+            .into_iter()
+            .map(|c| carried(tree, Some(on), c))
+            .collect::<Option<Vec<Vec3>>>()
+    };
+    let Some(ring) = ring() else { return true };
+    let ends = skills::form_runner::REACH + more.max(0) + skills::route::AT_GOAL;
+    needs.iter().all(|t| {
+        let measured = tree.handle(*t).and_then(|h| {
+            let e = entry_in(kinds, tree, &tree.node(h)?)?;
+            let at = world_at(tree, *t)?;
+            let (_, reach) = reach_measured(&e, at, at, more);
+            Some(i128::from(sim::spots::to_outline(at, &ring)) <= reach + i128::from(ends))
+        });
+        measured.unwrap_or(true)
+    })
+}
+
 /// The slot argument form `f` puts its thing argument `key` into.
 fn put_into<'a>(f: &'a Json, key: &str) -> Option<&'a str> {
     f.get("effects")
@@ -1002,6 +1027,80 @@ impl Sight<'_> {
             }
             None => Err(self.no_stand(body, target, point, reach)),
         }
+    }
+
+    /// #8799: a spot beside `on` from which `body` reaches every one of `needs` wherever a walk onto it ends
+    /// ([`skills::route::AT_SPOT`] round it), as its offset from `on` in `on`'s parent's frame: on each of the four sides
+    /// the point nearest the first of them, a body's radius and room off, the nearest first, where the ground has a place
+    /// to stand joined on foot to where the body stands. Four lookups at the most, and no walk searched for. Who stands
+    /// there now is not read.
+    fn spot_beside(&self, body: Id, on: Id, needs: &[Id]) -> Option<Vec3> {
+        let me = self.bodies.get(&body)?;
+        let n = self.tree.node(self.tree.handle(on)?)?;
+        let entry = entry_in(self.kinds, self.tree, &n)?;
+        let ([_, _, half, _], _) = sim::spots::footprint(&entry)?;
+        let more = Geometry::reach_more(self, body);
+        let things = needs
+            .iter()
+            .map(|t| {
+                let n = self.tree.node(self.tree.handle(*t)?)?;
+                Some((
+                    entry_in(self.kinds, self.tree, &n)?,
+                    world_at(self.tree, *t)?,
+                ))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        // The first thing in `on`'s own frame, along that frame's axes as the zone has them.
+        const METRE: i64 = 1_000_000;
+        let zero = carried(self.tree, Some(on), Vec3::ZERO)?;
+        let along = |axis: Vec3| {
+            let a = carried(self.tree, Some(on), axis)?;
+            let t = things.first()?.1;
+            let part = |t: i64, a: i64, z: i64| i128::from(t - z) * i128::from(a - z);
+            let dot = part(t.x, a.x, zero.x) + part(t.y, a.y, zero.y) + part(t.z, a.z, zero.z);
+            i64::try_from(dot / i128::from(METRE)).ok()
+        };
+        let x = along(Vec3::new(METRE, 0, 0))?.clamp(-half.x, half.x);
+        let z = along(Vec3::new(0, 0, METRE))?.clamp(-half.z, half.z);
+        let off = self.builds.get(&body)?.size.radius_mm() * 1_000 + skills::route::ROOM;
+        // A walk ends this near the spot, and the ground's place this near it.
+        let short = i128::from(2 * skills::route::AT_SPOT);
+        let mut spots: Vec<(i128, Vec3)> = [
+            Vec3::new(x, 0, half.z + off),
+            Vec3::new(x, 0, -half.z - off),
+            Vec3::new(half.x + off, 0, z),
+            Vec3::new(-half.x - off, 0, z),
+        ]
+        .into_iter()
+        .filter_map(|spot| {
+            let from = carried(self.tree, Some(on), spot)?;
+            let gaps = things.iter().map(|(e, at)| {
+                let (gap, reach) = reach_measured(e, from, *at, more);
+                (gap + short <= reach).then_some(gap)
+            });
+            Some((gaps.collect::<Option<Vec<_>>>()?.first().copied()?, spot))
+        })
+        .collect();
+        spots.sort_by_key(|(gap, _)| *gap);
+        let (floor, _) = self.body_on_floor(body, me);
+        let spot = self.with_view(body, |view| {
+            spots.iter().map(|(_, spot)| *spot).find(|spot| {
+                let stands = || {
+                    let (f, p) = self.carry(view, on, *spot, &|f| self.same_frame(f, floor))?;
+                    let near = view.stand_near(f, p, skills::route::AT_SPOT, None)?;
+                    let end =
+                        view.stand_reached(f, near, (sim::walk::node_of(me), me.pose.position))?;
+                    let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+                    let most = i128::from(skills::route::AT_SPOT);
+                    (d(end.x, p.x) + d(end.z, p.z) <= most * most).then_some(())
+                };
+                stands().is_some()
+            })
+        })??;
+        let turn = n
+            .place()
+            .map_or(replica::pose::Quat::IDENTITY, |p| p.orientation);
+        turn.rotate(spot).ok()
     }
 
     fn with_view<T>(&self, body: Id, f: impl FnOnce(&View<'_>) -> T) -> Option<T> {
@@ -5753,18 +5852,28 @@ impl Acts {
                                 put_from(tree, &self.kinds, &needs, from, here, more)
                             })
                     };
-                    // The first place the put is sure from; with none, the first there is, to say how far it is (#8799).
+                    // The first place the put is sure from (#8799), its stand point walked to; with none, the first the put
+                    // may reach from some spot beside: the walk goes to such a spot where one is found, else as any walk
+                    // to the thing does, and the put judges it; with none, the first there is, to say how far it is.
                     let mut found = if needs.is_empty() {
                         pick(&refuses)
                     } else {
                         pick(&|on, s| refuses(on, s) || reached(on, s).is_err())
                     };
-                    if !needs.is_empty() && matches!(found, Ok(Err(_))) {
-                        found = pick(&refuses);
+                    let mut beside = needs.is_empty();
+                    if !beside && matches!(found, Ok(Err(_))) {
+                        found = pick(&|on, s| {
+                            refuses(on, s) || !may_reach_beside(tree, &self.kinds, &needs, on, more)
+                        });
+                        beside = matches!(found, Ok(Ok(_)));
+                        if matches!(found, Ok(Err(_))) {
+                            found = pick(&refuses);
+                        }
                     }
                     match found {
                         Ok(Ok((on, s))) => {
                             match reached(on, s) {
+                                _ if beside => {}
                                 Ok(spot) => on_spot |= spot,
                                 Err((t, measured)) => {
                                     other = Some(refusal(
@@ -5774,21 +5883,27 @@ impl Acts {
                                     break;
                                 }
                             }
-                            if !needs.is_empty()
-                                && let Some((name, [x, y, z])) = stand(on, s)
-                                && let Some(at) = tree
-                                    .handle(on)
-                                    .and_then(|h| tree.node(h))
-                                    .map(|n| {
-                                        n.place().map_or(replica::pose::Quat::IDENTITY, |p| {
-                                            p.orientation
+                            if needs.is_empty() {
+                                // Nothing to reach: any walk to the thing does.
+                            } else if let Some((name, [x, y, z])) = stand(on, s) {
+                                let at = if beside {
+                                    self.with(tree, bodies.as_deref_mut(), tick, |_, w| {
+                                        w.reach.spot_beside(body, on, &needs)
+                                    })
+                                } else {
+                                    tree.handle(on)
+                                        .and_then(|h| tree.node(h))
+                                        .map(|n| {
+                                            n.place().map_or(replica::pose::Quat::IDENTITY, |p| {
+                                                p.orientation
+                                            })
                                         })
-                                    })
-                                    .and_then(|q| {
-                                        q.rotate(Vec3::new(x * 1000, y * 1000, z * 1000)).ok()
-                                    })
-                            {
-                                to_stand = Some((key.clone(), on, name, at));
+                                        .and_then(|q| {
+                                            q.rotate(Vec3::new(x * 1000, y * 1000, z * 1000)).ok()
+                                        })
+                                };
+                                on_spot |= beside && at.is_some();
+                                to_stand = at.map(|at| (key.clone(), on, name, at));
                             }
                             all.insert(key.clone(), skills::form_runner::Arg::Slot(on, s));
                             picked = true;

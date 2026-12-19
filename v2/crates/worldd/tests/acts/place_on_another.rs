@@ -799,8 +799,8 @@ fn i8745_a_place_that_does_not_take_the_thing_is_passed_over() {
 /// #8799: a put whose act's own thing the Soul does not carry, into a place on another thing: the table that sorts a held
 /// tag onto a tray, and a tag on the ground slid onto one. The place counts only when that thing is in reach from its
 /// stand point, less what a walk may end short. With a tray 8 m off alone, the act is refused before anybody walks, with
-/// the distance and the step that works; with a second in reach, that one is given though the first is nearer to
-/// the Soul. Each log reads back to the same world.
+/// the distance and the step that works, and so with one 4.5 m off, no spot beside it being near enough; with a second in
+/// reach, that one is given though the first is nearer to the Soul. Each log reads back to the same world.
 #[test]
 fn i8799_a_place_the_put_cannot_reach_from_is_passed_over_before_the_walk() {
     use replica::hash::state_hash;
@@ -841,8 +841,8 @@ fn i8799_a_place_the_put_cannot_reach_from_is_passed_over_before_the_walk() {
             sorter(),
             true,
             0,
-            vec![tray(a, -1_200_000, 1_500_000)],
-            Err(1_563),
+            vec![tray(a, 0, 7_000_000)],
+            Err(4_500),
         ),
         // The tag on the ground at (-0.4, 2.2) m.
         (
