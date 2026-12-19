@@ -255,10 +255,12 @@ async fn side_holds_a_crew_of_two_lifts_walks_and_sets_down_from_both_directions
         );
         assert!(off_axis(q0) <= 1, "and turned as it stood: {q0:?}");
         for p in &rise {
-            assert_eq!(
-                (p.position.x, p.position.z, p.orientation),
-                (first.position.x, first.position.z, first.orientation),
-                "straight up: never slid to its carriers' middle, never turned to their line"
+            // To the micrometre or two an integer turn rounds to.
+            assert!(
+                (p.position.x - first.position.x).abs() <= 2
+                    && (p.position.z - first.position.z).abs() <= 2
+                    && p.orientation == first.orientation,
+                "straight up: never slid to its carriers' middle, never turned to their line: {p:?}"
             );
             assert!(p.position.y >= first.position.y);
         }
