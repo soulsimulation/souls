@@ -219,3 +219,37 @@ fn a_bench_set_down_inside_a_door_is_sat_on_from_its_own_side() {
         ("bench", indoors("hall", "hall", [14_000, 10_000], 90_000)),
     ]);
 }
+
+/// A door between two rooms of one floor, in a building turned 33 degrees: from either side of it, no stand point is
+/// in the room beyond.
+#[test]
+fn a_thing_by_a_door_between_two_rooms_is_used_from_its_own_room() {
+    none_wrong(&[
+        (
+            "card_table",
+            indoors("building", "r0a", [-3_500, -2_100], 79_100),
+        ),
+        (
+            "card_table",
+            indoors("building", "r0a", [-3_500, -2_100], 135_000),
+        ),
+        ("card_table", indoors("building", "r0b", [-500, -1_589], 0)),
+        (
+            "card_table",
+            indoors("building", "r0b", [-500, -3_900], 200_000),
+        ),
+        (
+            "bench",
+            indoors("building", "r0a", [-3_100, -2_100], 135_000),
+        ),
+    ]);
+}
+
+/// In a corner, by the outside door: a stand point beyond the wall is not brought back into the doorway's clearance.
+#[test]
+fn a_table_in_the_corner_by_a_door_keeps_the_doorway_clear() {
+    none_wrong(&[(
+        "card_table",
+        indoors("building", "r0a", [-6_411, -4_500], 135_000),
+    )]);
+}

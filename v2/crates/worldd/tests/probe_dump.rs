@@ -39,12 +39,18 @@ fn dump() {
         let buildings = town.buildings.clone();
         let (places, _, _, _, moved) = worldd::places::register(&mut town, &found);
         let name = Path::new(path).file_stem().unwrap().to_string_lossy().into_owned();
-        let mut lines = String::new();
+        let (mut lines, mut judged) = (String::new(), String::new());
         for p in &places {
             let passage = p.walk_end().is_ok_and(|e| sim::walk::town::in_passage(&buildings, &[], ground, p.floor, e));
             lines += &format!("passage={passage} {p:?}\n");
+            let v = town.view();
+            if let Ok(e) = p.walk_end() {
+                let ok = v.stand_near(p.floor, e, 1, None).is_some() && !v.sealed(p.floor, e);
+                judged += &format!("{:?} {} stands={ok} passage={passage} at {e:?}\n", p.thing.counter, p.place.slot);
+            }
         }
         println!("{name}: {} places, {moved} moved", places.len());
         std::fs::write(format!("{out}/{name}.places"), lines).unwrap();
+        std::fs::write(format!("{out}-judged-{name}.txt"), judged).unwrap();
     }
 }

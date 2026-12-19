@@ -231,7 +231,7 @@ fn creator_slots(
 /// start-up and a god edit's places do when installed (`edit_places::Projection::install`): one no body can stand on
 /// (under a table, inside the thing's own box) to the nearest clear place within a form's reach of it ([`clear_near`]),
 /// one in a doorway's clearance out of it ([`out_of_passage`]). By a doorway, one that finds no such place, or finds it
-/// on the far side from its thing, goes to clear ground round its slot on the thing's own side ([`OwnSide`]). Whether
+/// in a passage or on the far side from its thing, goes to clear ground round its slot on the thing's own side ([`OwnSide`]). Whether
 /// it moved.
 pub fn stand_clear(
     view: &sim::walk::town::View<'_>,
@@ -262,15 +262,11 @@ pub fn stand_clear(
     };
     // By a doorway, the point stays on the thing's own side of it (#8754).
     let side = OwnSide::new(view, buildings, ground, place, floor_y);
-    let by_doorway = side.reaches(stand)
-        && ((blocked && clear.is_none())
-            || passage(stand)
-            || side.across(stand)
-            || clear.is_some_and(|c| side.across(c)));
-    let clear = match clear {
-        Some(c) if !side.across(c) => Some(c),
-        c if by_doorway => side.clear(view, stand, &passage).or(c),
-        c => c,
+    let lost = |p: Vec3| passage(p) || side.across(p);
+    let clear = if side.reaches(stand) && clear.map_or_else(|| blocked || lost(stand), lost) {
+        side.clear(view, stand, &passage).or(clear)
+    } else {
+        clear
     };
     let Some(d) = clear.and_then(|c| back.rotate(Vec3::new(c.x - point.x, 0, c.z - point.z)).ok())
     else {
@@ -303,6 +299,9 @@ struct Doorway<'a> {
     /// Whether both its ends are on the place's floor: a door between two rooms of it, a gate on the ground. Only then
     /// is a point of that floor past it; beyond any other lies another floor, where no stand point of this one is.
     between: bool,
+    /// The node whose frame its line and its building's boxes are read in: the open ground, or the building for one of
+    /// its own floors, which lies above them in the tree and shares their frame, as its links' lines do.
+    frame: Id,
     /// Its building's boxes, read once and only when asked.
     solids: std::cell::OnceCell<Vec<Solid>>,
 }
@@ -315,16 +314,16 @@ impl Doorway<'_> {
             + i128::from(p.z - self.middle.z) * i128::from(z)
     }
 
-    fn solids(&self, tree: &replica::tree::Tree, floor: Id) -> &[Solid] {
+    fn solids(&self, tree: &replica::tree::Tree) -> &[Solid] {
         self.solids
-            .get_or_init(|| solids_on(tree, self.building.thing, floor))
+            .get_or_init(|| solids_in(tree, self.building.thing, self.frame))
     }
 }
 
-/// The boxes of `thing` and all it holds, in `floor`'s frame.
-fn solids_on(tree: &replica::tree::Tree, thing: Id, floor: Id) -> Vec<Solid> {
+/// The boxes of `thing` and all it holds, in the frame of `above`, itself or a node above it.
+fn solids_in(tree: &replica::tree::Tree, thing: Id, above: Id) -> Vec<Solid> {
     tree.handle(thing)
-        .zip(tree.handle(floor))
+        .zip(tree.handle(above))
         .and_then(|(h, f)| sim::ground::scene::solids_under(tree, h, f).ok())
         .unwrap_or_default()
 }
@@ -372,6 +371,7 @@ impl<'a> OwnSide<'a> {
                         through,
                         width: l.width,
                         between: l.ends.iter().flatten().filter(|e| e.floor == floor).count() == 2,
+                        frame: if floor == ground { ground } else { b.thing },
                         solids: std::cell::OnceCell::new(),
                     });
                 }
@@ -418,7 +418,7 @@ impl<'a> OwnSide<'a> {
             let off = sim::spots::flat(x, d.middle);
             off <= d.width / 2
                 || (off <= d.width / 2 + skills::form_runner::REACH
-                    && d.solids(self.tree, self.place.floor).iter().any(|s| {
+                    && d.solids(self.tree).iter().any(|s| {
                         !s.loose && spans(s, self.slot.y) && within_solid(s, x, body_half())
                     }))
         })
@@ -433,12 +433,12 @@ impl<'a> OwnSide<'a> {
         passage: &dyn Fn(Vec3) -> bool,
     ) -> Option<Vec3> {
         let floor = self.place.floor;
-        let own = solids_on(self.tree, self.place.thing, floor);
+        let own = solids_in(self.tree, self.place.thing, floor);
         let mut near = Vec::new();
         let mut read = std::collections::BTreeSet::new();
         for d in &self.doorways {
             if read.insert(d.building.thing) {
-                near.extend_from_slice(d.solids(self.tree, floor));
+                near.extend_from_slice(d.solids(self.tree));
             }
         }
         let shut = |p: Vec3| passage(p) || self.across(p) || view.sealed(floor, p);
