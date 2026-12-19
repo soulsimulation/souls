@@ -79,7 +79,11 @@ fn opened(initial: &Replica, store: &Mem) -> answers::World {
     let table = parse(
         &TABLE
             .replace("\"eden:card_table\"", "\"test:wheel\"")
-            .replace("\"eden:table_hand\"", &format!("\"{hand}\"")),
+            .replace(
+                "\"create\", \"kind\": \"eden:table_hand\"",
+                &format!("\"create\", \"kind\": \"{hand}\""),
+            )
+            .replace("\"eden:table_hand\"", "\"test:can\""),
     )
     .unwrap();
     let held = parse(&HAND.replace("\"eden:table_hand\"", "\"test:can\"")).unwrap();
@@ -93,7 +97,7 @@ fn opened(initial: &Replica, store: &Mem) -> answers::World {
             *e = held.clone();
         }
     }
-    // The table's `create` names the hand by its full name.
+    // The table's `create` names the hand by its full name; all else in an entry names a kind plainly.
     rules.push((hand, held));
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
