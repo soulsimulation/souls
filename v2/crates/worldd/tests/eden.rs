@@ -3471,6 +3471,49 @@ fn c21_the_sandpit_walk_arrives_or_ends_blocked() {
     assert!(ticks <= 100, "ended within 5 s of its last progress");
 }
 
+/// The folder of the served world's public stream, once `views/world.json` names it: a world listens before its stream
+/// has opened (#8398), so this waits for the name while worldd runs.
+fn public_stream(dir: &Path, served: &mut Served) -> PathBuf {
+    loop {
+        if let Ok(text) = std::fs::read_to_string(dir.join("views/world.json")) {
+            let world = replica::rules::json::parse(&text).unwrap();
+            return dir.join(world.get("stream").and_then(|v| v.str()).unwrap());
+        }
+        if let Some(status) = served.0.try_wait().expect("worldd's state") {
+            panic!("worldd ended ({status}) before its public stream opened");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// How long a test waits, at most, for the public stream to show what the world has done.
+const STREAM_WITHIN: Duration = Duration::from_secs(60);
+
+/// [`public_samples`] once the public stream shows the world to world time `t` (its newest part's end, or the time it
+/// says nothing happened to); within [`STREAM_WITHIN`], else it fails saying how far the stream got.
+// A real process on the real clock.
+#[allow(clippy::disallowed_methods)]
+fn samples_to(dir: &Path, served: &mut Served, t: i64) -> Vec<(u64, replica::pose::HandOff)> {
+    let stream = public_stream(dir, served);
+    let began = std::time::Instant::now();
+    loop {
+        // No pointer is written before the stream's first one.
+        let shown = std::fs::read(stream.join("pointer")).ok().and_then(|b| {
+            let p = replica::stream::Pointer::read(&b).unwrap();
+            p.newest_to.max(p.quiet_until)
+        });
+        if shown.is_some_and(|s| s >= t) {
+            return public_samples(dir);
+        }
+        assert!(
+            began.elapsed() < STREAM_WITHIN,
+            "the public stream shows the world to {shown:?} us, {:?} us short of {t}",
+            shown.map(|s| t - s)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Every motion sample the served world's public stream holds, part by part, read by the normal public reader from
 /// the files `worldd serve` wrote under `views/` (the stream `views/world.json` names): `(part, sample)`.
 fn public_samples(dir: &Path) -> Vec<(u64, replica::pose::HandOff)> {
@@ -3545,7 +3588,7 @@ fn i3799_a4_the_public_stream_carries_a_soul_walking_sitting_and_rising() {
     let risen = |s: &[(u64, replica::pose::HandOff)]| {
         s.iter().filter(|(_, h)| h.from == Owner::Slot).count() >= rises
     };
-    while !risen(&samples) && rose_at.elapsed() < Duration::from_secs(60) {
+    while !risen(&samples) && rose_at.elapsed() < STREAM_WITHIN {
         std::thread::sleep(Duration::from_millis(250));
         samples = public_samples(&dir);
     }
@@ -5682,11 +5725,7 @@ fn i3691_the_balloons_fly_their_loops_and_a_soul_rides_one() {
     let mut projected = Vec::new();
     {
         use replica::stream::{Pointer, public::PublicPlayer};
-        let world = replica::rules::json::parse(
-            &std::fs::read_to_string(dir.join("views/world.json")).unwrap(),
-        )
-        .unwrap();
-        let stream = dir.join(world.get("stream").and_then(|v| v.str()).unwrap());
+        let stream = public_stream(&dir, &mut served);
         // worldd listens before its stream publishes its first part (#8424): wait for one while worldd runs.
         let (pointer, pointer_bytes) = loop {
             let bytes = std::fs::read(stream.join("pointer")).unwrap();
@@ -5760,9 +5799,11 @@ fn i3691_the_balloons_fly_their_loops_and_a_soul_rides_one() {
     let p = phase(answers::now());
     std::thread::sleep(Duration::from_micros((period - p + 2_000_000) as u64));
     let off = soul.act("eden:rise", None, BTreeMap::new());
+    let rose = answers::now();
     println!("rise at its home: {off:?}");
-    std::thread::sleep(Duration::from_secs(3));
-    let samples = public_samples(&dir);
+    // The stream trails the world by what the machine makes of it: read once it shows the rise's answer (#8855). The
+    // Soul was out of the basket by then, so the hand-off out of it is in the records up to that time.
+    let samples = samples_to(&dir, &mut served, rose);
     let into = samples
         .iter()
         .find(|(_, h)| h.to == Owner::Slot && h.pose.frame.node == balloon)
@@ -5770,7 +5811,7 @@ fn i3691_the_balloons_fly_their_loops_and_a_soul_rides_one() {
     let out = samples
         .iter()
         .rev()
-        .find(|(_, h)| h.from == Owner::Slot)
+        .find(|(_, h)| h.from == Owner::Slot && h.at <= rose)
         .map(|s| s.1);
     println!("the public stream: into the balloon {into:?}, out of it {out:?}");
     drop(served);
@@ -6101,6 +6142,116 @@ fn a_join_under_a_wide_roof_is_born_on_its_floor() {
     assert_eq!(nodes, [floor].into(), "both on the floor");
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #8855: a rise from a ride is in the public stream as the world has it: the Soul's motion passes out of the ride's
+/// place onto the ground, where the world stood it. A carousel (its seats move inside it) and a hot-air balloon (it
+/// flies its own course, here at 120 m/s so its lap is short), each boarded and left at its stop, on an open square of
+/// their own: no Eden facts needed.
+#[test]
+// A real process on the real clock: its waits are real time.
+#[allow(clippy::disallowed_methods)]
+fn a_rise_from_a_ride_is_in_the_public_stream_where_the_world_stands_the_body() {
+    use replica::pose::{Owner, Vec3};
+    let facts = r#"{
+  "format": "souls/import-eden/1",
+  "kinds": [{"ref": "core-balloon@1", "hash": "aa", "name": "core:balloon", "form": "point"},
+            {"ref": "core-carousel@1", "hash": "ab", "name": "core:carousel", "form": "point"}],
+  "things": [
+    {"id": "e_balloon", "def": "core-balloon@1", "ref": "core-balloon@1", "parent": null, "pose": [0, 0, 0, 0],
+     "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "balloon", "entry": "eden:balloon",
+     "solids": [[0, 0, 630, 630, 0, 20, 980, 0, 0]]},
+    {"id": "e_carousel", "def": "core-carousel@1", "ref": "core-carousel@1", "parent": null,
+     "pose": [0, 0, -14000, 0], "world": [0, 0, -14000, 0], "scale_ppm": 1000000, "name": "carousel",
+     "entry": "eden:carousel", "solids": [[0, 0, 4200, 4200, 0, 0, 300, 0, 0]]}
+  ],
+  "doors": [],
+  "places": [{"id": "square.area", "of": "area", "kind": "square", "name": "the square",
+              "polygon": [[-30000, -30000], [30000, -30000], [30000, 30000], [-30000, 30000]]}],
+  "bake": {"things": 2},
+  "byRef": {"core-balloon@1": 1, "core-carousel@1": 1}
+}"#;
+    let path = std::env::temp_dir().join(format!("rides-{}.facts.json", std::process::id()));
+    std::fs::write(&path, facts).unwrap();
+    let im = import_eden::load(facts).expect("the rides load");
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let entries = std::env::temp_dir().join(format!("rides-kinds-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&entries);
+    copy_dir(Path::new(&format!("{root}/content/kinds")), &entries);
+    let entry = entries.join("rides/balloon.json");
+    let text = std::fs::read_to_string(&entry).unwrap();
+    let fast = text.replace("\"speed_mm_s\": 6000,", "\"speed_mm_s\": 120000,");
+    assert_ne!(fast, text, "the balloon's speed");
+    std::fs::write(&entry, fast).unwrap();
+    let (mut served, mut soul, dir, _) = serve_entries(
+        path.to_str().unwrap(),
+        entries.to_str().unwrap(),
+        "-3,0",
+        "rides",
+        im.nodes["world"].scope(),
+    );
+    // A ride away from its stop refuses by name: asked again until it is back.
+    let mut at_stop = |verb: &str, ride: Option<Id>| {
+        let mut said = soul.act(verb, ride, BTreeMap::new());
+        for _ in 0..60 {
+            if said != Err("boarding-frame-away".to_owned()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            said = soul.act(verb, ride, BTreeMap::new());
+        }
+        said
+    };
+    for ride in ["e_carousel", "e_balloon"] {
+        let on = at_stop("eden:ride", Some(im.nodes[ride]));
+        let off = at_stop("eden:rise", None);
+        let rose = answers::now();
+        println!("{ride}: ride {on:?}, rise {off:?}");
+        on.unwrap_or_else(|e| panic!("boarded {ride}: {e}"));
+        off.unwrap_or_else(|e| panic!("rose from {ride}: {e}"));
+        // Out of its place by the rise's answer: demanded in what the stream has up to then.
+        let samples = samples_to(&dir, &mut served, rose);
+        let into = samples
+            .iter()
+            .position(|(_, h)| h.to == Owner::Slot && h.pose.frame.node == im.nodes[ride])
+            .unwrap_or_else(|| panic!("{ride}: the hand-off into its place"));
+        let (_, out) = samples[into..]
+            .iter()
+            .find(|(_, h)| h.from == Owner::Slot && h.to != Owner::Slot && h.at <= rose)
+            .unwrap_or_else(|| panic!("{ride}: the hand-off out of its place"));
+        assert_eq!(
+            out.pose.frame.node, im.nodes["ground"],
+            "{ride}: onto the ground"
+        );
+    }
+    // The step off the seat goes on after the rise's answer: read until the stream has the body at rest.
+    let mut samples = samples_to(&dir, &mut served, answers::now());
+    for _ in 0..20 {
+        if samples.last().is_some_and(|(_, h)| h.linear == Vec3::ZERO) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+        samples = samples_to(&dir, &mut served, answers::now());
+    }
+    let &(_, node, x, z) = track(&dir).last().expect("the body's row");
+    println!("the world has the body on {node:?} at ({x}, {z}) m");
+    drop(served);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir_all(&entries);
+    let _ = std::fs::remove_dir_all(&dir);
+    let (_, last) = samples.last().expect("a sample");
+    assert_eq!(
+        last.pose.frame.node, node,
+        "the stream ends where the world does"
+    );
+    let at = (
+        last.pose.position.x as f64 / 1e6,
+        last.pose.position.z as f64 / 1e6,
+    );
+    assert!(
+        (at.0 - x).abs() < 0.01 && (at.1 - z).abs() < 0.01,
+        "at {at:?}, not ({x}, {z})"
+    );
 }
 
 /// Whether the body's last row (`track`) stands on `floor`, its centre clear of `thing`'s boxes by a body's radius:
