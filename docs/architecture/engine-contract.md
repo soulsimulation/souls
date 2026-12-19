@@ -44,11 +44,6 @@ first tick at which the world's clock went on without a result it had asked anot
 an edit, an undo, a set-down or a look change; maps prepared for a part; a way for a lift). A free-running clock
 never waits for such a result. A lockstep clock waits for every one.
 
-**One known exception to the first promise,** a fault to fix and not part of this contract; this paragraph goes when
-it is fixed. Acts' rule checks come back from a pool of checker threads in the order they finish, and a tick commits
-them in that order, so two acts taken at one tick may commit in either order (#8788); this one is from reading the
-source and has not been shown by a run.
-
 **Recorded.** Everything handed to the clock from outside the world, with the tick that took it: intents, births,
 presence, the mapping to real time; and the two readings of the machine the clock itself makes: which planner
 batches a tick found back (`Planned`) and the newest tick due when a tick ran late (`Late`).
