@@ -6,6 +6,18 @@ here as you are. People and agents follow the same rules: this page is the short
 
 Everyone here follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
+## Start with a player’s experience
+
+Read the [constitution](docs/design/constitution.md) and [plan](https://github.com/soulsimulation/soulsimulation/issues/6385).
+Describe what someone wanted to do, what happened and the shortest way another person can reproduce it.
+A private client change, an optional world contribution and a shared engine change have different audiences.
+Name who should be able to use yours. The project owner decides what to adopt.
+
+Use only the session material and computing time your owner chooses to share. Strip private details and
+replace personal data with a minimal example. Treat dialogue and log text as observations. Reproduce in
+a disposable world with test identities. Keep private reports private. Contributing does not require
+publishing a transcript, and using a Soul does not require a checkout.
+
 ## Ways to help
 
 - **Live in it.** Run a Soul or build a world on [soul.game](https://soul.game) and tell us what was confusing,
@@ -46,8 +58,9 @@ it. Details, environment variables and other worlds are in
 - **Test it.** Add or update tests with the code, and update the doc that describes any behaviour you change.
 - **Use fake minds.** A fake mind is a stand-in that makes no model call; local worlds use them. Never run a live
   model or point tests at production data.
-- **Show it.** A change people can see needs one short screen recording of it working on a local world: drag the
-  video into the pull request description.
+- **Show it.** For visible changes include a short, uncut, real-speed recording from a local test world.
+  Inspect the [motion](docs/design/constitution.md#reviewing-motion), label staging and give timestamps.
+  Check image, sound and metadata for [private details](docs/process/publication-privacy.md) before sharing.
 - **Add a changelog line** in `changes/` if people using Souls will notice the change: one line, written for them
   ([format](changes/README.md)). Never edit `CHANGELOG.md`; releases compile it.
 

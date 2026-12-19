@@ -19,7 +19,7 @@ body:
     id: outcome
     attributes:
       label: Outcome
-      description: What is true when this is done, in one or two sentences.
+      description: "Name the journey and tracker under #6385, the principle in docs/design/constitution.md and what changes for a person."
     validations: { required: true }
   - type: textarea
     id: acceptance
@@ -47,7 +47,7 @@ body:
     id: proof
     attributes:
       label: Proof
-      description: "The tier (docs/process/PROOF-POLICY.yml) and exactly what proves the task: named tests, runs and their caps."
+      description: "The tier (docs/process/PROOF-POLICY.yml) and exactly what proves the task: named tests, runs and their caps. For motion use an uncut, real-speed clip and timestamped observations."
     validations: { required: true }
   - type: textarea
     id: measure
@@ -58,7 +58,7 @@ body:
     id: ceiling
     attributes:
       label: Ceiling
-      description: Agent-hours of implementation, not counting CI, review or merge, from the plan's measured ladder; at most 4. The lane stops and reports at this hour. The work usually takes about half.
+      description: Agent-hours through proof and active corrections. Report passive waits separately. Split work above four hours by default.
       placeholder: "2 agent-hours"
     validations: { required: true }
   - type: input
@@ -74,5 +74,11 @@ body:
       label: Stop rule
       description: Keep this text as it is.
       value: |
-        Say when you started in your first comment here, and state the time you took in the pull request. Do exactly what the acceptance asks and nothing beside it. Edit the files the fix needs and list those outside the expected files in the pull request. When stuck, or at about 2x the estimate, say so here with the exact next step and continue unless told to stop. Stop when every acceptance box is ticked, marked `unmet:` or marked `deferred:` and the pull request is ready; when the change needs a criterion not listed here; or when the same functional failure survives two fix attempts and an independent diagnosis (environment, load and setup failures don't count). Then push, comment here with what is done and the exact next step, and end the session. A defect you find on the way is fixed in this pull request and listed under "Also fixed" when the fix is small (about 30 minutes or 50 lines), stays in the same area and does not raise the tier; otherwise it gets its own small pull request, with no issue. File an issue only for work that will not start today, needs Gene's decision or is larger than about 2 hours. Only the coordinator changes this issue.
+        Report your start, elapsed effort and evidence. Stay within the acceptance, reporting any
+        extra files the fix requires. Stop when the PR is ready, an additional criterion is needed,
+        the ceiling is reached or the same functional failure survives two fix attempts and an
+        independent diagnosis. Report environmental failures separately. Preserve unfinished work
+        and give the exact next step. A small repair within acceptance, the same area and tier may
+        accompany the change under “Also fixed”. Report other discoveries for triage with impact and
+        cost. Only the coordinator changes the task.
     validations: { required: true }

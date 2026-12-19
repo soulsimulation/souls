@@ -11,7 +11,7 @@ repository. The [coordinator contract](development-coordinator.md) defines intak
   the `agent:claimed` label. Record the active worker/session and scope in a comment. Nobody else starts on a claimed issue;
   confirm the outgoing writer has stopped before takeover. A label is not an atomic filesystem lock. Under the plan
   ([#6385](https://github.com/soulsimulation/soulsimulation/issues/6385)) a lane takes the task its coordinator gives it:
-  the next unchecked one of its lane tracker. Outside the plan, pick from issues labelled `agent:ready`. Unclaim
+  one authorized, ready issue after the coordinator checks current evidence, dependencies and holds. Outside the plan, pick from issues labelled `agent:ready`. Unclaim
   (remove the label, unassign) when you stop without a PR.
 - **One branch per issue:** `agent/<issue>-<slug>`, for example `agent/412-reading-seat`, cut from the current
   `origin/main`. One worktree per branch when several agents share a machine. Never commit to `main`, never
@@ -128,9 +128,10 @@ The strict steps:
       Engineering choices, design notes and the order of work inside the plan included, are the coordinator's
       (Gene, 6 December 2026); it says what it decided in the daily update.
 
-   The coordinator owns routine gates, ships, tags, GitHub Releases, changelog PRs, runner variables, worktree pruning,
+   The coordinator owns routine gates, approved releases, tags, release notes, runner variables, worktree pruning,
    label hygiene, stale issue/PR closure and CI triage within the authorized agenda and existing budgets; Gene is
-   notified rather than asked. Release execution follows [release owner](../release.md#release-owner).
+   notified of routine engineering choices. Outside adoption, policy and each release remain explicit
+   maintainer decisions. Release execution follows [release owner](../release.md#release-owner).
    T4 approval remains reserved to Gene; it is distinct from executing an approved release.
 
    **Enforcement limitation:** the current `tools/proof/gate.mjs` still recognizes only the maintainer's GitHub

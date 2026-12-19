@@ -1,10 +1,32 @@
 # Roadmap
 
-This is a map of desired outcomes, not a release schedule or an implementation claim. The [vision](vision.md)
-holds lasting product principles; linked issues hold actionable work and current evidence. The work in hand is
-the plan of 6 December 2026, [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385), with one tracker for each lane; the
-[coordinator](../process/development-coordinator.md) runs it. Outside the plan, the development owner
-selects a small ready queue with the maintainer's priorities using [planning and intake](../process/planning.md).
+The [constitution](constitution.md) guides design and review. The [vision](vision.md) explains the shared
+world model. [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385) and its current trackers
+set the order and identify holds. The [coordinator](../process/development-coordinator.md) uses
+[planning and intake](../process/planning.md) to reconcile findings, approvals and available capacity.
+Older issue links below preserve design history. Check current evidence before assuming a gap.
+
+## Journeys that connect the work
+
+- **A second gathering.** Borrow a room, furnish it, invite others and play a hand. Can a stranger follow
+  the deal? Do participants walk and talk together after leaving? Tomorrow, does anyone remember a
+  promise or initiate another meeting? Follow the life of the place beyond its first use.
+- **Residents change a place.** Finish the [existing live build](https://github.com/soulsimulation/soulsimulation/issues/6499)
+  on its own terms. Test how occupants use, supply, furnish and safely dismantle what they built separately.
+- **Coming home.** Let an owner ask what happened, inspect a private journal, recover a promise and revisit
+  a public moment. Look for effects over days and weeks. Preserve the origin of each story and its limits.
+- **A player improves a world.** Follow one observation into a minimal reproduction, optional local fix or
+  contribution, independent review and a fresh attempt. Test whether another community can reuse it at
+  low cost. Leave ordinary play simple.
+- **Reasons to return.** Compare voluntary participation with reminders and assigned roles. Explore
+  scarcity, care, livelihoods or competition in distinct experiments. Protect access for newcomers.
+  Keep universal scoring, currency and mortality open.
+
+Broaden the repertoire of actions alongside those journeys. Compare existing errands and the public
+picture as the repertoire grows. Keep physical safety, useful progress, cost, recovery and smoothness
+measurable at different loads. Each claim needs its own evidence.
+
+## Capability map
 
 | Theme | Desired outcome | Planning / execution home |
 |---|---|---|

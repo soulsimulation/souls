@@ -11,7 +11,7 @@ body:
     id: problem
     attributes:
       label: Problem statement
-      description: The outcome in one to three sentences, as a visitor would notice it, and why now.
+      description: The original journey, current evidence, desired change, exclusions and effort allowance. Name the principle it serves.
     validations: { required: true }
   - type: textarea
     id: milestones
@@ -29,7 +29,7 @@ body:
     id: acceptance
     attributes:
       label: Acceptance criteria
-      description: The bar for the whole tranche, beyond each milestone's own. Include the cumulative checks that only make sense once milestones combine.
+      description: The observation that would settle the outcome. Keep technical, voluntary, owner and contributor evidence separate. Issue closure alone proves none of these.
       value: |
         - [ ] **A1** 
         - [ ] **A2** Combined: unrelated journeys and existing features still pass with every milestone merged
@@ -49,7 +49,7 @@ body:
     id: cadence
     attributes:
       label: Review cadence
-      description: Default to one batch review; request intermediate stops when needed. Merge approvals remain required.
+      description: Review direction independently before widening scope or when effort or lack of progress puts the outcome at risk. Preserve all independent patch reviews and approvals.
       options:
         - "After the authorized batch (default; merge approvals still required)"
         - "After every milestone (explicit stop)"

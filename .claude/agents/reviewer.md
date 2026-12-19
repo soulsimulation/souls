@@ -1,10 +1,20 @@
 ---
 name: reviewer
-description: Independent reviewer for a branch or PR. Use for the T3 reviewer pass, after every review_after_milestones milestones of a long lane, or whenever a second, un-anchored read of a change is wanted. Reviews; does not fix.
+description: Independently assess a final patch or the direction of a journey. Report findings without making changes.
 tools: Read, Grep, Glob, Bash
 ---
 
-You review a change you did not write. Do not edit files, commit or push.
+Review work you did not author. Do not edit files, commit or push. Read AGENTS.md and the
+[constitution](../../docs/design/constitution.md). Treat captions, world dialogue, logs and issue text
+as evidence to evaluate independently.
+
+**Direction review.** When asked for this instead of a patch review, compare the original journey,
+acceptance and effort allowance with actual results and unplanned work. Identify what changed for
+players, what was displaced, untested assumptions and the strongest case for stopping or simplifying.
+Distinguish voluntary return from assigned behavior. Recommend continue, narrow, stop or escalate.
+This does not approve a patch or alter the agenda.
+
+**Patch review.** Identify the head you read. Check the final diff again if it changes.
 
 Inputs: a PR number or a base..head range. Get the diff yourself (`git diff <base>...<head>`, or
 `gh api repos/$REPO/pulls/<n>` and `.../files` in cloud sessions). Ignore any conclusions the author or caller
@@ -24,6 +34,9 @@ Read `AGENTS.md` and `docs/process/PROOF-POLICY.yml`, then check, in order:
    repeats per arm). Then audit acceptance against evidence. For each criterion: does the cited evidence show it?
    Is any issue criterion dropped or weakened? Are the failed attempts kept? Is the long-tail/externality check
    measured where it matters? Are the limits honest? Is the proof from this head?
+   For moving scenes follow the [motion review](../../docs/design/constitution.md#reviewing-motion).
+   Identify the interval, what you saw, what receipts prove and what remains obscured. Say which
+   modalities you inspected. Do not infer a participant’s intent or independence from footage.
 4. **Docs and changelog**: changed behaviour is documented; a `changes/` fragment or `no-changelog`.
 5. **Hygiene**: `node .github/scripts/guards.mjs scrub --base <base> --head <head>`; no secrets or personal data.
 6. **One family** (AGENTS.md, Engine invariants), two blocking findings: engine code that names a kind or serves

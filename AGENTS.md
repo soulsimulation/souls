@@ -16,20 +16,18 @@ over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md)
 
 ## Where the project is
 
-- **Pre-alpha, zero users.** Nothing here is in production use. Accounts, Souls and world histories are disposable:
-  never write migration code for them; wipe and re-pair. A bug or a half-finished feature on the live site is
-  acceptable. A delay is not. Speed comes first; safety is restored by fixing what breaks, the same day.
-- **Scope: swap the engine, keep the product.** The work is a scalable engine and a fuller Soul Actions system
-  (`v2/`), fed into the product that already exists. The web app (`apps/web`: renderer, camera, sound, music, home,
-  sign-in, panels) stays and is fed from the new engine; it is never re-made. The new Soul client and the new
-  creator client stay; their source is the `soulsimulation/soul` repository, and `v2/client` holds the pin of the
-  release the worlds serve. Rebuild a working thing only when that makes it better or is needed to connect it,
-  and say the cost first.
-- **The plan, in order:** Horizon 1 (the core for the first ten users), then Horizon 2 (the long tail). The plan
-  issue (#6385) and its lane trackers (#6386 to #6396) hold the lanes, the order and every task.
+- **Pre-alpha.** Use isolated data for experiments. Do not add migrations for disposable test worlds.
+  Production changes and deletes need explicit owner authority. Fix broken core paths promptly.
+- **Purpose.** Read the [constitution](docs/design/constitution.md) before development. Name the resident,
+  owner or contributor journey the task improves. Keep ordinary play from a fresh chat independent of
+  developer setup. Preserve the existing product and its engine invariants. The Soul and creator clients
+  live in `soulsimulation/soul` and `v2/client` pins the served release. State the cost before rebuilding.
+- **The plan.** [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385) and its linked trackers
+  specify outcomes, candidate order and holds. A task on a list does not launch a worker.
+
 - **Parts:** engine, world model, Soul Actions, Soul gateway and Soul API, Soul client, creator client, public
   stream, scene renderer, camera, app shell, identity and directory, infrastructure. Every task names its part, its
-  horizon and the release it is for.
+  tranche and any release or live proof it needs.
 - **Terms:** intent (what a Soul's controller asks), receipt (the world's record of one intent, through its
   phases), event and event log (what happened), kind (a sort of thing), Soul API, Soul gateway.
 
@@ -136,43 +134,41 @@ over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md)
 - **A task is one issue:** what is wrong or wanted, what is decided, how we will know it is done, its part, its
   horizon and release, and a ceiling in agent-hours. One lane works one task, does what it asks and stops. The ceiling is the
   hour at which the task stops and reports on its issue, finished or not; the work usually takes about half.
-- **Stay in scope.** A small defect found on the way (about 30 minutes) is fixed in the same pull request. Anything
-  larger is a new task. Widening scope or rebuilding a working thing needs the coordinator's yes, with the cost
-  stated.
+- **Stay in scope.** A small repair within acceptance (about 30 minutes, same area and proof tier) may
+  accompany the patch. Report other discoveries with evidence, impact and cost. A new issue does not
+  inherit priority. The coordinator triages it. Changed outcomes and spend go to the project owner.
 - **One branch `agent/<issue>-<slug>` and one worktree per task.** Small pull requests. Unfinished work sits behind
   a flag. No status, brief or report files in the tree.
-- **A pull request says:** the issue, one line on what changed, and how it was checked. Add one short clip, taken
-  on the old page, only when a viewer would see the change.
-- **Merging:** when `ci` is green and the change does what the task asked, the coordinator adds `merge:ready`; the
-  merge train (`merge-train.yml`) puts it in main's merge queue, which lands it. Engine-core changes, and a task that
-  asks for a second read, get one independent read first. Nothing else needs a tier or a sign-off.
-- **A task ends at merge.** What needs the real address, a signed-in seat or a release is a box on its release
-  train's proof issue. The capability is done when the coordinator has ticked that box, with evidence that it was
-  seen working on the real address with real input.
+- **Pull requests.** Link the task, summarize the change and give evidence against acceptance. For a
+  visible change inspect the served page and include a short, uncut, real-speed clip. Follow the
+  [motion review](docs/design/constitution.md#reviewing-motion) for movement and timing.
+- **Merging.** Preserve the [approval matrix and queue](docs/process/agent-workflow.md#the-merge-train).
+  Engine-core changes, consequential scope or contract changes and tasks requiring review get a fresh
+  independent read covering the final patch. Resolve findings before merge. Policy changes and adoption
+  of outside contributions remain with the project owner. Respect all required checks and sign-offs.
+- **Completion.** A qualified implementation lands at merge. Deployment and live proof are separate.
+  Tick a proof only with evidence for the criterion on the intended build. Keep missing checks visible.
 - Never commit secrets or bypass the secret scanner. Never publish device details (see above).
 - Repo skills in `.claude/skills/`: `first-day`, `e2e`, `souls-director`, `entry`, `activity`, `coordinator-handoff`. Agent definitions in
   `.claude/agents/`: `coordinator`, `lane`, `reviewer`.
 
 ## Development coordinator
 
-- **The plan lives in two places.** The plan issue (#6385) and its lane trackers (#6386 to #6396) list the lanes,
-  the order across them and every task. The master view is Gene's page: his inbox, the blueprint, and the state of
-  every part and lane. Keep both true.
-- **Talk to Gene through the master view's inbox.** A decision or an action he must take is one inbox item with
-  the choice stated, a recommendation and what happens if he says nothing. Read his answers and notes there at the
-  start of every wave. Do not ask what is already decided. Decide engineering questions yourself, low and
-  medium-level ones alike, and say what you decided in the daily update.
-- **Stay thin:** dispatch one task per lane, read each result against its task, merge, release. Do not do a lane's
-  work. Keep at least six lanes running, more as far as processor, memory, `ci` and testing allow. The usage quota
-  is not a reason to slow down, and a blocked lane is not a reason to stop: another lane is not blocked.
-- **After each wave:** update the tasks, lanes, parts and releases on the master view, and leave one short update
-  in the inbox. No separate checkpoint documents.
-- **Gene alone decides** high-level priorities and wishes, spend, anything on production, and what only he can do
-  (accounts, sign-ins, DNS, mail, payments). [Coordinator contract](docs/process/development-coordinator.md)
+- **One coordinator.** Follow the [coordinator contract](docs/process/development-coordinator.md).
+  Read the current plan, board messages and latest handback. Reconcile both repositories and received
+  approvals before dispatch. Preserve a pause. No minimum lane count. Give each worker one bounded task.
+  Serialize shared writers and allocate independent review within the approved limits.
+- **Each wave.** Only the coordinator writes the board. Update tasks, areas, checks, effort, releases and
+  decisions. Report changes against the original promise and what new discoveries displaced. Before a
+  wider journey or after repeated lack of progress, seek an independent review of direction.
+- **Decisions.** The owner controls high-level priorities, adoption, reserved policy, spend, production
+  and releases. Ask through the private inbox with a recommendation and the effect of waiting. Handle
+  engineering choices within scope and report them. Continue independent authorized work.
 
 ## Release and operations
 
-- A release is main at the moment it is cut. A real release run on a nightly that is not green or is over 36 hours
+- Each release requires direct owner approval in the active session. A release is main at the moment
+  it is cut. A real release run on a nightly that is not green or is over 36 hours
   old asks for its input `nightly_red_reason`: give the reason in one line and go on. It is built by the release run
   (the engine in `release-v2.yml`'s job `release`, the page in `release.yml`'s job `ship`), deployed, then looked at in a real
   browser on the real address: the world draws, a Soul moves, sign-in works, the home page is intact. If not, switch
@@ -182,9 +178,8 @@ over docs**; fix a doc you find wrong. Start at [docs/README.md](docs/README.md)
   instruct, approved on the page. Judge by the screen, never by a client's or another agent's report.
 - No freeze and no required gate receipt: a release pins a commit. How a release runs, job by job:
   [docs/release.md](docs/release.md).
-- **When to release:** in the trains the plan (#6385) names, plus critical fixes: a core path broken live ships its
-  proven fix at once. At most two releases a day. The release's own checks and the look on the real address are the
-  gate; a broken release is switched back and fixed the same hour.
+- **When to release.** Batch changes under #6385. At most two releases a day. A broken live core path
+  warrants an urgent release decision after proof. Switch back a broken release and fix it the same hour.
   [Release cadence](docs/process/development-coordinator.md#release-cadence)
 - Never touch services, users, DNS or proxies on the host that aren't Soul's. [docs/operations.md](docs/operations.md)
 

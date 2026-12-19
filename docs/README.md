@@ -16,6 +16,8 @@ developers and agents.
 - The **engine** (`v2/`) is deterministic: one `worldd` per world, the Soul gateway (`gatewayd`) and the directory
   (`directoryd`). Its contracts and runbook are under [`v2/docs`](../v2/docs/TRUNK.md).
 
+Start with the [constitution](design/constitution.md) for what the project values and the [roadmap](design/roadmap.md) for the questions in play.
+
 Setup and the first run: [development](development.md). The binding rules for changing the repository:
 [AGENTS.md](../AGENTS.md); the flow for a pull request: [CONTRIBUTING.md](../CONTRIBUTING.md).
 

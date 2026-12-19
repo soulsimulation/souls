@@ -9,7 +9,8 @@ pass: [v2/docs/release.md](../v2/docs/release.md). How the version lines relate:
 
 ## Release owner
 
-The development coordinator is the release owner (maintainer decision, 2026-11-06). It dispatches each release, reads
+The development coordinator is the release owner. Each release requires direct maintainer approval
+in the active session. The coordinator dispatches the approved release, reads
 its summary, rolls back on failure and makes the [post-checks](#post-checks). Production deletes still need the
 maintainer's explicit yes. If a permission classifier refuses a step, the coordinator reports the exact step, the
 workaround it tried and the exact command for the maintainer to run; it never hands back silently. One owner holds an
@@ -17,8 +18,8 @@ active release head; lanes and the repo steward don't deploy.
 
 ## When to release
 
-Releases go in the trains that the plan ([#6385](https://github.com/soulsimulation/soulsimulation/issues/6385)) names,
-plus critical fixes: a core path broken live ships its proven fix at once. At most two releases a day. The release's
+Batch releases under [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385).
+An urgent core fix warrants a prompt release decision with proof. At most two releases a day. The release's
 own checks and the look on the real address are the gate; a release that breaks a core path is switched back and
 fixed the same hour. What a train must show on soul.game is the list of boxes on its proof issue. See
 [release cadence](process/development-coordinator.md#release-cadence).

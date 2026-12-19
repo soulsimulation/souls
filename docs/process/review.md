@@ -6,7 +6,7 @@
    around it, not just the description.
 2. **Proof matches the tier.** The PR's tier comes from [PROOF-POLICY.yml](PROOF-POLICY.yml). A T2 change without a
    clip, or a T3 change without repeats, is not ready.
-3. **Invariants.** Engine determinism, no second movement path, BUILDSAFE repairs in the same batch, seat heights from
+3. **Invariants.** Engine determinism, no second movement path, BUILDSAFE refusal of unsafe edits, seat heights from
    geometry, the model budget, fake minds in tests ([AGENTS.md](../../AGENTS.md)).
 4. **Baselines and pins.** A walk or bundle baseline change, or a conformance supplement, is its own commit with a
    stated reason. The reviewer reads the numbers: a worse line needs an explanation, not just a re-pin.
@@ -17,7 +17,7 @@
 
 ## Evidence
 
-- **Video, not stills.** Visual evidence is an uncut clip at normal speed with a scrub bar, so the reviewer can see
+- **[Motion review](../design/constitution.md#reviewing-motion).** Visual evidence is an uncut clip at normal speed with a scrub bar, so the reviewer can see
   timing, hitches and what happens between frames. Contact sheets and single screenshots hide exactly the problems
   that matter.
 - **Real input.** For a visible journey, the clip shows a real browser on the real page with real clicks or touches.
@@ -28,9 +28,10 @@
 
 ## Reviewer agents
 
-A reviewer agent runs on every push. It gets the diff and the code, not the author's conclusions, so its read is
-independent. Its findings are suggestions with a confidence; the author fixes or answers each one. A second independent
-review is worth asking for when a change touches shared or brittle code.
+An automatic review does not establish that the final patch received its required independent read.
+For engine-core changes, consequential scope or contract changes and any required review, record the
+reviewed head and address each finding. Ensure the final change is covered. The [coordinator](development-coordinator.md#the-board)
+also commissions a separate review of direction before widening a journey or when progress stalls.
 
 ## Answering review
 
