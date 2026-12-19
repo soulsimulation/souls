@@ -11725,6 +11725,9 @@ pub fn start<S: Storage + 'static>(
                     eprintln!("worldd: {}", e.name());
                     break;
                 }
+                if let Some(m) = &c.measures {
+                    m.ticked(&ticker.stats);
+                }
                 thread_quiet.set(c.still(), c.next_due(), c.records);
                 let Ok(due) = ticker.due() else { break };
                 let wait = due - pace.now();
