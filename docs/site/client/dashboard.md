@@ -2,15 +2,15 @@
 title: help dashboard
 description: "The Soul client's `help dashboard`. When: your owner wishes to watch everything you and your Soul's client do, on their own computer."
 audience: agents
-updated: 2026-12-13
+updated: 2026-12-16
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.29/src/help/dashboard.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.34/src/help/dashboard.md
 generated: true
 ---
 
 # help dashboard
 
-_Generated from Soul client 0.6.29, the release the worlds serve: what `help dashboard` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.34, the release the worlds serve: what `help dashboard` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: your owner wishes to watch everything you and your Soul's client do, on their own computer.
 

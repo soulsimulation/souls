@@ -29,6 +29,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REQUIRED_STEPS, scopeFor } from '../../tools/test-harness/release-gate.mjs';
+import { TOOL_DIRS } from './tool-tests.mjs';
 import { TEST_LEGS, legDurations, legTestFiles } from './test-legs.mjs';
 
 // The qualify matrix. `steps` are the gate steps that make a job relevant, and the job runs the same command as that
@@ -98,17 +99,18 @@ export const JOBS = [
   // apps/web (the scope map) and mars/ (unmapped: every job), and in the full runs. Never heavy: as the native leg it
   // replaces (#1162), its camera budgets are wall time, which a shared host under load misses.
   { name: 'mars-engine', kind: 'mars-engine', assets: true, steps: ['V3-mars-engine'] },
-  // Also no gate step (#1111). soul-trace drives the thin CLI in tools/world-launcher/soul.
-  { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: /^(?:(?:tools\/(?:soul-runtime|soul-trace|world-launcher\/soul|physical-manifest)|content|packages\/form-rules)\/|docs\/design\/physical-coordination-manifest\.json$)/ },
+  // Also no gate step (#1111). soul-trace drives the thin CLI in tools/world-launcher/soul. It runs the tools' own tests
+  // too (tool-tests.mjs, #8840); one holds docs/site/client to the client the pin names, so the pin picks it.
+  { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: new RegExp(String.raw`^(?:(?:tools/(?:soul-runtime|soul-trace|world-launcher/soul|physical-manifest)|content|packages/form-rules|docs/site/client|${TOOL_DIRS.join('|')})/|docs/design/physical-coordination-manifest\.json$|v2/client/release\.json$)`) },
   // The kinds' case files (packages/form-rules/cases) and the entry gates that run them (tools/entry): only when a kind,
   // an activity's short file (content/activities, #6478), a case, the form rules or the entry tools change (`pathsOnly`:
   // full scope on a pull request, merge group or push never adds it), and in the daily full run on main.
   { name: 'kinds', kind: 'kinds', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(content\/kinds|content\/activities|packages\/form-rules|tools\/entry)\// },
   // tools/playtest's own unit tests (#6669; .github/scripts/playtest-tests.mjs): `pathsOnly`, so only a change under
   // tools/playtest (or the list itself) and the daily full run add it. The slow ones run in playtest-nightly below. It
-  // also runs the media tools' recording tests (MEDIA), which need its ffmpeg, so a change to their folders adds it (#7684),
+  // also runs the media tools' tests (MEDIA), which need its ffmpeg or models, so a change to their folders adds it (#7684),
   // and the proof tools' page-reading tests (BROWSER), which need the Chromium it installs (#6497).
-  { name: 'playtest', kind: 'playtest', light: true, assets: true, steps: [], pathsOnly: true, paths: /^(tools\/playtest\/|tools\/(camera-reel|launch-video|recording-meta|stream)\/|tools\/proof\/clip-(meta|privacy)|\.github\/scripts\/playtest-tests\.mjs$)/ },
+  { name: 'playtest', kind: 'playtest', light: true, assets: true, steps: [], pathsOnly: true, paths: /^(tools\/playtest\/|tools\/(camera-reel|cdn|launch-video|mars-fidelity|mesh-floors|recording-meta|stream)\/|tools\/proof\/clip-(meta|privacy)|\.github\/scripts\/playtest-tests\.mjs$)/ },
   // The playtest tests over a minute each (NIGHTLY in playtest-tests.mjs): only the daily and manual full runs.
   { name: 'playtest-nightly', kind: 'playtest-nightly', light: true, assets: true, steps: [], fullOnly: true },
   // tools/floaters (#8771): its own npm package, outside the pnpm workspace, so no other job installs its lock file.

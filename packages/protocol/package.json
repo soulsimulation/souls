@@ -8,6 +8,9 @@
     "./scene-capture": "./src/scene-capture.ts",
     "./columns-v1": "./src/columns-v1.ts"
   },
+  "scripts": {
+    "test": "node --test src/*.test.ts"
+  },
   "dependencies": {
     "@souls/engine-contract": "workspace:*",
     "zod": "^4.6.7",

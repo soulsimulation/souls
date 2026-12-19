@@ -77,20 +77,33 @@ test("each Eden seat kind's seat n, as the engine numbers its entry's slots, is 
       if (!entry?.slots) continue;
       const n = number(d, entry), own = d.slots.filter((s) => s.kind !== 'room');
       const bodies = own.filter((s) => s.kind === 'seat' || s.kind === 'bed');
+      const seats = Object.entries(entry.slots).flatMap(([name, e], k) => (e.admits === 'body' && e.at_mm ? [{ k, name, at: e.at_mm.map((v) => v / 1000) }] : []));
+      const far = (s: Slot, at: number[]) => Math.hypot(s.p[0] - at[0], s.p[2] - at[2]);
+      // each seat the def has holds the number of the entry's seat nearest to it
+      for (const b of bodies) {
+        const its = seats.reduce<(typeof seats)[number] | undefined>((a, e) => (!a || far(b, e.at) < far(b, a.at) ? e : a), undefined);
+        if (its && n.get(b.id) !== its.k + 1) wrong.push(`${d.ref} ${b.id}: number ${n.get(b.id)}, its place is ${its.name}`);
+      }
       for (const [k, [name, e]] of Object.entries(entry.slots).entries()) {
         if (e.admits !== 'body' || !e.at_mm) continue;
         checked++;
-        const at = e.at_mm.map((v) => v / 1000);
-        const near = (s: Slot) => Math.hypot(s.p[0] - at[0], s.p[2] - at[2]);
+        const near = (s: Slot) => far(s, e.at_mm!.map((v) => v / 1000));
         const nearest = bodies.reduce((a, b) => (near(b) < near(a) ? b : a), bodies[0]);
         const drawn = own.find((s) => n.get(s.id) === k + 1);
-        if (drawn?.id !== nearest?.id) wrong.push(`${d.ref} ${name}: ${drawn ? `${drawn.kind} ${drawn.id}` : 'no slot'}`);
+        // a seat the entry has and the def never had (#7377: a piano's treble and bass): the engine offers it and the
+        // page draws it at the entry's own point
+        if (drawn && drawn.id !== nearest?.id) wrong.push(`${d.ref} ${name}: ${drawn.kind} ${drawn.id}`);
       }
     }
     assert.ok(checked > 40, `${checked} seats checked`);
     return wrong;
   };
   assert.deepEqual(misdrawn((d, e) => slotNumbers(d.slots, e)), []);
+  // a seat the def has that the numbering leaves out, or gives another seat's number (a piano's bench the treble's), is named
+  const without = misdrawn((d, e) => new Map([...slotNumbers(d.slots, e)].filter(([id]) => id !== 'seat-1')));
+  assert.ok(without.includes('core-sofa@1 seat-1: number undefined, its place is seat_1'), without.join('; '));
+  const moved = misdrawn((d, e) => (d.ref === 'core-piano@1' ? new Map([['bench', 2]]) : slotNumbers(d.slots, e)));
+  assert.deepEqual(moved, ['core-piano@1 bench: number 2, its place is bench']);
   // the def's own order, as the facts numbered every thing's slots before: a picnic or parasol table's seat 1 was its
   // top (a Soul sat on the table), and a canoe's and a narrowboat's places were swapped
   const before = misdrawn((d) => new Map(d.slots.map((s, i) => [s.id, i + 1])));

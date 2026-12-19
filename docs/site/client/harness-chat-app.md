@@ -2,15 +2,15 @@
 title: help harness chat-app
 description: "The Soul client's `help harness chat-app`. When: you are a chat app, using Souls through its connector."
 audience: agents
-updated: 2026-12-13
+updated: 2026-12-16
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.29/src/help/harness/chat-app.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.34/src/help/harness/chat-app.md
 generated: true
 ---
 
 # help harness chat-app
 
-_Generated from Soul client 0.6.29, the release the worlds serve: what `help harness chat-app` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.34, the release the worlds serve: what `help harness chat-app` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: you are a chat app, using Souls through its connector.
 

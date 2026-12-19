@@ -170,6 +170,7 @@ jobs:
           tools/worlds/purpose.test.mjs
           tools/test-harness/e2e-controls/controls.test.mjs
           v2/tools/ops/runbook-check.test.mjs
+          .github/scripts/tool-tests.test.mjs
 
   # The client moved (#6216): its source, skill and build live in soulsimulation/soul, and this repository serves the
   # soul release v2/client/release.json pins. A PR may change under v2/client/ only the world's side, the paths below;
@@ -353,11 +354,16 @@ jobs:
               # draws people (issue #395). Build it as the first run does, then fail if the set is missing.
               pnpm build:viewer
               node tools/assets/mars-web.mjs --check
+              # the build settings' own test, and the bundle comparison's, which reads the build above (#8840)
+              node --test apps/web/vite.test.ts tools/test-harness/bundle-budget/budget.test.mjs tools/test-harness/bundle-budget/bundle-gate.test.mjs
               ;;
             packages)
               # --no-bail: every package's tests run and a red one fails the job at the end; with pnpm's default the first
               # red package stopped the rest (28 Nov: camera's red left conformance and others unrun).
               pnpm -r --no-bail --filter '!./mars/viewer' test
+              # the tools' and the renderer's tests too slow for a pull request (tool-tests.mjs SLOW, #8840)
+              mapfile -t files < <(node .github/scripts/tool-tests.mjs nightly | grep .)
+              node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=2 "${files[@]}"
               ;;
             web)
               # V4-web: every apps/web unit test, TSX included. The root build first, as V2-build-root does before V4 in
@@ -418,6 +424,9 @@ jobs:
             mars-engine)
               # V3-mars-engine: the renderer's engine modules the page imports (mars/viewer/engine), formerly the native leg
               pnpm test:mars
+              # the renderer's tests beside its sources (tool-tests.mjs rendererTests, #8840)
+              mapfile -t files < <(node .github/scripts/tool-tests.mjs renderer | grep .)
+              node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=4 "${files[@]}"
               ;;
             soul-tools)
               # #1111: not a gate step; picked by ci-scope.mjs from its own paths
@@ -425,6 +434,10 @@ jobs:
               # the launcher test that reads content/kinds
               node --test --test-concurrency=4 tools/world-launcher/soul/card-search.test.mjs
               node --test tools/physical-manifest/check.test.mjs
+              # the tools' own tests (tool-tests.mjs toolTests, #8840)
+              mapfile -t files < <(node .github/scripts/tool-tests.mjs list | grep .)
+              BRAIN_MODE=fake node --test --test-concurrency=4 "${files[@]}"
+              python3 -B tools/cdn/install_key_test.py
               ;;
             kinds)
               # The kinds' case files: the entry format and its gates (check, look, prove), and form-rules' own tests over

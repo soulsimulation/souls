@@ -24,9 +24,9 @@ const PACKAGE_DIRS = new Set([...REQUIRED_PACKAGES, 'catalog']);
 export function fileStep(path) {
   let m;
   if (/^apps\/web\/(?:src|test)\/(?:.+\/)?[^/]+\.test\.(?:ts|tsx|mjs|js)$/.test(path)) return { step: 'V4-web' };
-  if ((m = /^packages\/([^/]+)\/src\/(?:core-kit\/)?[^/]+\.test\.ts$/.exec(path)) && PACKAGE_DIRS.has(m[1])) return { step: 'V3-packages', prefix: m[1] === 'catalog' ? 'conformance' : m[1] };
+  if ((m = /^packages\/([^/]+)\/src\/(?:core-kit\/(?:families\/)?)?[^/]+\.test\.ts$/.exec(path)) && PACKAGE_DIRS.has(m[1])) return { step: 'V3-packages', prefix: m[1] === 'catalog' ? 'conformance' : m[1] };
   if (/^mars\/viewer\/engine\/test\/[^/]+\.test\.ts$/.test(path)) return { step: 'V3-mars-engine' };
-  if (/^tools\/(?:client-eval|world-launcher\/soul)\/[^/]+\.test\.mjs$/.test(path)) return { step: 'V3-client-cli' };
+  if (/^tools\/(?:client-eval(?:\/[^/]+)?|world-launcher\/soul)\/[^/]+\.test\.mjs$/.test(path)) return { step: 'V3-client-cli' };
   if (/^tools\/world-launcher\/[^/]+\.test\.mjs$/.test(path)) return { step: 'V3-launcher-unit' };
   if (/^tools\/test-harness\/[^/]+\.test\.mjs$/.test(path)) return { step: 'V3-harness' };
   if (path === 'v2/tools/walk-gate/walk-gate.test.mjs') return { step: 'V3-walk' };

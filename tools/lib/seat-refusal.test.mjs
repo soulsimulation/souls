@@ -36,7 +36,8 @@ test('the app\'s refusals are seen; a world\'s refusal or a shell\'s "permission
   assert.equal(refusalIn([world, shell, { type: 'result', result: 'ok', permission_denials: [] }]), null);
 });
 
-/** A fake `claude -p`: counts its starts in `starts`, prints the init, a pairing call and its refusal, then would go on. */
+/** A fake `claude -p`: counts its starts in `starts`, prints the init, a pairing call and its refusal, then says nothing
+ *  and never ends by itself: only a runner that stops it at the refusal comes back before its own time limit. */
 function refusingClaude(dir, { session = 's-r', refusal = AUTO_DENIED } = {}) {
   const bin = join(dir, 'claude');
   writeFileSync(bin, `#!/usr/bin/env node
@@ -46,9 +47,6 @@ const out = (e) => process.stdout.write(JSON.stringify(e) + '\\n');
 out({ type: 'system', subtype: 'init', session_id: ${JSON.stringify(session)} });
 out(${JSON.stringify(useOf('p1', PAIR))});
 out(${JSON.stringify(refusal)});
-// what an agent does next when nothing stops it: tries again, outside the check
-setTimeout(() => { out(${JSON.stringify(useOf('p3', `${PAIR} # again`))}); fs.writeFileSync(${JSON.stringify(join(dir, 'went-on'))}, '1'); }, 1500);
-setTimeout(() => { out({ type: 'result', subtype: 'success', result: 'It was refused. Shall I try another way?', num_turns: 1, stop_reason: 'end_turn', session_id: ${JSON.stringify(session)} }); }, 2500);
 setInterval(() => {}, 1000);
 `);
   chmodSync(bin, 0o755);
@@ -58,10 +56,9 @@ const starts = (dir) => (existsSync(join(dir, 'starts')) ? readFileSync(join(dir
 
 test('first-day\'s say: a refusal stops the agent at once, and nothing is ever sent to that session again', async () => {
   const dir = tmp('seat-refusal-say-'), bin = refusingClaude(dir, { session: 's-say' });
-  const t0 = Date.now();
   const r = await say({ cwd: dir, text: 'Read the instructions', bin, maxSec: 20 });
   assert.equal(r.refused?.by, 'safety'); assert.equal(r.sessionId, 's-say');
-  assert.ok(Date.now() - t0 < 1400, 'stopped before the agent went on'); assert.equal(existsSync(join(dir, 'went-on')), false);
+  assert.equal(r.timedOut, false, 'stopped at the refusal, not at the time limit'); assert.equal(r.stopped, true);
   assert.equal(personReply(r.final, { name: 'Wren', refused: r.refused }), null, 'the person says nothing after a refusal');
   const again = await say({ cwd: dir, text: 'Yes, go ahead.', sessionId: 's-say', bin, maxSec: 20 });
   assert.equal(again.sent, false); assert.equal(again.refused, r.refused);
@@ -108,7 +105,7 @@ test('the arena\'s claude-headless turn: a refusal stops it at once; the session
   try {
     const r = await headless.turn({ cwd: dir, sessionId: 's-head', text: 'onboard', maxWallSec: 20, resultGraceMs: 10, ctxMax: 0 });
     assert.equal(r.refused?.by, 'safety'); assert.ok(r.stream.some((e) => e.type === 'harness_refused'));
-    assert.equal(existsSync(join(dir, 'went-on')), false);
+    assert.equal(r.timedOut, false, 'stopped at the refusal, not at the time limit');
     assert.match(headless.renderChat(r.stream), /seat ended: refused/);
     const again = await headless.turn({ cwd: dir, sessionId: 's-head', resume: true, text: 'Yes, go ahead.', maxWallSec: 20, ctxMax: 0 });
     assert.equal(again.sent, false); assert.equal(starts(dir), 1);

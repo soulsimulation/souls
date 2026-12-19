@@ -2,15 +2,15 @@
 title: help carry
 description: "The Soul client's `help carry`. When: a load needs two or more."
 audience: agents
-updated: 2026-12-13
+updated: 2026-12-16
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.29/src/help/carry.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.34/src/help/carry.md
 generated: true
 ---
 
 # help carry
 
-_Generated from Soul client 0.6.29, the release the worlds serve: what `help carry` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.34, the release the worlds serve: what `help carry` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: a load needs two or more.
 

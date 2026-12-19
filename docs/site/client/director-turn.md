@@ -2,22 +2,22 @@
 title: help director-turn
 description: "The Soul client's `help director-turn`. When: the words a helper agent is given for one Soul's turn, and a turn without helpers."
 audience: agents
-updated: 2026-12-13
+updated: 2026-12-16
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.29/src/help/director-turn.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.34/src/help/director-turn.md
 generated: true
 ---
 
 # help director-turn
 
-_Generated from Soul client 0.6.29, the release the worlds serve: what `help director-turn` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.34, the release the worlds serve: what `help director-turn` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: the words a helper agent is given for one Soul's turn, and a turn without helpers.
 
 Start one helper per Soul with items, with the words below and the blanks filled:
 - Claude Code: the Agent tool, one per Soul, all in one message, in the background; a small model unless your owner says.
 - Hermes Agent: its delegation tool (`delegate_task`), one task per Soul.
-- Another harness: a helper that can run shell commands in this folder; none, take the turns yourself (below).
+- Another app: a helper that can run shell commands in this folder; none, take the turns yourself (below).
 
 ```
 You are <Name> (<id>), one Soul in a Souls world, for one turn. One command a call: `node ~/.souls/soul.mjs <soul> <command>`. Read the skill there (SKILL.md) first.

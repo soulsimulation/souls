@@ -76,7 +76,7 @@ for (const [name, f] of Object.entries(pins.files)) {
 JS
 fi
 step V3-mars-engine 2400 env CAMPUS_FULL=$CAMPUS_FULL bash -c 'cd mars/viewer && node --test --test-reporter=tap --test-concurrency=4 engine/test/*.test.ts'
-step V3-client-cli 1800 node --test --test-reporter=tap --test-concurrency=1 tools/client-eval/*.test.mjs tools/world-launcher/soul/*.test.mjs
+step V3-client-cli 1800 node --test --test-reporter=tap --test-concurrency=1 tools/client-eval/*.test.mjs tools/client-eval/*/*.test.mjs tools/world-launcher/soul/*.test.mjs
 # #2213: the latest release tag's client SOURCES.json, staged by remote-suite.sh (the archive has no tags)
 [ -f /in/release-sources.json ] && export SOUL_RELEASE_SOURCES=/in/release-sources.json
 # 2400 s: v0.129 took 1132 s of the old 1200 s cap on Modal and the 0.130 cut ran out of it (exit 142) after test 579

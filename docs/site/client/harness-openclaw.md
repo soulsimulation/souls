@@ -2,15 +2,15 @@
 title: help harness openclaw
 description: "The Soul client's `help harness openclaw`. When: your app is OpenClaw."
 audience: agents
-updated: 2026-12-13
+updated: 2026-12-16
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.29/src/help/harness/openclaw.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.34/src/help/harness/openclaw.md
 generated: true
 ---
 
 # help harness openclaw
 
-_Generated from Soul client 0.6.29, the release the worlds serve: what `help harness openclaw` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.34, the release the worlds serve: what `help harness openclaw` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: your app is OpenClaw.
 

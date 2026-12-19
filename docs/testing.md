@@ -320,6 +320,12 @@ or repeats a file. The old engine's Soul Action test legs were retired in #2839.
 `tools/soul-trace`, `tools/world-launcher/soul`, `content`, `packages/form-rules`) and by every full-scope run, and a failure blocks through
 `ci-ok`.
 
+**Every test file runs in some job** (#8840). `.github/scripts/tool-tests.test.mjs`, in the `repo` job, reads the commands
+of the jobs and fails with the name of each `*.test.*` file that none of them runs. `soul-tools` also runs the tests in
+the tools' folders that need no Rust, media, ffmpeg or browser (`TOOL_DIRS` in `.github/scripts/tool-tests.mjs`), and
+`mars-engine` those beside the renderer's sources. The few too slow for a pull request (`SLOW`) run daily, in `packages`.
+What only a person starts is listed by name with its reason (`BY_HAND` in `.github/scripts/tests-not-run.mjs`).
+
 **Engine v2 (`v2/`).** Seven parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
 on the toolchain `v2/rust-toolchain.toml` pins, with a cargo cache keyed on that file and `v2/Cargo.lock` (every leg
 restores it; `v2-rust` saves it on a miss); they skip the pnpm install. `v2-rust` runs format, Clippy, the small checks

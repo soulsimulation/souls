@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
  * `<dir>/*.test.mjs`); web (#8363), what tools/test-harness/web-suite.sh runs: the unit test files git lists under
  * apps/web/src and apps/web/test, and the `cpu` check scripts of tools/test-harness/web-checks.json. */
 export const TEST_LEGS = {
-  launcher: { legs: 3, dirs: ['tools/world-launcher', 'tools/world-launcher/soul', 'tools/world-launcher/deploy/caddy'], base: 'tools/world-launcher/' },
+  launcher: { legs: 3, dirs: ['tools/world-launcher', 'tools/world-launcher/soul', 'tools/world-launcher/deploy', 'tools/world-launcher/deploy/caddy'], base: 'tools/world-launcher/' },
   web: { legs: 3, base: 'apps/web/' },
 };
 

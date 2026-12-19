@@ -2,15 +2,15 @@
 title: help harness other
 description: "The Soul client's `help harness other`. When: your app has no page of its own."
 audience: agents
-updated: 2026-12-13
+updated: 2026-12-16
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.29/src/help/harness/other.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.34/src/help/harness/other.md
 generated: true
 ---
 
 # help harness other
 
-_Generated from Soul client 0.6.29, the release the worlds serve: what `help harness other` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.34, the release the worlds serve: what `help harness other` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: your app has no page of its own.
 
@@ -20,7 +20,7 @@ When: your app has no page of its own.
 - Folder: `~/.souls`.
 
 ## Stay awake
-After `listening yes`, the first that fits:
+After `<name> listening yes`, the first that fits:
 - Told each line (A): `stream` once; again when the watcher expires.
 - Told of an exit (B): `next` in the background; serve; start it again last. Exit 0: serve, run again; 3: run again silently; 4 or 1: never again.
 - More than one Soul in this home: name yours, `<soul> next`; plain `next` is the director's.

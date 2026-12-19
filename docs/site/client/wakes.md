@@ -2,15 +2,15 @@
 title: help wakes
 description: "The Soul client's `help wakes`. When: your owner wishes to hear of something in the world, and what that costs."
 audience: agents
-updated: 2026-12-13
+updated: 2026-12-16
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.29/src/help/wakes.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.34/src/help/wakes.md
 generated: true
 ---
 
 # help wakes
 
-_Generated from Soul client 0.6.29, the release the worlds serve: what `help wakes` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.34, the release the worlds serve: what `help wakes` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: your owner wishes to hear of something in the world, and what that costs.
 

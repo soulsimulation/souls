@@ -240,18 +240,6 @@ test('passing assertions cannot qualify without required screenshot and accessib
   const report = await f.runner(f.o); assert.equal(report.status, 'EVIDENCE_FAIL'); assert.equal(report.qualified, false);
   assert.equal(report.teardown.worldStopped, true); assert.ok(report.evidence.some(e => e.file.endsWith('.unavailable.txt')));
 });
-/** A stand-in for the checkout's v2/tools/dev/run.sh: it logs its mind mode and folder, serves its page port, says
- *  `ready`, then `after` (a shell line: `wait`, or a crash). `before` runs first (a failed boot exits there). */
-function fakeRunSh(product, { before = '', after = 'wait' } = {}) {
-  mkdirSync(join(product, 'v2/tools/dev'), { recursive: true });
-  writeFileSync(join(product, 'v2/tools/dev/run.sh'), `while [ $# -gt 0 ]; do case "$1" in --port) PORT=$2; shift 2;; --dir) DIR=$2; shift 2;; *) shift;; esac; done
-echo "{\\"brain\\":\\"$BRAIN_MODE\\",\\"dir\\":\\"$DIR\\"}" >&2
-${before}
-node -e "require('node:http').createServer((q,r)=>r.end('ok')).listen($PORT,'127.0.0.1',()=>console.log('ready fixture'))" &
-${after}
-`);
-}
-const freePort = () => new Promise(resolve => { const s = createServer().listen(0, () => { const p = s.address().port; s.close(() => resolve(p)); }); });
 test('actual public API rejects arbitrary running URLs before any browser or child work', async () => {
   await assert.rejects(runOwnedAttempt({ owner: 'agent', cycle: { id: 'x', plan: [{}] }, ledger: 'unused', url: 'https://example.com' }), /existing-resource-override/);
 });
@@ -319,23 +307,31 @@ test('public production preflight refuses a dirty helper, or reaches owned boot 
     GIT_AUTHOR_NAME: 'Proof Fixture', GIT_AUTHOR_EMAIL: 'proof@example.com', GIT_COMMITTER_NAME: 'Proof Fixture', GIT_COMMITTER_EMAIL: 'proof@example.com' };
   const git = (...args) => execFileSync('git', ['-C', f.root, ...args], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   git('init'); writeFileSync(join(f.root, '.gitignore'), 'runs/\nledger.json*\n');
-  fakeRunSh(f.root);
   writeFileSync(join(f.root, 'driver.mjs'), 'export default async c=>c.check("fixture",true);\n');
   git('add', '.'); git('commit', '-m', 'Initial fixture'); const from = git('rev-parse', 'HEAD');
   writeFileSync(join(f.root, 'driver.mjs'), 'export default async c=>c.check("fixture",true,"corrected fixture");\n');
   git('add', '.'); git('commit', '-m', 'Correct fixture'); const head = git('rev-parse', 'HEAD');
   const port = await new Promise(resolve => { const s = createServer().listen(0, () => { const p = s.address().port; s.close(() => resolve(p)); }); });
-  const o = { ...f.o, toolRoot: undefined, sourceRoot: f.root, driver: { root: f.root, path: 'driver.mjs' }, world: { slug: 'owned-test', port, timeoutMs: 2000 },
+  const o = { ...f.o, toolRoot: undefined, sourceRoot: f.root, driver: { root: f.root, path: 'driver.mjs' }, world: { kind: 'v2-account', slug: 'owned-test', port, timeoutMs: 2000 },
     cycle: { id: 'public-preflight', fix: { root: f.root, from, to: head, paths: ['driver.mjs'], scope: 'actual committed fixture correction' }, arms: { candidate: { root: f.root, head } }, plan: [{ arm: 'candidate', repeat: 1 }] } };
   delete o.journey;
   const dirty = execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim();
   if (dirty) await assert.rejects(runOwnedAttempt(o), /source-dirty/);
   else {
     const r = await runOwnedAttempt(o); assert.equal(r.status, 'BOOT_ABORT'); assert.equal(r.browserStarted, false);
-    assert.match(r.error, /explicit-browser-cache-required/); assert.equal(r.teardown.worldStopped, true); assert.equal(r.qualified, false);
+    assert.match(r.error, /v2-account-artifact-pin/, 'the world\'s own boot, which wants its built programs'); assert.equal(r.teardown.worldStopped, true); assert.equal(r.qualified, false);
     assert.deepEqual(Object.keys(r.source).sort(), ['driver', 'product', 'tool']);
     await assert.rejects(runOwnedAttempt(o), /fresh-node-process-required/);
   }
+});
+
+test('a run that names no browser cache boots its world, opens no browser and stops the world', async t => {
+  const f = setup(t), own = { source: f.identity, changed: () => ['fix.ts'], portFree: async () => true,
+    boot: async o => { const child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null }); f.children.push(child); o.onSpawn(child);
+      writeFileSync(o.log, 'owned fake world\n'); return { child, base: `https://example.com:${o.port}/w/${o.slug}`, dataDir: o.data }; },
+    stop: async c => { if (c) c.exitCode = 0; } };
+  const r = await createTestRunner(own)(f.o); assert.equal(r.status, 'BOOT_ABORT'); assert.equal(r.browserStarted, false);
+  assert.match(r.error, /explicit-browser-cache-required/); assert.equal(r.teardown.worldStopped, true); assert.equal(f.children[0].exitCode, 0);
 });
 
 for (const signalName of ['SIGINT','SIGTERM','SIGHUP']) test(`production browser adapter owns ${signalName} through repeated interruption and finalizes both cleanups`, async t => {

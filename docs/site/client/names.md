@@ -2,15 +2,15 @@
 title: help names
 description: "The Soul client's `help names`. When: naming a world's places and things as its creator: labels, other names, uses, descriptions."
 audience: agents
-updated: 2026-12-13
+updated: 2026-12-16
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.29/src/help/names.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.34/src/help/names.md
 generated: true
 ---
 
 # help names
 
-_Generated from Soul client 0.6.29, the release the worlds serve: what `help names` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.34, the release the worlds serve: what `help names` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: naming a world's places and things as its creator: labels, other names, uses, descriptions.
 

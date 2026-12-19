@@ -27,7 +27,7 @@ const FULL_RUN = JOBS.filter(j => !j.within).map(j => j.name);
 const LEGS = kind => JOBS.filter(j => j.kind === kind).map(j => j.name);
 
 test('docs and plain tools changes run no job', () => {
-  assert.deepEqual(names(['README.md', 'docs/TESTING.md', 'tools/coordinator/x.mjs']), []);
+  assert.deepEqual(names(['README.md', 'docs/TESTING.md', 'tools/bugs/x.mjs']), []);
   assert.equal(jobsFor(['docs/a.md']).scope, 'none');
 });
 
@@ -121,16 +121,16 @@ test('A4: ci-ok names what nothing checked, and fails when no job ran; a docs-on
     try { return { verdict: 'pass', log: execFileSync('bash', ['-e', '-c', script], { env, encoding: 'utf8' }) }; }
     catch (e) { return { verdict: 'fail', log: e.stdout }; }
   };
-  const code = outputsFor(['tools/coordinator/state.mjs']);
-  assert.deepEqual([code.any, code.unscoped], ['false', 'tools/coordinator/state.mjs']);
+  const code = outputsFor(['tools/bugs/state.mjs']);
+  assert.deepEqual([code.any, code.unscoped], ['false', 'tools/bugs/state.mjs']);
   const red = verdict(code);
   assert.equal(red.verdict, 'fail');
-  assert.match(red.log, /changed and checked by nothing:\n  tools\/coordinator\/state\.mjs\n/);
+  assert.match(red.log, /changed and checked by nothing:\n  tools\/bugs\/state\.mjs\n/);
   const docs = outputsFor(['docs/testing.md', 'README.md', 'changes/x.md', 'docs/media/a.png']);
   assert.deepEqual([docs.any, docs.unscoped, verdict(docs).verdict], ['false', '', 'pass']);
   // beside a change some job checks, it is printed and does not fail
-  const mixed = outputsFor(['tools/coordinator/state.mjs', 'tools/world-launcher/launcher.mjs']);
-  assert.deepEqual([mixed.unscoped, verdict(mixed).verdict], ['tools/coordinator/state.mjs', 'pass']);
+  const mixed = outputsFor(['tools/bugs/state.mjs', 'tools/world-launcher/launcher.mjs']);
+  assert.deepEqual([mixed.unscoped, verdict(mixed).verdict], ['tools/bugs/state.mjs', 'pass']);
   assert.match(verdict(mixed).log, /checked by nothing/);
   assert.equal(verdict({ ...code, green: 'true' }).verdict, 'pass', 'a head already green runs nothing and is not failed for it');
   // the old body's three cases (a launcher file, the sign-in glue, the release post-check) are each checked now
@@ -221,7 +221,7 @@ test('ci.yml: qualify runs-on reads the matrix flag, and smoke stays hosted (#11
 });
 
 test('the soul-tools job runs on its own paths, full scope included, and on nothing else (#1111)', () => {
-  for (const f of ['tools/soul-runtime/run.test.mjs', 'tools/soul-trace/tap.mjs', 'tools/world-launcher/soul/eden.mjs', 'content/kinds/chair.json', 'packages/form-rules/src/index.ts']) assert.ok(names([f]).includes('soul-tools'), f);
+  for (const f of ['tools/soul-runtime/run.test.mjs', 'tools/soul-trace/tap.mjs', 'tools/lib/test-port.ts', 'tools/mars-fidelity/drop-node.mjs', 'tools/world-launcher/soul/eden.mjs', 'content/kinds/chair.json', 'packages/form-rules/src/index.ts']) assert.ok(names([f]).includes('soul-tools'), f);
   for (const f of ['apps/web/src/App.tsx', 'docs/testing.md', 'tools/world-launcher/launcher.mjs', 'tools/edge-skill/client.mjs']) assert.ok(!names([f]).includes('soul-tools'), f);
   assert.ok(names(['pnpm-lock.yaml']).includes('soul-tools'));
   assert.ok(!('paths' in jobsFor(['tools/soul-trace/x.test.mjs']).include.find(j => j.name === 'soul-tools')));
@@ -248,8 +248,9 @@ test('the kinds job (case files) runs only when a kind, the form rules or the en
 test('K36b: a pin-only change runs the pick-up check and the pinned client\'s walk, no other leg; the pick-up\'s own files add it', () => {
   // 0.159: and ops-tools, which starts the pinned release's chat-app connector as the release's move does; #7969: and
   // the client leg, whose walk drives the pinned release (and the kit it carries) against this world
-  assert.deepEqual(names(['v2/client/release.json']).sort(), ['ops-tools', 'pickup', 'v2-client']);
-  assert.deepEqual(names(['v2/client/release.json', 'changes/k36b.md']).sort(), ['ops-tools', 'pickup', 'v2-client']);
+  // #8840: and soul-tools, whose test holds docs/site/client to the client the pin names
+  assert.deepEqual(names(['v2/client/release.json']).sort(), ['ops-tools', 'pickup', 'soul-tools', 'v2-client']);
+  assert.deepEqual(names(['v2/client/release.json', 'changes/k36b.md']).sort(), ['ops-tools', 'pickup', 'soul-tools', 'v2-client']);
   assert.ok(V2_PATHS.client.test('v2/client/release.json') && !V2_PATHS.rust.test('v2/client/release.json'));
   for (const f of ['v2/client/pin.mjs', 'v2/client/pin.test.mjs', 'v2/client/test/compat/upgrade-compat.test.mjs', 'v2/client/test/compat/pinned/pinned.test.mjs', 'v2/client/served/switch.mjs']) assert.ok(names([f]).includes('pickup'), f);
   for (const f of ['v2/client/served/served.test.mjs', 'v2/crates/replica/src/intents.rs', 'pnpm-lock.yaml']) assert.ok(!names([f]).includes('pickup'), f);
@@ -612,7 +613,8 @@ test('low-risk: a diff confined to the allowlist runs soul-tools, kinds (and the
   assert.equal(smokeFor(LOW), false);
   for (const f of LOW) assert.deepEqual(names([f]).filter(n => SKIPPED.includes(n)), [], f);
   assert.deepEqual(names(['changes/a.md']), [], 'a fragment alone runs no job');
-  assert.deepEqual(names(['docs/site/limits.md', 'tools/docs/lint.mjs']), [], 'no docs page or docs tool runs a job (the reference generator is retired)');
+  assert.deepEqual(names(['docs/site/limits.md']), [], 'no other docs page runs a job');
+  assert.deepEqual(names(['docs/site/client/talk.md', 'tools/docs/lint.mjs']), ['soul-tools'], '#8840: the client\'s generated pages and the docs tools run their tests');
   // the soul-tools job runs the launcher test that reads content/kinds; the kinds job the entry and form-rules tests
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
   const tools = workflow.slice(workflow.indexOf('            soul-tools)'), workflow.indexOf('            kinds)'));
