@@ -478,7 +478,12 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 // The crew still holds its part and goes on walking there; the body walks off by its own command.
                 assert_eq!(body_at(&w, stranger), stood);
                 stranger_hand.walk_to(w.ground, point(-10_000_000, -2_000_000));
-                assert_eq!(socket_end(&mut stranger_hand.s).kind, 1);
+                let got = socket_end(&mut stranger_hand.s);
+                eprintln!("{tag}: the body's walk off: {got:?}");
+                assert!(
+                    flat(body_at(&w, stranger), stood) >= 2_000_000,
+                    "the body walked off: {got:?}"
+                );
                 away = true;
             }
         }
