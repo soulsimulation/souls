@@ -445,7 +445,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 (*a, bodies)
             })
             .chain(e.asm.iter().flat_map(|asm| asm.fitting()).map(|(key, s)| {
-                let sweep = e.set_held.get(&key).and_then(|(load, _)| {
+                let sweep = e.set_held.get(&key).and_then(|(load, ..)| {
                     fit_room::sweep(self.live, key, s, load, [s.checked.1; 2])
                 });
                 self.loads.insert(key, (s.ground, sweep));
@@ -549,7 +549,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
         path: &dyn Fn(Id) -> Option<[sim::mover::Body; 2]>,
     ) -> bool {
         let e = &mut *self.e;
-        if let Some((load, _)) = e.set_held.get(&key)
+        if let Some((load, ..)) = e.set_held.get(&key)
             && let Some(asm) = e.asm.as_mut()
             && let Some(step) = asm.fit_step(key, at)
         {
@@ -709,8 +709,9 @@ pub struct Engine {
     /// Each crew's side carriers and their places while its part is on a seating's track (#5067): its carry, taken up
     /// again when the part comes back, keeps them.
     set_sides: BTreeMap<Id, Vec<(Id, [i64; 2])>>,
-    /// Each such crew's offset its node was held at off its carriers (#6152, `Carry::held`), kept the same way.
-    set_held: BTreeMap<Id, (Load, Option<(Vec3, replica::pose::Quat)>)>,
+    /// Each such crew's offset its node was held at off its carriers (#6152, `Carry::held`), and whether it was lifted
+    /// by its side holds (#8446, `Carry::across`), kept the same way.
+    set_held: BTreeMap<Id, (Load, Option<(Vec3, replica::pose::Quat)>, bool)>,
     /// Carriers to walk back beside their crew's part on a refused seating's way back (#5067), by crew: each begun at
     /// the next tick its body is free to be carried (`Engine::tick`).
     walk_back: Vec<(Id, Id, crate::assembly::Walk)>,
@@ -2159,7 +2160,7 @@ impl Engine {
     #[cfg(test)]
     pub(crate) fn test_fitting(&mut self, asm: crate::assembly::Assembly, key: Id, load: Load) {
         self.asm = Some(asm);
-        self.set_held.insert(key, (load, None));
+        self.set_held.insert(key, (load, None, false));
     }
 
     #[cfg(test)]
@@ -3515,7 +3516,8 @@ impl Engine {
                     }
                     if let Some(carry) = self.carries.remove(&activity) {
                         self.set_sides.insert(activity, carry.sides);
-                        self.set_held.insert(activity, (carry.load, carry.held));
+                        self.set_held
+                            .insert(activity, (carry.load, carry.held, carry.across));
                     }
                     // Each carrier faces its hold as the part is set in.
                     face_holds(c, &carriers, from);
@@ -3944,8 +3946,21 @@ impl Engine {
                             ));
                         }
                         // The whole rise before it changes hands: past every fixed thing and seated part of its
-                        // ground, low ones too, read as its carriers' floor has them and as its steps will.
-                        let fixed = fixed_seated(&tree, &self.loads, ground)
+                        // ground, low ones too, read as its carriers' floor has them and as its steps will. Read with
+                        // the load lifted on a private copy, so its own resting box is not over it (on a slope that box
+                        // is measured from the ground under it, not from its carriers' feet).
+                        let mut projected = tree.frozen();
+                        let mut preview = Carry::new(
+                            activity,
+                            board,
+                            ground,
+                            audience,
+                            self.header.clone(),
+                            self.rules.clone(),
+                        );
+                        preview.load = load;
+                        preview.lift_as(&mut projected, now, f, k, lay, transfer, true)?;
+                        let fixed = fixed_seated(&projected, &self.loads, ground)
                             .map_err(|e| refusal("carry-geometry", e))?
                             .0;
                         let floor = (f.y + k.y) / 2;
@@ -5635,7 +5650,7 @@ impl Engine {
             let tr = tree.get_or_insert_with(|| live.frozen());
             // A world tick can contain zero controller steps or end between them.
             for key in s.fitting().map(|(key, _)| key).collect::<Vec<_>>() {
-                if let Some((load, _)) = self.set_held.get(&key)
+                if let Some((load, ..)) = self.set_held.get(&key)
                     && let Some(step) = s.fit_step(key, now)
                 {
                     fit_room::Fit::new(tr, c, key, load).advance(
@@ -6046,9 +6061,10 @@ impl Engine {
             // Its side carriers keep their places, as they kept their grips (#5067).
             carry.sides = self.set_sides.remove(&activity).unwrap_or_default();
             // #6152: held off its carriers as it was before the set-in.
-            if let Some((load, held)) = self.set_held.remove(&activity) {
+            if let Some((load, held, across)) = self.set_held.remove(&activity) {
                 carry.load = load;
                 carry.held = held;
+                carry.across = across;
             } else if let Some(l) = self.held_load(tree, s.part, None) {
                 carry.load = l;
             }
