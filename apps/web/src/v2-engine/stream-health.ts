@@ -30,8 +30,8 @@ export type StreamHealth = {
   startedAt: number; lastPartAt: number | null; now: number;
   /** #4684: the reader is catching up (no part since its latest word). */
   catching?: boolean;
-  /** #8808: the reader waits for the stream's next start (no part since it said so). */
-  outOfStep?: boolean;
+  /** #8808: the reader takes a fresh copy, or waits for the stream's next start (no part since it said so). */
+  outOfStep?: 'anew' | 'waits';
 };
 
 /** When the stream last showed life, as the page reads the bridge's view (use-v2-souls.ts): a new part, a later world
@@ -55,7 +55,9 @@ export class StreamLife {
 export function streamNotice(h: StreamHealth): string | null {
   if (h.reloading) return STREAM_RELOADING;
   if (h.failed) return STREAM_NOTICE;
-  if (h.outOfStep) return STREAM_OUT_OF_STEP;
+  if (h.outOfStep === 'waits') return STREAM_OUT_OF_STEP;
+  // a fresh copy is on its way within seconds: the error that called for it is no sign that the stream is gone
+  if (h.outOfStep === 'anew' && h.lastPartAt !== null && h.now - h.lastPartAt < STREAM_SILENCE_MS) return STREAM_CATCHING;
   const livedSince = h.errorAt != null && h.lastPartAt != null && h.lastPartAt > h.errorAt;
   if (h.error && h.parts <= (h.errorAtParts ?? h.parts) && !livedSince) return STREAM_NOTICE;
   if (h.lastPartAt === null ? h.now - h.startedAt >= STREAM_FIRST_MS : h.now - h.lastPartAt >= STREAM_SILENCE_MS) return STREAM_NOTICE;

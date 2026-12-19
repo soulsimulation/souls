@@ -43,7 +43,7 @@ export class StreamPlayer {
   snapshot() { globalThis.__shown?.(this.v); return new Uint8Array([0x80]); }
   samples() { return '[]'; }
   events() { return globalThis.__events?.(this.last) ?? new Uint8Array([0x80]); }
-  publicHash() { return 'd' + this.v; }
+  publicHash() { return (globalThis.__drifted?.(this.copy) ? 'x' : 'd') + this.v; }
   cross(g, d) { if (d !== 'd' + this.v) throw new Error('stream-handoff-state'); this.n = 0; }
   free() {}
 }
@@ -81,8 +81,12 @@ type Plan = {
   skew?: (t: number) => number;
   /** A part whose 404 the edge keeps. */
   keeps404?: number;
+  /** What the page's chances come from. */
+  seed?: number;
   /** #8808: the page's copies (the first is 1) that cannot play the part written as the world's `v`th. */
   refuses?: (v: number, copy: number) => boolean;
+  /** #8808: the page's copies whose state is not the one the hand-off names. */
+  drifted?: (copy: number) => boolean;
   /** The baseline format from this world ms on, at the next change of generation. */
   format?: { at: number; format: number };
   /** The format of the generation the page opens on. */
@@ -124,7 +128,7 @@ async function watch(plan: Plan) {
   // the clock
   const real = { fetch: globalThis.fetch, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, setInterval: globalThis.setInterval, dateNow: Date.now, perf: performance.now, random: Math.random,
     self: (globalThis as { self?: unknown }).self, crypto: Object.getOwnPropertyDescriptor(globalThis, 'crypto') };
-  let now = 0, id = 0, seed = 7;
+  let now = 0, id = 0, seed = plan.seed ?? 7;
   const queue = new Map<number, { at: number; fn: () => void }>();
   const later = (ms: number, fn: () => void) => { queue.set(++id, { at: now + Math.max(0, ms), fn }); return id; };
   const settle = async () => { for (let k = 0; k < 6; k++) await new Promise<void>((r) => setImmediate(r)); };
@@ -167,7 +171,7 @@ async function watch(plan: Plan) {
       setTimeout: (fn: () => void, ms = 0) => later(ms, fn),
       clearTimeout: (t: number) => { queue.delete(t); },
       setInterval: (fn: () => void, ms: number) => { const again = () => { later(ms, again); fn(); }; return later(ms, again); },
-      __refuses: plan.refuses && ((r: { v: number }, copy: number) => plan.refuses!(r.v, copy - copies)), __shown: (v: number) => { read = v; },
+      __refuses: plan.refuses && ((r: { v: number }, copy: number) => plan.refuses!(r.v, copy - copies)), __drifted: plan.drifted && ((copy: number) => plan.drifted!(copy - copies)), __shown: (v: number) => { read = v; },
       fetch: async (input: string | URL, init?: RequestInit) => {
         most = Math.max(most, ++out);
         const { status, body } = await answer(new URL(String(input)).pathname);
@@ -180,11 +184,11 @@ async function watch(plan: Plan) {
         const body1 = isBaseline && !ranged ? new ReadableStream<Uint8Array>({ pull: (c) => { if (sent >= bytes.length) return c.close(); const b = bytes.slice(sent, sent += 1024); baselineBytes += b.length; c.enqueue(b); } }, { highWaterMark: 0 }) : undefined;
         return { ok: status === 200, status, body: body1, arrayBuffer: async () => { if (isBaseline && !ranged) baselineBytes += bytes.length; return bytes.slice(0, ranged ? 16 : undefined).buffer; } };
       },
-      self: { onmessage: null, postMessage: (m: { t: string; p: PartRec & { asks?: typeof told[0] }; message: string }) => {
+      self: { onmessage: null, postMessage: (m: { t: string; waits?: boolean; p: PartRec & { asks?: typeof told[0] }; message: string }) => {
         if (m.t === 'error') errors.push(m.message);
         if (m.t === 'snapshot') { snapshots++; shown.push({ t: now, v: read }); }
         if (m.t === 'format') formats.push(now);
-        if (m.t === 'out-of-step') steps.push(now);
+        if (m.t === 'out-of-step' && m.waits) steps.push(now);
         if (m.t === 'pointer' && m.p.asks) told.push(m.p.asks);
         if (m.t === 'part') played.push({ t: now, part: m.p, written: parts.find((p) => p.end * 1000 === m.p.to)!.at });
         bridge.receive(m as unknown as Parameters<V2Bridge['receive']>[0]);
@@ -204,7 +208,7 @@ async function watch(plan: Plan) {
       next[1].fn();
     }
   } finally {
-    Object.assign(globalThis, { fetch: real.fetch, setTimeout: real.setTimeout, clearTimeout: real.clearTimeout, setInterval: real.setInterval, self: real.self, __refuses: undefined, __shown: undefined });
+    Object.assign(globalThis, { fetch: real.fetch, setTimeout: real.setTimeout, clearTimeout: real.clearTimeout, setInterval: real.setInterval, self: real.self, __refuses: undefined, __drifted: undefined, __shown: undefined });
     Date.now = real.dateNow; performance.now = real.perf; Math.random = real.random;
     if (real.crypto) Object.defineProperty(globalThis, 'crypto', real.crypto);
   }
@@ -381,7 +385,8 @@ test('#8808 a part this page\'s own copy cannot play: it moves again within seco
   for (const pointerOnly of [false, true]) {
     const V = 60, r = await watch({ seconds: 110, pointerOnly, refuses: (v, copy) => v === V && copy === 1 });
     const at = r.parts.find((p) => p.v === V)!.at, next = r.played.find((p) => p.part.to / 1000 === r.parts.find((q) => q.v === V)!.end)!;
-    assert.ok(next && next.t - at < 3000, `the part is shown ${next?.t - at} ms after it was written`);
+    // up to 4 s of it a wait of random length, so the viewers of a world do not all ask for its baseline at once
+    assert.ok(next && next.t - at < 5000, `the part is shown ${next?.t - at} ms after it was written`);
     const n = minute(r, at, V);
     assert.equal(n.baselines, 1, 'one new baseline');
     assert.ok(n.part <= 3, `${n.part} reads of the refused part`);
@@ -401,9 +406,10 @@ test('#8808 a part nobody can play: one new baseline, then out of step and ever 
   assert.ok(n.part <= 4, `${n.part} reads of the refused part in a minute`);
   assert.equal(n.baselines, 2, 'a new copy once, and the next generation\'s');
   assert.equal(r.steps.length, 1, 'it says once that it is out of step');
-  assert.ok(r.errors.length <= 2, r.errors.join());
+  // the second time the part can come in a joined object, and is then read on its own before it is given up
+  assert.ok(r.errors.length <= 3, r.errors.join());
   // the baseline's words are never there in this world, and are asked for on their own (late-words.ts)
-  const quiet = r.reads.filter((x) => x.t > bad.at + 3000 && x.t < fresh.at && !x.file.endsWith('/baseline.text'));
+  const quiet = r.reads.filter((x) => x.t > r.steps[0]! + 1000 && x.t < fresh.at && !x.file.endsWith('/baseline.text'));
   assert.ok(quiet.length <= 25, `${quiet.length} reads while it waits`);
   assert.ok(quiet.every((x) => x.file.endsWith('/pointer')), `the pointer alone, not ${[...new Set(quiet.map((x) => x.file))]}`);
   const back = r.played.find((p) => p.part.to / 1000 >= fresh.end)!;
@@ -417,10 +423,42 @@ test('#8808 a copy that is not what the hand-off says it is: the new generation\
   const r = await watch({ seconds: 100, generation: 60, refuses: (v, copy) => v === 61 && copy === 1 });
   const at = r.parts.find((p) => p.v === 61)!.at;
   assert.equal(r.errors.length, 1);
-  assert.ok(r.played.find((p) => p.t > at && p.part.number === 0)!.t - at < 3000);
+  assert.ok(r.played.find((p) => p.t > at && p.part.number === 0)!.t - at < 5000, 'the same random wait, then at once');
   const g = r.parts.find((p) => p.v === 61)!.gen.id;
   assert.equal(r.reads.filter((x) => x.file.endsWith(`${g}/baseline`)).length, 2, 'the first bytes at the crossing, then the baseline once');
   neverBack(r);
+});
+
+test('#8808 the pages of a world that all meet a bad part do not ask for its baseline at the same moment', async () => {
+  // the part as written, the first of a generation, and a hand-off that does not fit: 60 pages each, alike but for their chances
+  for (const [v, generation, drifts] of [[60, undefined, false], [61, 60, false], [61, 60, true]] as const) {
+    const asked: number[] = [];
+    for (let seed = 1; seed <= 60; seed++) {
+      const r = await watch({ seconds: 37, seed, generation, ...(drifts ? { drifted: (copy: number) => copy === 1 } : { refuses: (x: number, copy: number) => x === v && copy === 1 }) }), p = r.parts.find((x) => x.v === v)!;
+      const whole = r.reads.filter((x) => x.t > p.at && x.file.endsWith(`${p.gen.id}/baseline`)).at(-1)!;
+      asked.push(whole.t - p.at);
+    }
+    const most = Math.max(...asked.map((t) => asked.filter((x) => x >= t && x < t + 250).length));
+    assert.ok(most <= 12, `${most} of 60 pages ask within one 250 ms`);
+    assert.ok(Math.max(...asked) < 5000 && Math.max(...asked) - Math.min(...asked) > 3000, `from ${Math.min(...asked)} to ${Math.max(...asked)} ms`);
+  }
+});
+
+test('#8808 a page hidden on a format it cannot read asks for nothing until it is shown', async () => {
+  const r = await watch({ seconds: 120, opened: 9, page: [{ at: 5000, hidden: true }, { at: 100_000, hidden: false }] });
+  assert.equal(r.reads.filter((x) => x.t > 16_000 && x.t < 100_000).length, 0, 'but the try it was waiting for');
+  assert.equal(r.formats.filter((t) => t > 16_000 && t < 100_000).length, 0, 'and is not told to reload');
+  assert.ok(r.reads.some((x) => x.t >= 100_000 && x.t < 102_000), 'shown again, it looks at once');
+});
+
+test('#8808 a slow spell of three seconds on a good line costs a few uneven parts, not half a minute of them', async () => {
+  // six parts in a row that take 700 ms each, on a line of 50
+  for (const from of [60, 70, 80]) {
+    const r = await watch({ seconds: 100, trip: (n) => (n >= from && n < from + 6 ? 700 : 50) });
+    const after = gaps(r, r.played.find((p) => p.part.number === from + 7)!.t).filter((g) => g > 650).length;
+    assert.ok(after <= 4, `${after} uneven parts after a spell at part ${from}`);
+    whole(r, 100);
+  }
 });
 
 test('#8808 parts that are refused one after another from each fresh copy cost three baselines a generation, no more', async () => {
