@@ -48,7 +48,8 @@ const TPS = 1 / DT;
  * `timerOnly` leaves out the bridge's callback; `first` is when the timer first fires and `frameAt` the first frame, ms
  * after the first arrival; `delay` plays that many ticks behind, in place of a delay that
  * follows the arrivals (`follow`: the page's own, #8093). A frame is `held` when the playhead is
- * pinned at the newest chunk's end while its target is past it. `x`: where the walker is drawn, m (with `walker` only).
+ * pinned at the newest chunk's end while its target is past it. `apart`: how far the target, by which the things
+ * a crew carries are placed, is from the tick the bodies are drawn at, ticks. `x`: where the walker is drawn, m (with `walker` only).
  */
 export function play(arrivals, { timerOnly = false, first = HANDOFF, frameAt = 0, delay, walker, follow = new PlayDelay(PLAY_DELAY) } = {}) {
   const bridge = new V2Bridge({ rulesVersion: 'smooth/1' }), clock = new LiveClock(), frames = [], realNow = performance.now;
@@ -76,7 +77,7 @@ export function play(arrivals, { timerOnly = false, first = HANDOFF, frameAt = 0
       if ((takes?.chunks ?? null) !== seen) { seen = takes?.chunks ?? null; chunks = validChunks(seen).filter((c) => c.fromTick <= takes.serverTick); }
       const at = stepLive(clock, (now - last) / 1000, takes, chunks, TPS, now);
       last = now;
-      const f = { at: now, tick: at.tick, delay: delay ?? follow.ticks, rate: clock.rate, held: at.newest !== null && at.tick >= at.newest && at.target > at.newest };
+      const f = { at: now, tick: at.tick, delay: delay ?? follow.ticks, rate: clock.rate, held: at.newest !== null && at.tick >= at.newest && at.target > at.newest, apart: at.target - at.tick };
       if (walker !== undefined) {
         const pick = chunkAt(chunks, at.tick);
         const drawn = pick && Object.values(sampleTake(pick.chunk.take, (recordingTick(pick.chunk, at.tick) - pick.chunk.fromTick) * DT).entities)[0];

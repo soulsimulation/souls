@@ -1,9 +1,10 @@
 // #8087: the freeze yardstick (tools/smooth/holds.mjs) on the made-up traces `on-time` and `edge`, pinned so its numbers
 // do not drift unseen. A change to the page's bridge, clock or hand-off that is meant to move them moves the pins with it.
 import assert from 'node:assert/strict';
+import { PlayDelay } from '../src/play-delay.ts';
 import { test } from 'node:test';
-import { arrivalsOf, FRAME, holdsOf, measure, play } from '../../../tools/smooth/holds.mjs';
-import { recorded, TRACES } from '../../../tools/smooth/traces.mjs';
+import { arrivalsOf, FRAME, holdsOf, measure, play, SETTLE } from '../../../tools/smooth/holds.mjs';
+import { askedDirectly, recorded, TRACES } from '../../../tools/smooth/traces.mjs';
 
 const pins = (r) => ({ freezesPer10s: +r.freezesPer10s.toFixed(2), runsWithFreezes: r.runsWithFreezes, shorterPer10s: +r.shorterPer10s.toFixed(2), longestMs: Math.round(r.longestMs), heldFrames: r.heldFrames, latencyMs: Math.round(r.latencyMs) });
 
@@ -25,6 +26,30 @@ test('#8093 a page that follows its connection: fewer freezes on a poor line, no
   const edge = measure(TRACES.edge(), { runs: 2 });
   assert.equal(edge.longestDelay, 18);
   assert.ok(edge.delay < 13, `${edge.delay} ticks on average`);
+});
+
+test('#8093 the picture is slowed for a moment at most: below 0.9 of its rate 3 % of the time or less on every line, never below 0.75, and on a good line as at 12 ticks', () => {
+  for (const [name, line] of [...Object.entries(TRACES), ['asked', askedDirectly]]) {
+    const m = measure(line(), { runs: 4 });
+    assert.ok(m.slowShare <= 0.03 && m.slowest >= 0.75, `${name}: ${(m.slowShare * 100).toFixed(2)} % of the time, ${m.slowest.toFixed(3)} at the lowest`);
+    if (!['on-time', 'lab', 'jitter', 'asked'].includes(name)) continue;
+    const fixed = measure(line(), { runs: 4, delay: 12 });
+    for (const k of ['slowest', 'fastest', 'latencyMs', 'freezesPer10s', 'slowShare']) assert.equal(m[k], fixed[k], `${name}: ${k}`);
+  }
+});
+
+test('#8093 what a crew carries stays with its carriers: a change of the delay takes them no further apart than its own step, and a poor line no further than at 12 ticks', () => {
+  // carried things are placed by the delay's target (use-v2-souls.ts), bodies are drawn by the clock that closes on it
+  const follow = new PlayDelay(12), arrivals = arrivalsOf(TRACES['on-time']()), even = play(arrivals, { delay: 12 });
+  const settled = (frames) => frames.filter((f) => f.at > frames[0].at + SETTLE), most = (frames) => Math.max(...settled(frames).map((f) => Math.abs(f.apart)));
+  const at = arrivals[Math.floor(arrivals.length / 3)].at, frame = follow.frame.bind(follow);
+  let poked = false;
+  follow.frame = (now, ...rest) => { if (!poked && now > at) { poked = true; follow.arrived(now, -0.25); } frame(now, ...rest); };
+  const raised = play(arrivals, { follow });
+  assert.ok(raised.at(-1).delay > 12 || follow.changes >= 3, `${follow.changes} changes`);
+  assert.ok(most(raised) <= most(even) + 2.01, `${most(raised)} ticks apart, ${most(even)} at an even 12`);
+  const poor = arrivalsOf(TRACES.poor());
+  assert.ok(most(play(poor, {})) <= most(play(poor, { delay: 12 })) + 0.01);
 });
 
 test('a held frame is one the walker stands still in, and no other is', () => {

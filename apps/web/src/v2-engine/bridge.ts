@@ -878,6 +878,7 @@ export class V2Bridge {
     const ladders = end !== this.view.takes.serverTick || this.stale.size ? laddersOf(this.nodes.values(), (id) => this.world(id)) : []; // E205: the floors' ladder rows, world mm
     // #5566: a chunk a late sample fell in is made again while the page has not reached it (LiveWorld's live target, with
     // a tick to spare); one playing or played is kept, so nothing jumps mid-chunk. The page's clock is left as it was.
+    // #8093: by the shortest delay, also where the page follows a longer one: just after a raise its clock is still ahead.
     if (this.stale.size) {
       const t = this.view.takes, playing = t.serverTick + Math.min(2, Math.max(0, (performance.now() - t.receivedAt) / 1000)) / (TICK_US / 1e6) - t.playDelay + 1;
       let remade = false;
