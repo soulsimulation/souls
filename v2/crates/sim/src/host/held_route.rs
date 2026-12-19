@@ -320,4 +320,64 @@ mod tests {
             assert!(p[1] > me.apart_mm(other) * 1000);
         }
     }
+
+    /// #7773, the read of cut 2f: a crew's member the world's contacts say holds something keeps a holder's room from
+    /// the spot tables' places ([`crate::walk::Mark::holds`]) whether or not a claim of its runs. One restored without
+    /// its claims has none.
+    #[test]
+    fn i7773_a_holder_with_no_claim_is_marked_as_holding() {
+        use crate::host::Runner;
+        use crate::mover::Body;
+        use replica::bodies::{Class, Family, Resource, SkillShape, Want};
+        use replica::encode::Name;
+        use replica::ids::{Id, Scope};
+        use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+        let id = |n| Id::new(Scope([0x73; 16]), n).unwrap();
+        let name = |n: &str| Name::new(n).unwrap();
+        let family = Family {
+            name: name("test:one-hand"),
+            resources: vec![Resource {
+                name: name("test:hand"),
+                class: Class::Manipulator,
+                slot: None,
+            }],
+        };
+        let marked = |claimed: bool| {
+            let mut r = Runner::new(50_000);
+            let body = Body {
+                height_mm: 1_700,
+                id: id(1),
+                pose: Pose {
+                    frame: Frame {
+                        node: id(2),
+                        slot: None,
+                    },
+                    position: Vec3::ZERO,
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: id(2),
+                        height: 0,
+                    },
+                },
+                linear: Vec3::ZERO,
+                piece: 0,
+                tri: 0,
+            };
+            r.controller.add(family.clone(), body).unwrap();
+            r.crews([id(1)].into());
+            r.holders([id(1)].into());
+            if claimed {
+                let shape = SkillShape {
+                    name: name("test:hold"),
+                    claims: vec![Want::One(Class::Manipulator)],
+                    blocks: Vec::new(),
+                    cancelled_by: Vec::new(),
+                };
+                r.controller.claim(id(1), &shape).unwrap();
+            }
+            r.marks()[0].holds
+        };
+        assert!(marked(true), "with its claim");
+        assert!(marked(false), "held by its contacts, with no claim");
+    }
 }
