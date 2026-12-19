@@ -417,7 +417,13 @@ fn i7773_a_kept_hold_whose_member_has_left_is_kept_after_a_restart() {
         kept.kept > 0 && kept.linked.is_empty(),
         "SETUP: a kept hold with no member: {kept:?}"
     );
-    let s = stop(&mut y, &[a, b, c]);
+    // A crew that let go of its joined part before the stop has no hold to compare: which did is printed.
+    let crews: Vec<Id> = [a, b, c]
+        .into_iter()
+        .filter(|k| hold(&y.w, *k).is_some())
+        .collect();
+    println!("K7773 {tag}: holds before the stop {crews:?} of {:?}", [a, b, c]);
+    let s = stop(&mut y, &crews);
     let said = start(&mut y, &s);
     let mut wrong = compare(&y, &s, tag);
     if !said.is_empty() {
@@ -506,6 +512,16 @@ fn held_over(tag: &str, spoiled: bool) {
     let (mut y, _, stock, _) = supported(tag, true);
     let (c, _) = taken(&mut y, true, stock);
     y.walk(&[(6, (-4_000, 0))], "a stranger under the rail");
+    let under = body_at(&y.w, body_of(&y.w, y.w.souls[6]));
+    println!(
+        "K7773 {tag}: the stranger at {under:?}, the crew's node at {:?}",
+        where_is(&y.w, c).2
+    );
+    let got = y.act(0, "carry:set-down", c, BTreeMap::new(), "K7773 a set-down");
+    assert!(
+        got.kind != 1 && format!("{got:?}").contains("would-bury"),
+        "SETUP: the stranger is under the rail, so it is not set down: {got:?}"
+    );
     let mut s = stop(&mut y, &[c]);
     if spoiled {
         spoil(&y.w, &mut s, c);
