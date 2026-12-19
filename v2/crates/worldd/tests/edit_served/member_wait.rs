@@ -461,7 +461,10 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     // No member is left: the build is gone from the world, or its node says no wait.
                     let after = build();
                     eprintln!("{tag}: after the last member left: {after:?}");
-                    assert!(after.is_none_or(|(_, wait)| wait.is_none()), "{after:?}");
+                    assert!(
+                        after.as_ref().is_none_or(|(_, wait)| wait.is_none()),
+                        "{after:?}"
+                    );
                     return blocked_by.expect("a blocked build").1;
                 }
                 // Leave is accepted during the wait: the third member, who holds nothing, is out at once.

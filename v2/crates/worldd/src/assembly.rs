@@ -4740,7 +4740,11 @@ mod tests {
     fn naming_what_rests_in_the_way_reads_every_child_and_its_cost_is_printed() {
         let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
         let ground = im.nodes["ground"];
-        let children = im.tree.children(im.tree.handle(ground).unwrap()).unwrap().len();
+        let children = im
+            .tree
+            .children(im.tree.handle(ground).unwrap())
+            .unwrap()
+            .len();
         let (x, z) = (testworld::SITE_X * 1000, testworld::YARD_Z * 1000);
         let (a, b) = (Vec3::new(x, 0, z), Vec3::new(x + 2_000_000, 0, z));
         let first = met_at_rest(&im.tree, ground, a, b, 341);
@@ -4749,7 +4753,9 @@ mod tests {
             assert_eq!(met_at_rest(&im.tree, ground, a, b, 341), first);
         }
         let each = began.elapsed() / n;
-        eprintln!("met_at_rest: {each:?} a call over {children} children of the ground, met {first:?}");
+        eprintln!(
+            "met_at_rest: {each:?} a call over {children} children of the ground, met {first:?}"
+        );
     }
 
     #[test]
