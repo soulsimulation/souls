@@ -4916,6 +4916,43 @@ mod tests {
 
     /// #8717: the fact belongs to one refusal. Another refusal given to the same crew, by name or by words, states
     /// none, and neither does the same refusal given to another crew.
+    /// #8717: a body in a closed thing is read with the outermost thing that closes it, by the thing's plain kind: in
+    /// one closed thing that one, in a closed thing inside another the outer one. With no closed kinds, or kinds named
+    /// in full, it is read as in the open.
+    #[test]
+    fn a_body_in_a_closed_thing_is_read_with_the_outermost_thing_that_closes_it() {
+        let at = Vec3::new(8_000_000, 0, 3_000_000);
+        for rests in [Rests::Floor, Rests::Within] {
+            let w = PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], rests);
+            let [inner, outer] = w.holders;
+            let around = Around {
+                level: &|_| true,
+                body: &|b| (b == w.stranger).then_some((false, replica::kinds::sizes::Build::STANDARD)),
+                clear: &|_, _, _, _| true,
+            };
+            let is_body = |k: &str| replica::world_model::plain(k) == "test:walker";
+            let within = |closed: &dyn Fn(&str) -> bool| {
+                others(&w.tree, w.ground, &w.bodies, w.now, &is_body, closed, &around)
+                    .expect("every body is placed")
+                    .iter()
+                    .find(|o| o.id == w.stranger)
+                    .expect("the body not of the crew")
+                    .within
+            };
+            let full = kind_of(&w.tree, inner).expect("its kind");
+            let outermost = match rests {
+                Rests::Within => outer,
+                _ => inner,
+            };
+            assert_eq!(within(&|k| k == "test:holder"), Some(outermost), "{rests:?}");
+            assert_eq!(within(&|_| false), None, "{rests:?}: no closed kinds");
+            assert_eq!(within(&|k| k == full.as_str()), None, "{rests:?}: full names");
+            // The set the world keeps, made from the kinds' entries, is read the same way.
+            let kinds: std::collections::BTreeSet<String> = ["test:holder".to_owned()].into();
+            assert_eq!(within(&|k| kinds.contains(k)), Some(outermost), "{rests:?}");
+        }
+    }
+
     /// #8717 part 1b, the count: ten seconds from the first refusal for what is at rest; a crew that keeps coming
     /// nearer its place is never interrupted, however long it takes; coming back to where it has been, another refusal
     /// of the same cause, or a pass with no put asked does not start it again; a cause that is not counted ends it.
@@ -6285,6 +6322,8 @@ mod tests {
         bodies: [Id; 2],
         /// A body not of the crew, when there is one, and how it is; whether the boxes let a step through.
         stranger: Id,
+        /// What holds it when something does, and what holds that ([`Rests::Within`]).
+        holders: [Id; 2],
         lies: bool,
         height_mm: i64,
         open: bool,
@@ -6312,6 +6351,8 @@ mod tests {
         Moving(i64),
         /// A holder's own floor, the holder on the crew's ground (a porch, a deck).
         Floor,
+        /// A holder's own floor, that holder on the floor of another on the crew's ground.
+        Within,
         /// A holder's slot (a seat), and one whose point the holder does not state, so nothing says where it is.
         Slot,
         SeatOfNoPoint,
@@ -6492,6 +6533,7 @@ mod tests {
             let (ground, part) = (id(), id());
             let (bodies, souls) = ([id(), id()], [id(), id()]);
             let (stranger, holder) = (id(), id());
+            let outer = id();
             let names = [&ground_k, &frame_k, &crew_k, &body_k, &holder_k];
             let hash = replica::ids::Hash::of(replica::ids::Purpose::Fixture, b"souls/5612/1");
             let header = Header::read(
@@ -6530,7 +6572,7 @@ mod tests {
                         holder_k.clone(),
                         kind(
                             "thing",
-                            &["body"],
+                            &["body", "thing"],
                             BTreeMap::from([(7, ["body".to_owned()].into())]),
                         ),
                     ),
@@ -6615,7 +6657,30 @@ mod tests {
                     stranger_at.y - off.y,
                     stranger_at.z - off.z,
                 );
-                changes.push(make(holder, &holder_k, at, fields));
+                match rests {
+                    Rests::Within => {
+                        changes.push(make(outer, &holder_k, at, BTreeMap::new()));
+                        changes.push(Change::Create {
+                            node: holder,
+                            kind: n(&holder_k),
+                            pose: Pose {
+                                frame: Frame {
+                                    node: outer,
+                                    slot: None,
+                                },
+                                position: Vec3::ZERO,
+                                orientation: Quat::IDENTITY,
+                                support: Support::Surface {
+                                    surface: outer,
+                                    height: 0,
+                                },
+                            },
+                            audience: Audience::Everyone,
+                            fields,
+                        });
+                    }
+                    _ => changes.push(make(holder, &holder_k, at, fields)),
+                }
             }
             changes.push(Change::Create {
                 node: stranger,
@@ -6824,6 +6889,7 @@ mod tests {
                 crew,
                 bodies,
                 stranger,
+                holders: [holder, outer],
                 lies: false,
                 height_mm: 1_750,
                 open: true,

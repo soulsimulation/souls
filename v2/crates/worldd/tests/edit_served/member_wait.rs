@@ -33,13 +33,6 @@ fn a_build_stopped_for_good_sets_its_part_down_and_goes_on_when_the_thing_is_gon
     waits("member-wait-fixed", Some((Blocker::Fixed, clear)));
 }
 
-/// The same wait, and then every member leaves: once none is left, the build's node says no wait.
-#[test]
-fn a_wait_does_not_outlive_its_last_member() {
-    let clear = waits("member-wait-clear-c", None);
-    waits("member-wait-thing-leave", Some((Blocker::Thing, clear)));
-}
-
 /// A body that is no member of the build stands beside that way, and later walks off. A member who holds nothing
 /// leaves during the wait.
 #[test]
@@ -455,36 +448,6 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 assert!(wait.words.contains("not fed from here"), "{wait:?}");
                 assert_eq!(wait.tested, Some(0), "tested against what rests: {wait:?}");
                 assert_eq!((wait.body, wait.thing), (None, thing), "{wait:?}");
-                if tag.ends_with("-leave") {
-                    for hand in crew.iter_mut() {
-                        hand.send("activity:leave", parent, BTreeMap::new());
-                    }
-                    // The build's node while it is still in the world: its members, and the wait it says.
-                    let build = || {
-                        let live = served_copy(&w).0;
-                        let tree = live.tree();
-                        tree.handle(parent)
-                            .map(|_| (joined(tree).len(), looked(tree)))
-                    };
-                    let from = world_tick(&w);
-                    while build().is_some_and(|(members, _)| members > 0) {
-                        assert!(
-                            world_since(&w, from) < Duration::from_secs(60),
-                            "{tag}: every member left within a minute: {:?}",
-                            build()
-                        );
-                        pass(&w, Duration::from_millis(250));
-                    }
-                    pass(&w, Duration::from_millis(500));
-                    // No member is left: the build is gone from the world, or its node says no wait.
-                    let after = build();
-                    eprintln!("{tag}: after the last member left: {after:?}");
-                    assert!(
-                        after.as_ref().is_none_or(|(_, wait)| wait.is_none()),
-                        "{after:?}"
-                    );
-                    return blocked_by.expect("a blocked build").1;
-                }
                 // Leave is accepted during the wait: the third member, who holds nothing, is out at once.
                 let got = crew[2].act("activity:leave", parent, BTreeMap::new());
                 assert_eq!(got.kind, 1, "{got:?}");
@@ -586,6 +549,22 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 // The crew still holds its part. This body's own walk off is refused `goal-unreachable` from where it
                 // stands by the carrier (seen on #8717), so how the wait ends is not shown here.
                 assert_eq!(body_at(&w, stranger), stood);
+                // A carrier asks to leave: nothing more is asked of its crew, and the build stops saying that the
+                // crew is settling.
+                crew[1].send("activity:leave", parent, BTreeMap::new());
+                let from = world_tick(&w);
+                loop {
+                    pass(&w, Duration::from_millis(250));
+                    let now = looked(served_copy(&w).0.tree());
+                    if now.as_ref().is_none_or(|w| w.name != "member.crew-settling") {
+                        eprintln!("{tag}: after a carrier asked to leave: {now:?}");
+                        break;
+                    }
+                    assert!(
+                        world_since(&w, from) < Duration::from_secs(10),
+                        "{tag}: a carrier asked to leave and the build still says {now:?}"
+                    );
+                }
                 break;
             }
         }
@@ -638,6 +617,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             // A restart with the field set. What the node says afterwards is what the world said after it started
             // again (the same reason, found again, or none): the world says one or the other within a minute.
             let before = logged_all(&w).len();
+            let asked = crew.each_ref().map(|h| h.sequence);
             drop((crew, opener, stranger_hand, server));
             CLOCKS.lock().unwrap().remove(&w.dir);
             CLOCKED.lock().unwrap().remove(&socket);
@@ -669,6 +649,36 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             }
             eprintln!("{tag}: after the restart: {again:?}");
             assert_eq!(looked(served_copy(&w).0.tree()), again.unwrap());
+            // Then every member leaves. Once none is left, the build is gone from the world or its node says no wait.
+            let mut hands = Vec::new();
+            for (n, sequence) in asked.into_iter().enumerate() {
+                let mut hand = Hand::new(&d.join("r"), &w, w.souls[n]);
+                hand.sequence = sequence;
+                hand.send("activity:leave", parent, BTreeMap::new());
+                hands.push(hand);
+            }
+            let build = || {
+                let live = served_copy(&w).0;
+                let tree = live.tree();
+                tree.handle(parent)
+                    .map(|_| (joined(tree).len(), looked(tree)))
+            };
+            let from = std::time::Instant::now();
+            while build().is_some_and(|(members, _)| members > 0) {
+                assert!(
+                    from.elapsed() < Duration::from_secs(90),
+                    "{tag}: every member left: {:?}",
+                    build()
+                );
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            let after = build();
+            eprintln!("{tag}: after the last member left: {after:?}");
+            assert!(
+                after.as_ref().is_none_or(|(_, wait)| wait.is_none()),
+                "{after:?}"
+            );
             return blocked_by.expect("a blocked build").1;
         }
         Blocker::Fixed => {
@@ -677,7 +687,10 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         }
         Blocker::Approach => {
             assert!(!fitted);
-            assert_eq!(looked(live.tree()), Some(blocked));
+            assert!(
+                looked(live.tree()).is_none_or(|w| w.name != "member.crew-settling"),
+                "{blocked:?}"
+            );
         }
         Blocker::Body => {
             assert!(away && cleared && fitted, "{said:?}");

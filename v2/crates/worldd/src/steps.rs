@@ -3103,6 +3103,10 @@ impl Engine {
         let stale = || refusal("member.work-changed", show(crew));
         let parent = member_parent(tree, crew).ok_or_else(stale)?;
         if self.working(c, crew, now) || self.raise_parked(crew) || self.kept.contains_key(&crew) {
+            // #8717: nothing is asked of this crew on this pass, so nothing is said of its settling either.
+            if let Some(asm) = self.asm.as_mut() {
+                asm.settled(crew);
+            }
             return Ok(None);
         }
         let (plan, _) = self.scope(tree, parent).ok_or_else(stale)?;
