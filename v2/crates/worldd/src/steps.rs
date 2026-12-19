@@ -3104,11 +3104,11 @@ impl Engine {
         let parent = member_parent(tree, crew).ok_or_else(stale)?;
         if self.working(c, crew, now) || self.raise_parked(crew) || self.kept.contains_key(&crew) {
             // #8717: nothing is asked of this crew on this pass, so nothing is said of its settling either. A crew
-            // with a leave kept is not counted either: the leaver's own step sets the part down (part 1b).
-            let leaving = self.kept.contains_key(&crew);
+            // whose carry is broken off and kept is not counted either: that break-off sets the part down (part 1b).
+            let broken_off = self.kept.contains_key(&crew);
             if let Some(asm) = self.asm.as_mut() {
                 asm.settled(crew);
-                if leaving {
+                if broken_off {
                     asm.unstalled(crew);
                 }
             }
@@ -3297,8 +3297,9 @@ impl Engine {
             };
             // #8717 part 1b: a put refused for what is at rest and cannot be carried away is counted from its first
             // refusal, and again only when the part is nearer its place than it has been. When its time is up the
-            // world asks the ordinary set-down and the place is passed over. A set-down that is refused leaves the
-            // crew holding: that refusal is then the build's wait, asked again each pass.
+            // world asks the ordinary set-down, and the place is passed over once the part is on its way down. A
+            // set-down that is refused leaves the crew holding: that refusal is then the build's wait, asked again
+            // each pass.
             let off = tree
                 .handle(plan)
                 .zip(tree.handle(ground))
@@ -3317,6 +3318,11 @@ impl Engine {
             ));
             if asm.stalls(crew, now, cause, off, skills::route::AT_SPOT) {
                 act(self, Verb::SetDown, BTreeMap::new())?;
+                // Taken is not yet going down: where the part would rest is judged off the clock first, and a member's
+                // join is no open request, so nothing runs that set-down again but this pass, which asks it again.
+                if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
+                    return Err(r);
+                }
                 let joins = self
                     .activities
                     .members(parent)
@@ -3324,8 +3330,7 @@ impl Engine {
                     .unwrap_or_default();
                 let asm = self.asm.as_mut().ok_or_else(stale)?;
                 let reason = crate::assembly::Stated { refusal: r, tested };
-                asm.skip(tree, (plan, slot), reason, joins);
-                return Ok(None);
+                return Err(asm.skip(tree, (plan, slot), reason, joins));
             }
             let Some(hint) = self
                 .asm

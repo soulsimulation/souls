@@ -541,13 +541,20 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 }
                 if tag.ends_with("-leave-late") {
                     // A carrier asks to leave as the world's set-down begins: no second one is asked, the leave is
-                    // answered when the load rests, and the place is passed over as decided.
-                    while world_since(&w, blocked_at) < Duration::from_millis(10_300) {
+                    // answered when the load rests, and the place is passed over as decided. With three members the
+                    // build then waits for a fourth, so what it said is read as it goes.
+                    let mut decided = passed_over();
+                    while decided.is_none() {
+                        assert!(
+                            world_since(&w, blocked_at) < Duration::from_secs(25),
+                            "{tag}: the world's set-down begins: {:?}",
+                            looked(served_copy(&w).0.tree())
+                        );
                         pass(&w, Duration::from_millis(100));
+                        decided = passed_over();
                     }
                     let held = where_is(&w, stock).0 != Some(w.ground);
-                    // With three members the build then waits for a fourth, so what it said is read as it goes.
-                    let mut decided = passed_over();
+                    assert!(held, "{tag}: the part is on its way down");
                     crew[0].send("activity:leave", parent, BTreeMap::new());
                     let from = world_tick(&w);
                     while where_is(&w, stock).0 != Some(w.ground) || member(0) || decided.is_none()

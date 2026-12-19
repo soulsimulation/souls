@@ -4762,14 +4762,15 @@ impl Assembly {
     }
 
     /// Place `slot` of `plan` is passed over (#8717 part 1b): `reason` was its crew's refusal when the world set its
-    /// part down, `joins` the build's members then. What the build says of it names what would have it tried again.
+    /// part down, `joins` the build's members then. What the build says of it from now on is returned: it names what
+    /// would have it tried again.
     pub(crate) fn skip(
         &mut self,
         tree: &Tree,
         (plan, slot): (Id, u64),
         reason: Stated,
         joins: std::collections::BTreeSet<Id>,
-    ) {
+    ) -> Refusal {
         let thing = match reason.tested {
             Some(Tested::AtRest { thing: Some(t), .. }) => Some((t, rested(tree, t))),
             _ => None,
@@ -4788,8 +4789,10 @@ impl Assembly {
             },
             tested: reason.tested,
         };
+        let refusal = said.refusal.clone();
         self.skipped
             .insert((plan, slot), Skipped { said, thing, joins });
+        refusal
     }
 
     /// What the build says of place `slot` of `plan` while it is passed over.
