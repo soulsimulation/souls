@@ -93,6 +93,18 @@ impl Rules {
         )
     }
 
+    /// Whether a commit that puts `child` in slot `slot` of `parent` is refused `child-not-admitted` (rule 5), asked
+    /// before anybody walks there (#8745). A node or a kind not known here is not judged: the commit says what is wrong.
+    pub fn refuses_in(&self, tree: &Tree, child: Id, parent: Id, slot: u64) -> bool {
+        let node = |id: Id| tree.node(tree.handle(id)?);
+        let (Some(c), Some(p)) = (node(child), node(parent)) else {
+            return false;
+        };
+        let (kind, of) = (c.kind().as_str(), p.kind().as_str());
+        self.admits(tree, child, kind, parent, of, Some(slot))
+            .is_err_and(|e| e.name == "child-not-admitted")
+    }
+
     /// A create: its kind is known, its parent admits it, its audience is declared.
     pub(super) fn create(
         &self,
