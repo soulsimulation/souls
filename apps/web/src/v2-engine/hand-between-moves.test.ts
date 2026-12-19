@@ -15,6 +15,7 @@ import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/characte
 import { HumanViews, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
 import { templateFromGltf } from '../../../../mars/viewer/app/engine-view/people.ts';
 import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
+import { sampleOne, sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 
 await seededLooksReady();
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, FRAME = 1_000_000 / 60;
@@ -40,7 +41,7 @@ const TAKE = T0 + 3_500_000;
 /** How high the bench's places are, mm. */
 const TOP = 760;
 /** How often the page asked for the held thing only to work out the pose a fade starts from, in the last `play`. */
-let probes = 0;
+let probes = 0, takesPlayed: Take[] = [];
 type Frame = { at: number; activity: string; palm: Record<'left' | 'right', THREE.Vector3>; cup: THREE.Vector3 | null; low: number };
 /** The lowest point of the left hand's own drawn surface (its skin, posed), m up. */
 function handLow(body: THREE.Object3D): number {
@@ -50,7 +51,7 @@ function handLow(body: THREE.Object3D): number {
     for (let k = 0; k < si.count; k++) { let w = 0; for (let j = 0; j < 4; j++) if (hand.has(m.skeleton.bones[si.getComponent(k, j)])) w += sw.getComponent(k, j); if (w > .5) low = Math.min(low, m.localToWorld(m.getVertexPosition(k, p)).y); } });
   return low;
 }
-function play(tpl: Awaited<ReturnType<typeof template>>, again: number, contact = 'work', PUT = T0 + 9_500_000, phase = 0, shelf = TOP): Frame[] {
+function play(tpl: Awaited<ReturnType<typeof template>>, again: number, contact = 'work', PUT = T0 + 9_500_000, phase = 0, shelf = TOP, drift = (_t: number) => 0): Frame[] {
   const b = new V2Bridge({ rulesVersion: 'hand-between-moves/1' });
   const node = (id: string, parent: string | null, kind: string, pos: number[], extra = {}) => ({ id, parent, kind, pos: pos as [number, number, number], slot: null as number | null, rot: [Q, 0, 0, 0] as [number, number, number, number], at: null, ...extra });
   const cup = node('c.1', 't.1', CUP, [0, 0, 0], { slot: 2 }), rot = [Q, 0, 0, 0] as const;
@@ -69,16 +70,17 @@ function play(tpl: Awaited<ReturnType<typeof template>>, again: number, contact 
       carryChanges: here(TAKE) ? [{ at: TAKE, node: 'c.1', pose: hand }] : here(PUT) ? [{ at: PUT, node: 'c.1', pose: rest }] : [] } } as never);
   }
   const takes = b.view.takes.chunks.map((c) => c.take as unknown as Take).sort((x, y) => x.startTick - y.startTick);
-  probes = 0;
+  probes = 0; takesPlayed = takes;
   const picture = (_entry?: unknown, mode?: string) => { if (mode === 'probe') probes++; const object = new THREE.Mesh(new THREE.BoxGeometry(.08, .08, .08), new THREE.MeshBasicMaterial()); return { object, grip: [0, .04, 0] as [number, number, number], bounds: { min: [-.04, 0, -.04] as [number, number, number], max: [.04, .08, .04] as [number, number, number] }, dispose() { object.geometry.dispose(); } }; };
   const people = new TakePeople(takes[0], { heldPicture: picture as never }), views = (people as unknown as { humans: HumanViews }).humans, out: Frame[] = [];
-  const setFrame = views.setFrame.bind(views);
-  views.setFrame = (s, ...more) => setFrame(s.map(({ bodyModel: _, ...p }) => p as never), ...more); // each rig in turn, whatever look the id picks
+  const setFrame = views.setFrame.bind(views); let off = 0;
+  views.setFrame = (s, ...more) => setFrame(s.map(({ bodyModel: _, ...p }) => ({ ...p, p: [p.p[0], p.p[1], p.p[2] + off] }) as never), ...more); // each rig in turn, whatever look the id picks
   people.setTemplates([tpl]);
   try {
     for (let t = T0 + 2_000_000; t < T0 + 12_000_000; t += FRAME) {
       const tick = t / 50_000, take = takes.find((x) => x.startTick <= tick && tick < x.startTick + x.ticks);
       assert.ok(take, 'a window holds each frame');
+      off = drift(t);
       people.setTake(take); people.setWaterHistory(takes.filter((x) => x.startTick <= take.startTick && x.startTick + x.ticks >= tick - 80)); // the four seconds the live page keeps (WorldMotionHistory)
       people.show((tick - take.startTick) * 0.05, t / 1e6 + phase);
       const [id, bones] = Object.entries(views.bones())[0], arms = (bones as unknown as { arms: { side: 'left' | 'right'; palm: [number, number, number] }[] }).arms;
@@ -116,8 +118,9 @@ test('#8653: a hand that takes or puts a thing while the body\'s other move begi
         for (const x of f) if (Math.abs(x.at - TAKE) > 50_000 && Math.abs(x.at - PUT) > 50_000) assert.equal(!!x.cup, x.at > TAKE && x.at < PUT, `${s(x.at)} s: in the hand or not`);
         // once the hand is back with it, the cup's foot is kept above the place the other hand works at (0.79 m)
         for (const x of f) if (x.at > TAKE + 1_300_000 && x.at < PUT - 450_000) assert.ok(x.cup!.y > 0.785, `${s(x.at)} s: the cup's foot at ${x.cup!.y.toFixed(3)} m is in the bench`);
-        // the pose a fade starts from is worked out once for the fade, not on each of its frames
-        assert.ok(probes <= 16, `${probes} times`);
+        // the pose a fade starts from is worked out once for the fade, not on each of its frames, nor again when one of the
+        // page's half-second windows begins in the middle of it (6 to 8 times)
+        assert.ok(probes <= 4, `${probes} times`);
         // the body goes on with its move with the other hand
         assert.equal(at(TAKE + 1_500_000).activity, 'eat');
       });
@@ -150,4 +153,24 @@ test('#8653: between the place it rests at and the hand, a thing never goes belo
       });
     }
   } finally { setHumanGround(null); }
+});
+
+test('#8653: a holder whose seat moves away from where it took the thing (a boat) lowers it with the way, not in one step', async () => {
+  setHumanGround(() => 0);
+  try {
+    const drift = (t: number) => Math.max(0, (t - TAKE - 2_000_000) / 1e6); // 1 m/s, from 2 s after the take
+    const f = play(await template('casual'), 350_000, 'unknown', T0 + 12_800_000, 0, TOP, drift).filter((x) => x.at > TAKE + 1_300_000 && x.at < T0 + 12_000_000);
+    const inSeat = f.map((x) => ({ ...x, palm: { left: x.palm.left.clone().setZ(x.palm.left.z - drift(x.at)), right: x.palm.right } }));
+    const far = Math.max(...steps(inSeat, 'left').map((x) => x.d));
+    assert.ok(drift(f.at(-1)!.at) > 3 && f[0].palm.left.y - f.at(-1)!.palm.left.y > .1, 'the seat went out of the place\'s reach, and the hand came down');
+    assert.ok(far < .02, `the holding hand's largest step in one frame, in the seat's own frame: ${far.toFixed(3)} m`);
+  } finally { setHumanGround(null); }
+});
+
+test('#8653: one body read alone is the same body read with all the others, and a body the window has not is none', async () => {
+  play(await template('casual'), 350_000);
+  let read = 0;
+  for (const take of takesPlayed) for (const id of Object.keys(take.tracks)) for (let t = 0; t <= take.ticks; t += .37) { assert.deepEqual(sampleOne(take, id, t * take.dt), sampleTake(take, t * take.dt).entities[id]); read++; }
+  assert.ok(read > 100);
+  assert.equal(sampleOne(takesPlayed[0], 'nobody', 0), undefined); assert.equal(sampleOne(takesPlayed[0], 'toString', 0), undefined);
 });

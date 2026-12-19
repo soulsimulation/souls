@@ -278,7 +278,6 @@ type View = {
   heldArmOrigin?:HeldArmOrigin;
   heldArmKnown?:boolean;
   heldArmCache?:Map<string,DrawnOrigin>;
-  heldArmContext?:object;
   instrument?:string;
   game?:RecordedGame;
   gameTick?:number;
@@ -374,8 +373,9 @@ type Source = 'hands' | 'grip' | 'frame' | 'sleep' | 'expression' | 'water' | 'c
 /** Seconds a carried thing's hand takes to come up to the carry point once it is held. */
 const CARRY_EASE = 0.4;
 /** #8653: a seated body holds a thing this far above where it took it from, m, while that place is this near, m (a listed
- *  stand-in: the world says which hand holds a thing, not where in the air). */
-const HELD_OVER = 0.06, HELD_NEAR = 0.9;
+ *  stand-in: the world says which hand holds a thing, not where in the air), less and less to HELD_FAR: a seat that moves
+ *  away from the place (a boat) lowers the hand with the way, not at one step of it. */
+const HELD_OVER = 0.06, HELD_NEAR = 0.6, HELD_FAR = 1.2;
 /**
  * One person in a random-access frame (take replay / scrubbing). `walk` is the Walk clip weight
  * (0–1) and `walkDist` the metres walked along the track so far, so the Walk phase is a pure
@@ -1671,7 +1671,7 @@ export class HumanViews {
       if (bottom === undefined) return target;
       if (lapTop === undefined) { lapTop = -Infinity; for (const refs of v.surf.leg?.values() ?? []) eachSkinnedWorld(refs,V(),p=>{lapTop=Math.max(lapTop!,p.y);}); }
       if (Number.isFinite(lapTop)) target.y = Math.max(target.y,lapTop-bottom);
-      const from = v.takenAt?.[armSide(v,i)], near = from && Math.hypot(from.at[0]-target.x,from.at[2]-target.z) < HELD_NEAR ? 1-smooth((from.age-50)/8) : 0;
+      const from = v.takenAt?.[armSide(v,i)], near = from ? (1-smooth((Math.hypot(from.at[0]-target.x,from.at[2]-target.z)-HELD_NEAR)/(HELD_FAR-HELD_NEAR)))*(1-smooth((from.age-50)/8)) : 0;
       let top = workAt ? workAt[1]-bottom : -Infinity;
       if (from && near > 0) top = Math.max(top,target.y+(from.at[1]+HELD_OVER-target.y)*near);
       target.y += Math.max(0,Math.min(top,shoulder.y)-target.y)*sitW;
@@ -2154,7 +2154,6 @@ export class HumanViews {
   /** Fold immutable observed predecessors in an isolated rig, then affect only the declared arm bones. */
   private blendHeldArmOrigin(v:View,c:HeldArmOrigin,time:number,sourcePose:boolean){
     if(c.age<0||c.age>=HELD_ARM_EASE)return;
-    if(v.heldArmContext!==c.context){v.heldArmCache?.clear();v.heldArmContext=c.context;}
     const cache=v.heldArmCache??=new Map<string,DrawnOrigin>(),h=v.rig.holder,joints=poseBones(v.rig.model);
     let origin=c.drawn;
     const sources=[{at:c.at,age:c.age,hands:c.hands,sample:c.sample},...(c.history??[]).map(s=>({...s,at:c.at-s.offset}))];
@@ -2162,8 +2161,11 @@ export class HumanViews {
     // the pose the fade starts from was worked out again on every frame of it. The boundary itself is rounded, not only
     // the key, so a pose kept from an earlier frame is exactly the one this frame would work out
     const displayBoundary=Math.round((time-c.age)*1e6)/1e6;
-    const key=(i:number)=>JSON.stringify([sources[i].at,sources[i].sample,h.position.toArray(),v.cur.yaw,displayBoundary-(c.at-sources[i].at)]);
     if(!origin){
+      // #8653: all a pose is made from: its own moment and every one before it in the fade, so a pose is kept when the next
+      // half-second window comes in the middle of a fade (twenty bodies worked theirs out again in that one frame)
+      const made=sources.map((s,i)=>JSON.stringify([s.at,s.hands,s.sample,displayBoundary-(c.at-s.at),i?s.age:0])),here=JSON.stringify([h.position.toArray(),v.cur.yaw,v.cur.p]);
+      const key=(i:number)=>here+made.slice(i).join();
       let start=sources.length-1;
       for(let i=0;i<sources.length;i++){const found=cache.get(key(i));if(found){origin=found;start=i-1;break;}}
       for(let i=start;i>=0;i--){
