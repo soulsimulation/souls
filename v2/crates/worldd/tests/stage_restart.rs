@@ -431,18 +431,18 @@ fn i8827_a_rider_under_way_sets_nothing_down_where_the_ride_was_placed() {
     use replica::schedule::{F_COURSE, F_SEAT_COURSES};
     const S: i64 = 1_000_000;
     let d = scratch("i8827-rides");
-    let (dir, lineage, things) = seeded(&d);
+    let (dir, _, things) = seeded(&d);
     let (balloon, carousel) = (things["balloon"], things["carousel"]);
     // The rides' courses as a world writes them. Then a new world of the same facts, its clock stepped from its first
     // tick to just after the balloon has come to its stop and a minute before the carousel next turns (a restarted one
     // would first catch up every tick it missed).
     let served = serve(&dir);
-    let from = std::time::Instant::now();
+    let from = answers::now();
     let seats = loop {
         if let Some(Value::Map(seats)) = last_set(&dir, carousel, F_SEAT_COURSES) {
             break seats;
         }
-        assert!(from.elapsed() < Duration::from_secs(30), "written");
+        assert!(answers::now() - from < 30 * S, "written");
         std::thread::sleep(Duration::from_millis(100));
     };
     drop(served);
@@ -511,9 +511,9 @@ fn i8827_a_rider_under_way_sets_nothing_down_where_the_ride_was_placed() {
 
     // Waits until `when` is so of the world's clock.
     let until = |when: &dyn Fn(i64) -> bool| {
-        let from = std::time::Instant::now();
+        let from = answers::now();
         while !when(now()) {
-            assert!(from.elapsed() < Duration::from_secs(120), "it comes");
+            assert!(answers::now() - from < 120 * S, "it comes");
             std::thread::sleep(Duration::from_millis(20));
         }
     };
