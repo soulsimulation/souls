@@ -9,7 +9,7 @@
 
 import { heldAt, heldEntriesAt, instrumentOf, postureOf, type Held, type Seat } from './take-bodies.ts';
 import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
-import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, otherTouchAt, takenAt, reachesCut, type Gesture, type SeatMove } from './take-gestures.ts';
+import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, otherTouchAt, takenAt, reachesCut, REACH, type Gesture, type SeatMove } from './take-gestures.ts';
 import { juggleBallsOut } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { markOf, type Talk } from './take-speech.ts';
 import { holdLineAt, onLineAt, type HoldClimb } from './take-holds.ts';
@@ -686,7 +686,9 @@ const ON_BEAT_TAIL = 1_000_000;
  *  activity (bridge.ts marks it), until ON_BEAT_TAIL after its end; else null. Pure. */
 export function onBeatAt(gestures: readonly BeatGesture[] | undefined, t: number): string | null {
   let g: BeatGesture | undefined;
-  for (const x of gestures ?? []) if (x.start <= t && x.activity) g = x;
+  // #8653: a reach (the page's own, around a take or a put) is no move of the world's: the other hand goes on with its own,
+  // on the beat as before. Named for the reach, that hand's motion was drawn at another moment of its turn, and jumped
+  for (const x of gestures ?? []) if (x.start <= t && x.activity && x.activity !== REACH) g = x;
   return g?.onBeat && t < g.end + ON_BEAT_TAIL ? g.activity : null;
 }
 

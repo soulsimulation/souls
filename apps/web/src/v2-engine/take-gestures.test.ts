@@ -238,9 +238,9 @@ test('#8653: a reach is drawn to its end though a looped move begins in it; any 
   assert.deepEqual(touchAt([reach, loop], reach.end), [5, .9, 6]); assert.equal(otherTouchAt([reach, loop], reach.end), null);
   const other = { start: t0 + 150_000, end: t0 + 900_000, activity: 'nod' };
   assert.equal(gestureNow([reach, other], after)!.activity, 'nod');
-  // a press's own end is kept past the latest the take can record that it ended (five ticks) and the renderer's fade
+  // a press's own end is kept past the latest the take can record that it ended (the next window's start, half a second) and the renderer's fade
   const g = gestureFrom({ name: 'souls:press', start: t0, ends: [t0 + 250_000, t0 + 550_000], limbs: ['souls:hand-left'] })!;
-  assert.ok(pressAt([g], t0 + 550_000 + 249_999 + 300_000)); assert.equal(pressAt([g], t0 + 550_000 + 250_000 + 300_000), null);
+  assert.ok(pressAt([g], t0 + 550_000 + 499_999 + 300_000)); assert.equal(pressAt([g], t0 + 550_000 + 500_000 + 300_000), null);
 });
 
 test('#8653: a reach ends where the body starts to get up during it, and at no other seat move', () => {
@@ -249,4 +249,12 @@ test('#8653: a reach ends where the body starts to get up during it, and at no o
   assert.deepEqual(reachesCut(list, rise(1_500_000))!.map((g) => g.end), [9_000_000, 1_500_000]);
   for (const at of [500_000, 1_000_000, 2_200_000]) assert.equal(reachesCut(list, rise(at)), list, `a rise at ${at}`);
   assert.equal(reachesCut(list, undefined), list);
+});
+
+test('#8653: a member\'s move stays on the world\'s beat while a reach is drawn over it', async () => {
+  const { onBeatAt } = await import('./takes.ts');
+  const eat = { activity: 'eat', start: 0, end: 5_000_000, onBeat: true }, reach = { activity: 'reach', start: 4_600_000, end: 5_800_000, hand: 'left' }, list = [eat, reach] as never;
+  for (const t of [4_500_000, 4_600_000, 5_000_000, 5_790_000]) assert.equal(onBeatAt(list, t), 'eat', `at ${t}`);
+  assert.equal(onBeatAt([{ ...eat, onBeat: undefined }, reach] as never, 4_700_000), null, 'a move of its own is on no beat');
+  assert.equal(onBeatAt([eat, { activity: 'nod', start: 4_600_000, end: 5_000_000 }] as never, 4_700_000), null, 'any other move takes over');
 });

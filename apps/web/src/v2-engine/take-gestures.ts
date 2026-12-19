@@ -308,8 +308,8 @@ export function gestureAt(gestures: readonly Gesture[] | undefined, t: number): 
   return gestureNow(gestures, t)?.activity ?? null;
 }
 
-/** How late a take may record that a gesture ended, µs: its samples are five ticks apart (takes.ts). */
-const SAMPLE_LATE = 250_000;
+/** How late a take may record that a gesture ended, µs: at the start of the next of the live page's half-second windows. */
+const SAMPLE_LATE = 500_000;
 /** Keep only the recorded free-hand recovery after an early run end; never extend the activity itself. */
 export function pressAt(gestures: readonly Gesture[] | undefined, t: number): FormPress[] | null {
   const out: FormPress[] = [];
@@ -317,8 +317,8 @@ export function pressAt(gestures: readonly Gesture[] | undefined, t: number): Fo
   for (const g of gestures ?? []) {
     const p = g.press; if (!p || g.start > t) continue;
     const cut = g.end < p.end ? g.end : undefined;
-    // Retain a zero-weight normal endpoint through the renderer's 0.3s generic fade window, which opens at the take's next
-    // sample after the native end (SAMPLE_LATE): let go inside it, the hand is drawn out again by the generic pose (#8653).
+    // Retain a zero-weight normal endpoint through the renderer's 0.3s generic fade window, which opens where the take
+    // records the native end (SAMPLE_LATE): let go inside it, the hand is drawn out again by the generic pose (#8653).
     // This is metadata only: gestureAt still ends at the native end.
     const end = cut === undefined ? p.end + 300_000 + SAMPLE_LATE : cut + Math.max(300_000,p.end-p.contact);
     if (t < end) out.push({ ...p, current:g===latest, ...(cut === undefined ? {} : { cut }) });
