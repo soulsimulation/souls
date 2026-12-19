@@ -1291,7 +1291,13 @@ fn a_thing_over_two_levels_rests_on_the_higher_one_under_its_middle() {
     let (holder, table) = tiered(&mut e, spot, &[LOW_TOP, [0, 0, 100, 100, 0, 760, 776]], 760);
     let w = e.weight_for(holder);
     let (c, _) = e
-        .set_down(holder, What::Held(w), Word::On, Some(table), Facing::AsItWas)
+        .set_down(
+            holder,
+            What::Held(w),
+            Word::On,
+            Some(table),
+            Facing::AsItWas,
+        )
         .unwrap_or_else(|r| panic!("set on the thing: {}: {}", r.name, r.detail));
     assert_eq!(c.surface, table);
     let (at, on) = (e.pos(w), e.pos(table));
@@ -1326,7 +1332,13 @@ fn a_top_of_several_heights_fills_with_nothing_resting_in_its_boxes() {
     let mut levels = BTreeMap::new();
     let ended = loop {
         let w = e.weight_for(holder);
-        match e.set_down(holder, What::Held(w), Word::On, Some(table), Facing::AsItWas) {
+        match e.set_down(
+            holder,
+            What::Held(w),
+            Word::On,
+            Some(table),
+            Facing::AsItWas,
+        ) {
             Ok(_) => {}
             Err(r) => break r,
         }
@@ -1350,9 +1362,14 @@ fn a_top_of_several_heights_fills_with_nothing_resting_in_its_boxes() {
         *levels.entry(at.y - on.y).or_insert(0usize) += 1;
         assert!(levels.values().sum::<usize>() < 60, "it fills: {levels:?}");
     };
-    assert_eq!(ended.name, "setdown.no-room", "{}: {levels:?}", ended.detail);
+    assert_eq!(
+        ended.name, "setdown.no-room",
+        "{}: {levels:?}",
+        ended.detail
+    );
     assert!(
-        levels.get(&760_000).is_some_and(|n| *n >= 2) && levels.get(&776_000).is_some_and(|n| *n >= 2),
+        levels.get(&760_000).is_some_and(|n| *n >= 2)
+            && levels.get(&776_000).is_some_and(|n| *n >= 2),
         "both levels hold weights: {levels:?}"
     );
 }
@@ -1413,8 +1430,79 @@ fn a_thing_of_one_box_is_set_on_at_its_top_as_before() {
     let spot = Vec3::new(-39_000_000, 0, 30_000_000);
     let (holder, table) = tiered(&mut e, spot, &[[0, 0, 382, 590, 0, 0, 975]], 752);
     let w = e.weight_for(holder);
-    e.set_down(holder, What::Held(w), Word::On, Some(table), Facing::AsItWas)
-        .unwrap_or_else(|r| panic!("set on the thing: {}: {}", r.name, r.detail));
+    e.set_down(
+        holder,
+        What::Held(w),
+        Word::On,
+        Some(table),
+        Facing::AsItWas,
+    )
+    .unwrap_or_else(|r| panic!("set on the thing: {}: {}", r.name, r.detail));
     let (at, on) = (e.pos(w), e.pos(table));
     assert_eq!([at.x - on.x, at.y - on.y, at.z - on.z], [0, 975_000, 0]);
+}
+
+/// #8503, the rule for a footprint over two levels, on boxes alone ([`super::borne`]). A top at 760 mm, 1.2 m square,
+/// carries a layer 16 mm thick over its east half and a box standing 200 mm above it by its north edge; a shelf board
+/// hangs over all of it 1.2 m up. A thing 280 mm tall and 380 by 240 mm:
+/// - clear of both rests on the top, at 760 mm, under the board that is wholly above it;
+/// - with its middle over the layer rests on the layer, at 776 mm, though part of it lies past the layer's edge;
+/// - with its middle on the top and an edge over the layer is not placed (the layer would tip it, and it would rest
+///   16 mm inside it), nor is one with any part over the standing box and its middle beside it;
+/// - with its middle over the standing box rests on that box, at 960 mm: every top bears what is over its middle;
+/// - over a layer no thicker than a touch beside its middle, lies on the top; and under a board lower than its own
+///   height it is not placed.
+#[test]
+fn what_bears_a_thing_is_what_lies_under_its_own_footprint() {
+    use replica::kinds::solid::Solid;
+    let mm = |v: i64| v * 1000;
+    let b = |x0: i64, z0: i64, x1: i64, z1: i64, y0: i64, y1: i64| Solid {
+        ring: [
+            [mm(x0), mm(z0)],
+            [mm(x1), mm(z0)],
+            [mm(x1), mm(z1)],
+            [mm(x0), mm(z1)],
+        ],
+        y0: mm(y0),
+        y1: mm(y1),
+    };
+    let top = b(-600, -600, 600, 600, 0, 760);
+    let layer = b(0, -600, 600, 600, 760, 776);
+    let standing = b(-600, 400, -400, 600, 760, 960);
+    let board = b(-600, -600, 600, 600, 1200, 1230);
+    let own = [top.clone(), layer, standing, board];
+    let at = |own: &[Solid], x: i64, z: i64| {
+        let foot = [
+            [mm(x - 190), mm(z - 120)],
+            [mm(x + 190), mm(z - 120)],
+            [mm(x + 190), mm(z + 120)],
+            [mm(x - 190), mm(z + 120)],
+        ];
+        super::borne(own, &foot, [mm(x), mm(z)], mm(760), mm(280))
+    };
+    assert_eq!(at(&own, -300, -300), Some(mm(760)), "on the top");
+    assert_eq!(at(&own, 300, 0), Some(mm(776)), "on the layer");
+    assert_eq!(at(&own, 100, 0), Some(mm(776)), "its middle on the layer");
+    assert_eq!(
+        at(&own, 0, 0),
+        Some(mm(776)),
+        "its middle on the layer's edge"
+    );
+    assert_eq!(
+        at(&own, -100, 0),
+        None,
+        "an edge on the layer, its middle off"
+    );
+    assert_eq!(at(&own, -190, 0), Some(mm(760)), "against the layer's edge");
+    assert_eq!(at(&own, -300, 300), None, "an edge in the standing box");
+    assert_eq!(
+        at(&own, -410, 480),
+        Some(mm(960)),
+        "its middle on the standing box"
+    );
+    let thin = [top.clone(), b(0, -600, 600, 600, 760, 770)];
+    assert_eq!(at(&thin, -100, 0), Some(mm(760)), "a touch under one edge");
+    assert_eq!(at(&thin, 100, 0), Some(mm(770)), "on the thin layer");
+    let low = [top, b(-600, -600, 600, 600, 1000, 1030)];
+    assert_eq!(at(&low, 0, 0), None, "under a board lower than it is tall");
 }

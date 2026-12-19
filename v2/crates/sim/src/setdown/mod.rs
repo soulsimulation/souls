@@ -12,8 +12,8 @@
 //! - **The words** are Soul Actions' one list (`replica::kinds::place::Word`, `packages/form-rules/placements.json`).
 //!   `next_to`, `in_front_of`, `behind`, `against`, `in` and `middle` are E2's described spots (`replica::select`:
 //!   by, front, behind, by, middle), resolved on the tree as the client resolves them; `here` is where the body
-//!   stands; `on` is the anchor's top, the highest of its boxes the thing fits on, or a window's sill; `facing` turns
-//!   the thing where it rests. E2's refusals stand (`spot.no-front` for in front of or behind a thing with none).
+//!   stands; `on` is the anchor's top, the highest of its boxes the thing fits on, or a window's sill, where the thing
+//!   rests on what is under its own footprint (`borne`, #8503); `facing` turns the thing where it rests. E2's refusals stand (`spot.no-front` for in front of or behind a thing with none).
 //! - **The engine's choice, recorded.** From the spot the words give, the nearest place that fits is taken
 //!   ([`Chosen`]: its ring and place, as N9's tables number them): on the ground, rings [`PITCH`] apart out to
 //!   [`RINGS`], a place whose middle a body could stand on (N3's ground, never in a doorway or on a stair:
@@ -59,7 +59,7 @@ use replica::time::Micros;
 use replica::tree::{Handle, Rules, Tree};
 use replica::world_model::{Audience, show};
 
-use crate::activity::carry::yaw_toward;
+use crate::activity::carry::{Quad, overlap, yaw_toward};
 use crate::edit::safety::{self, Who};
 use crate::ground::cut_round;
 use crate::ground::scene::{F_OUTLINE, F_SOLIDS, Terrain, Xform, xform_to};
@@ -243,7 +243,16 @@ pub fn rest_on(tree: &Tree, node: Id, p: Vec3) -> Option<i64> {
         })
         .map(|(_, _, ys)| ys)
         .collect();
-    let mut y = p.y;
+    let y = out_of(&over, p.y);
+    (y > p.y).then_some(y)
+}
+
+/// The height `y` raised out of each of the height spans `over` (`[y0, y1]`, µm) that holds it, to that span's top,
+/// again while it stands in another (boxes stacked): `y` itself when it stands in none. A span wholly above it is
+/// left alone. A creator's place ([`rest_on`]) and a Soul's set-down on a top ([`borne`]) both read the boxes under
+/// a thing's middle by it, so the two rest a thing at one level.
+fn out_of(over: &[[i64; 2]], y: i64) -> i64 {
+    let mut y = y;
     for _ in 0..over.len() {
         let Some(top) = over
             .iter()
@@ -255,7 +264,49 @@ pub fn rest_on(tree: &Tree, node: Id, p: Vec3) -> Option<i64> {
         };
         y = top;
     }
-    (y > p.y).then_some(y)
+    y
+}
+
+/// Whether the plan point `p` lies in or on the ring `r`, whichever way the ring is wound.
+fn holds(r: &Quad, p: [i64; 2]) -> bool {
+    let side = |i: usize| {
+        let (a, b) = (r[i], r[(i + 1) % 4]);
+        i128::from(b[0] - a[0]) * i128::from(p[1] - a[1])
+            - i128::from(b[1] - a[1]) * i128::from(p[0] - a[0])
+    };
+    (0..4).all(|i| side(i) >= 0) || (0..4).all(|i| side(i) <= 0)
+}
+
+/// Where a thing `h` tall comes to rest among the boxes `own` of what it is set on (the root's frame, µm), tried on
+/// one of its tops at the level `y`, its footprint `foot` about `middle` (#8503). What bears a thing is what lies
+/// under its own footprint, as a carried load's set-down reads it (`crate::activity::carry::rest_top`, #8569), never
+/// the one top it was tried on:
+///
+/// - the boxes under its middle bear it up: from `y` it is raised out of each that holds its height, to the top of
+///   the highest stacked there ([`out_of`], as a creator's place is, [`rest_on`]). A footprint over two levels so
+///   rests on the higher one where that one is under its middle;
+/// - it rests in no box: `None` (the place is not taken) where any box under any part of its footprint still meets
+///   its height span there by more than [`safety::TOUCH`], the measure the overlap rule refuses a thing through
+///   another by (`edit.overlaps-thing`). So a higher box beside its middle (a footprint over two levels the higher
+///   of which does not hold its middle, which would tip it; a box standing on the top) is never rested in, and a
+///   layer no thicker than a touch under one edge is lain on.
+///
+/// A box wholly above it (a shelf board over a desk) is left alone.
+fn borne(own: &[solid::Solid], foot: &Quad, middle: [i64; 2], y: i64, h: i64) -> Option<i64> {
+    let under: Vec<&solid::Solid> = own
+        .iter()
+        .filter(|s| s.y1 > s.y0 && overlap(foot, &s.ring))
+        .collect();
+    let stacked: Vec<[i64; 2]> = under
+        .iter()
+        .filter(|s| holds(&s.ring, middle))
+        .map(|s| [s.y0, s.y1])
+        .collect();
+    let level = out_of(&stacked, y);
+    under
+        .iter()
+        .all(|s| (level + h).min(s.y1) - level.max(s.y0) <= safety::TOUCH)
+        .then_some(level)
 }
 
 fn then(a: &Xform, b: &Xform) -> R<Xform> {
@@ -760,7 +811,9 @@ pub(crate) fn keeps_clear(lo: [i64; 2], hi: [i64; 2], b: Vec3, size: Size) -> bo
     !cut_round(&ring, [b.x, b.z], size.radius_mm())
 }
 
-/// The nearest place on the anchor's top (its highest box the thing fits on, or a window's sill) that fits.
+/// The nearest place on the anchor's top (its highest box the thing fits on, or a window's sill) that fits. On a
+/// level anchor the thing rests on what is under its own footprint there ([`borne`], #8503): raised onto a higher box
+/// of the anchor under its middle, and never taking a place where it would rest in one of the anchor's boxes.
 fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chosen> {
     let tree = w.tree;
     let anchor = a.anchor.ok_or_else(|| Refusal {
@@ -830,6 +883,13 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
     }
     let all = feet(w, &BTreeSet::from([thing]), &own)?;
     let spots = rings(SURFACE_PITCH, 40)?;
+    // The anchor's own boxes where it stands, which a thing on one of its tops may lie over or beside (#8503). A
+    // turned anchor's are envelopes of sloping boxes, read as before; so is one whose rows cannot be read.
+    let own_boxes = if selected {
+        Vec::new()
+    } else {
+        solid::now(n.fields(), ax.pos, ax.rot).unwrap_or_default()
+    };
     for (bx, half, top, support) in tops {
         let x = if selected { bx } else { then(&ax, &bx)? };
         let y = x.pos.y + top;
@@ -862,10 +922,6 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
             continue;
         }
         let half_root = turned(o.clear, q)?;
-        let near: Vec<&Foot> = all
-            .iter()
-            .filter(|f| f.y1 > y + 1_000 && f.y0 < y + h)
-            .collect();
         for &(ring, k, off) in &spots {
             if chosen.is_none() && (off[0].abs() + tu > half[0] || off[1].abs() + tv > half[1]) {
                 continue;
@@ -926,7 +982,38 @@ fn on_top(w: &mut World, a: &Ask, thing: Id, o: &Outlines, now: Quat) -> R<Chose
                     continue;
                 }
             }
-            if near.iter().any(|f| f.meets(lo, hi)) {
+            // What bears it there: the anchor's boxes under its own footprint (#8503).
+            let mut rest = y;
+            if !own_boxes.is_empty() {
+                let foot: Quad = if chosen.is_some() {
+                    [
+                        [lo[0], lo[1]],
+                        [hi[0], lo[1]],
+                        [hi[0], hi[1]],
+                        [lo[0], hi[1]],
+                    ]
+                } else {
+                    let mut ring = [[0; 2]; 4];
+                    for (c, (u, v)) in ring.iter_mut().zip([(-1, -1), (1, -1), (1, 1), (-1, 1)]) {
+                        let d = q
+                            .rotate(Vec3::new(u * o.clear[0] * 1000, 0, v * o.clear[1] * 1000))
+                            .map_err(err)?;
+                        *c = [p.x + d.x, p.z + d.z];
+                    }
+                    ring
+                };
+                let middle = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2];
+                let Some(level) = borne(&own_boxes, &foot, middle, y, h) else {
+                    continue;
+                };
+                rest = level;
+            }
+            p.y += rest - y;
+            // What already rests there, at the level it comes to rest at.
+            if all
+                .iter()
+                .any(|f| f.y1 > rest + 1_000 && f.y0 < rest + h && f.meets(lo, hi))
+            {
                 continue;
             }
             let parent = admitting(w, anchor)?;
