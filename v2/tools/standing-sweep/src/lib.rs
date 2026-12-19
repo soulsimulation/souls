@@ -27,8 +27,7 @@ use replica::ids::{Id, Scope};
 use replica::kinds::sizes::{Build, Size};
 use replica::rules::json::{self, Value as Json};
 use sim::controller::Stance;
-use replica::pose::Vec3;
-use sim::slots::PlaceAt;
+use sim::mover::{Floors, Surface};
 
 /// The classes judged, smallest first.
 pub const CLASSES: [Size; 5] = Size::ALL;
@@ -96,10 +95,6 @@ pub struct Row {
     pub most: u32,
     /// By class, in [`CLASSES`]' order.
     pub classes: Vec<Verdict>,
-    /// By class: whether the point a walk to take one of its places aims at ([`sim::slots::PlaceAt::walk_end_of`],
-    /// standing) is ground on the class's walk map, so a walk there is not refused `destination-gone` for want of one
-    /// (`sim::walk::town::View::on_map`).
-    pub end_on_map: Vec<bool>,
     /// The slot's point on its floor, mm in the floor's frame (the world's on open ground, else its room's).
     pub at: [i64; 3],
 }
@@ -162,13 +157,8 @@ impl Report {
         t += "\n  },\n  \"noneTake\": [";
         let row = |r: &Row| {
             let c: Vec<String> = r.classes.iter().map(|v| q(&v.word())).collect();
-            let ends: Vec<&str> = r
-                .end_on_map
-                .iter()
-                .map(|&b| if b { "true" } else { "false" })
-                .collect();
             format!(
-                "[{}, {}, {}, {}, {}, [{}], [{}, {}, {}], [{}]]",
+                "[{}, {}, {}, {}, {}, [{}], [{}, {}, {}]]",
                 q(&r.place),
                 q(&r.thing),
                 q(&r.kind),
@@ -177,8 +167,7 @@ impl Report {
                 c.join(", "),
                 r.at[0],
                 r.at[1],
-                r.at[2],
-                ends.join(", ")
+                r.at[2]
             )
         };
         let list = |rows: Vec<&Row>| {
@@ -381,12 +370,57 @@ pub fn sweep(name: &str, text: &str, kinds: Vec<(String, Json)>) -> Result<Repor
     sweep_with(name, text, kinds, &[])
 }
 
+/// [`sweep`] with the classes `hidden` judged on no floor at all (#8644): the world's own rule asked where nothing of
+/// theirs is to stand on, as for a class with no surface of a place's floor. The sweep's missing-floor control: every
+/// place it judges must be unusable for those classes, never a pass.
+pub fn sweep_without_floors(
+    name: &str,
+    text: &str,
+    kinds: Vec<(String, Json)>,
+    hidden: &[Size],
+) -> Result<Report, String> {
+    sweep_on(name, text, kinds, &[], hidden)
+}
+
+/// The world's floors as a class's body stands on them, with every surface of the classes `hidden` taken away.
+struct Hidden<'t> {
+    town: &'t sim::walk::town::Town,
+    hidden: &'t [Size],
+    none: BTreeMap<Id, Surface>,
+}
+
+impl Floors for Hidden<'_> {
+    fn for_build(&self, build: Build) -> Option<&BTreeMap<Id, Surface>> {
+        if self.hidden.contains(&build.size) {
+            Some(&self.none)
+        } else {
+            self.town.surfaces_for(build.size)
+        }
+    }
+    fn wet(&self, node: Id, at: replica::pose::Vec3) -> bool {
+        Floors::wet(self.town, node, at)
+    }
+    fn sealed(&self, node: Id, at: replica::pose::Vec3, build: Build) -> bool {
+        Floors::sealed(self.town, node, at, build)
+    }
+}
+
 /// [`sweep`], with the seats and beds of the roots named `seats_in` (each one's rise per class, [`Report::seats`]).
 pub fn sweep_with(
     name: &str,
     text: &str,
+    kinds: Vec<(String, Json)>,
+    seats_in: &[String],
+) -> Result<Report, String> {
+    sweep_on(name, text, kinds, seats_in, &[])
+}
+
+fn sweep_on(
+    name: &str,
+    text: &str,
     mut kinds: Vec<(String, Json)>,
     seats_in: &[String],
+    hidden: &[Size],
 ) -> Result<Report, String> {
     let err = |e: &dyn std::fmt::Debug| format!("{name}: {e:?}");
     let placed = stand_placed(text, &kinds).map_err(|e| err(&e))?;
@@ -481,67 +515,15 @@ pub fn sweep_with(
         slots.set_grips(thing, slot, grips);
     }
 
-    // What the world publishes of each place for each class (the walk to it and the rise out), and whether each place's
-    // standing walk end is ground on each class's walk map.
+    // What the world publishes of each place for each class: whether a walk of it ends within reach of a place that
+    // lets it out (`worldd::place_classes`, the fact a client reads before it walks).
     let place_classes = worldd::place_classes::PlaceClasses::of(&mut town, &kinds, &places);
-    let mut end_on_map: BTreeMap<(Id, u64), Vec<bool>> = BTreeMap::new();
-    for size in CLASSES {
-        let view = town.view_for_size(size).map_err(|e| err(&e))?;
-        for p in &places {
-            let on = (0..p.most()).any(|k| {
-                p.walk_end_of(k, Stance::Stand)
-                    .is_ok_and(|end| view.on_map(p.floor, end))
-            });
-            end_on_map
-                .entry((p.thing, p.place.slot))
-                .or_default()
-                .push(on);
-        }
-    }
 
-    // PROBE (#8644, temporary): every judged fact of the places whose thing's name holds SWEEP_PROBE.
-    if let Ok(probe) = std::env::var("SWEEP_PROBE") {
-        for size in CLASSES {
-            let build = Build { size, ..Build::STANDARD };
-            let floor_of = |p: &PlaceAt| town.surfaces_for(size).is_some_and(|f| f.contains_key(&p.floor));
-            let floors: Vec<bool> = places.iter().map(floor_of).collect();
-            let view = town.view_for_size(size).map_err(|e| err(&e))?;
-            for (p, has_floor) in places.iter().zip(floors) {
-                let Some((thing, place)) = named.get(&p.thing) else { continue };
-                let Some((kind, ..)) = declared.get(&(p.thing, p.place.slot)) else { continue };
-                if !probe.split(',').any(|q| thing.contains(q) || kind.contains(q)) {
-                    continue;
-                }
-                let mm = |v: Vec3| [v.x / 1000, v.y / 1000, v.z / 1000];
-                let stand = p.stand().ok();
-                let end = p.walk_end_of(0, Stance::Stand).ok();
-                let more = size.reach_more_mm() * 1000;
-                let tries: Vec<String> = [("sit", 300_000 + more), ("any", replica::moves::REACH_MOST + 600_000 + more)]
-                    .iter()
-                    .map(|(n, reach)| {
-                        let r = end.map(|e| view.walk_end(p.floor, e, *reach, None, None, None, None));
-                        match r {
-                            Some(Ok((f, to))) => format!("{n}:{}mm->{:?} on {f:?} onMap={}", reach / 1000, mm(to), view.on_map(f, to)),
-                            Some(Err(e)) => format!("{n}:{}mm->ERR {e}", reach / 1000),
-                            None => format!("{n}: no end"),
-                        }
-                    })
-                    .collect();
-                eprintln!(
-                    "PROBE {} | {} | {kind} | {} slot {} | {} | floor {:?} hasFloor={} | point {:?} stand {:?} end {:?} endOnMap={} standOnMap={} cannot={} sealed={} | {}",
-                    place, thing, p.place.slot, p.most(), size.name(), p.floor, has_floor,
-                    mm(p.point), stand.map(mm), end.map(mm),
-                    end.is_some_and(|e| view.on_map(p.floor, e)),
-                    stand.is_some_and(|e| view.on_map(p.floor, e)),
-                    place_classes.cannot(p.thing, p.place.slot, size),
-                    end.is_some_and(|e| view.sealed(p.floor, e)),
-                    tries.join(" ; ")
-                );
-                let _ = build;
-            }
-        }
-    }
-
+    let floors = Hidden {
+        town: &town,
+        hidden,
+        none: BTreeMap::new(),
+    };
     let body = Id::new(Scope([0x8b; 16]), 1).ok_or_else(|| format!("{name}: a body id"))?;
     let mut r = Report {
         name: name.to_owned(),
@@ -568,7 +550,7 @@ pub fn sweep_with(
             let mut floor = true;
             for spot in 0..p.most() {
                 match slots
-                    .lets_out(&town, p, spot, Stance::Stand, body, build)
+                    .lets_out(&floors, p, spot, Stance::Stand, body, build)
                     .map_err(|e| err(&e))?
                 {
                     None => floor = false,
@@ -577,9 +559,6 @@ pub fn sweep_with(
                 }
             }
             let walks = !place_classes.cannot(p.thing, p.place.slot, size);
-            if std::env::var("SWEEP_PROBE").is_ok_and(|q| q.split(',').any(|q| thing.contains(q) || kind.contains(q))) {
-                eprintln!("PROBE-RISE {place} | {thing} | {kind} | {} | floor={floor} out={out}/{} walks={walks}", size.name(), p.most());
-            }
             classes.push(Verdict::of(floor, out, p.most(), walks));
         }
         r.rows.push(Row {
@@ -590,9 +569,6 @@ pub fn sweep_with(
             n: p.place.slot,
             most: p.most(),
             classes,
-            end_on_map: end_on_map
-                .remove(&(p.thing, p.place.slot))
-                .unwrap_or_default(),
             at: [p.point.x / 1000, p.point.y / 1000, p.point.z / 1000],
         });
     }
@@ -625,7 +601,7 @@ pub fn sweep_with(
             };
             by.push(
                 slots
-                    .lets_out(&town, p, 0, stance, body, build)
+                    .lets_out(&floors, p, 0, stance, body, build)
                     .map_err(|e| err(&e))?,
             );
         }
