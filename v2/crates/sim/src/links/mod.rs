@@ -20,7 +20,10 @@
 //! - **What a link that cannot be crossed is.** A doorway with no width left for the centre (N3's four hall back
 //!   doors blocked by content) is `link-too-narrow`. A doorway whose far side has no ground at its height (an upper
 //!   storey's door marked "outside") joins nothing walkable: it is not crossable (`link-end-off-ground`), never a
-//!   drop. A link is never a way to fall, so a door never strands a body on the far side of nothing.
+//!   drop. A link is never a way to fall, so a door never strands a body on the far side of nothing. A stair, ramp,
+//!   ladder or step whose ends both stand clear but on whose line a whole body meets something the building holds
+//!   (a partition across it, a table, a post beside it, a soffit over it) is `link-no-room` (#8412,
+//!   [`Building::read_sized`], [`swept`]): two clear ends do not make a crossing.
 //! - **Two bodies at one door.** State is read a tick late (T1), so two bodies may both ask to open a shut door in
 //!   one tick. The door's own writer takes the asks of a tick together and writes one opening ([`Doors`]).
 //!

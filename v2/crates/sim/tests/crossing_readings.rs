@@ -113,6 +113,38 @@ fn the_reading_with_room_offers_no_flight_the_reading_by_ends_refuses() {
     assert_eq!(refused_by_ends, 2, "the control: two cases the ends alone refuse");
 }
 
+#[test]
+fn each_size_of_body_is_checked_by_its_own_reach() {
+    // A post beside the flight's middle, its near face 392 mm from the line, then one 300 mm from it. Both ends stand
+    // clear for every size, so the ends alone offer the flight to each; with room, each size is measured by its own
+    // radius and clearance (small 260 mm, standard 340, medium 450).
+    for (solids, radius, refused) in [
+        ("[1000, 442, 50, 50, 0, 1000, 3500]", 200, false),
+        ("[1000, 442, 50, 50, 0, 1000, 3500]", 280, false),
+        ("[1000, 442, 50, 50, 0, 1000, 3500]", 390, true),
+        ("[1000, 350, 50, 50, 0, 1000, 3500]", 200, false),
+        ("[1000, 350, 50, 50, 0, 1000, 3500]", 280, true),
+        ("[1000, 350, 50, 50, 0, 1000, 3500]", 390, true),
+    ] {
+        let im = pair(solids);
+        let thing = im.nodes["e_pair"];
+        let flight = |b: Building| {
+            b.links
+                .into_iter()
+                .find(|l| l.kind == Kind::Stairs)
+                .expect("the flight")
+        };
+        let ends = flight(Building::read_by_ends(&im.tree, thing, None, radius).unwrap());
+        let room = flight(Building::read_with_room(&im.tree, thing, None, radius).unwrap());
+        assert_eq!(ends.blocked, None, "{solids}, {radius} mm: both ends clear");
+        assert_eq!(
+            room.blocked,
+            refused.then_some("link-no-room"),
+            "{solids}, a body of radius {radius} mm"
+        );
+    }
+}
+
 // --- The exact test against a sampled one, by separate arithmetic. ---
 
 /// A small generator of whole numbers (xorshift), seeded: the same cases every run.
@@ -382,8 +414,8 @@ fn the_exact_test_passes_nothing_a_sampled_test_refuses_at_length() {
     });
     let mut total = [0; 3];
     for c in parts {
-        for k in 0..3 {
-            total[k] += c[k];
+        for (sum, part) in total.iter_mut().zip(c) {
+            *sum += part;
         }
     }
     println!(

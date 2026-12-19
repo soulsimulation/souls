@@ -270,6 +270,11 @@ fn chiba_crossings_against_chibas_solids() {
                         break;
                     }
                 };
+                assert!(
+                    !sim::links::WHOLE_BODY,
+                    "{name} {dir}: with the check on, no walk between the lower level and {goal_name} is planned \
+                     through what stands in every approach"
+                );
                 let crossed: Vec<String> = legs
                     .iter()
                     .filter_map(|l| l.link)
@@ -313,6 +318,24 @@ fn chiba_crossings_against_chibas_solids() {
                 if refused.is_some() || arrived.is_none() {
                     break;
                 }
+            }
+        }
+    }
+    // The way back is the same link: with the check on, a body standing on the first upper level, or on the top one,
+    // is given no walk down to the lower level either. It stays where it stands, on its level's own ground.
+    if sim::links::WHOLE_BODY {
+        for (name, node) in [("the first upper level", f1), ("the top level", top)] {
+            let from = nearest(&map, node, 8_400, 300);
+            let to = nearest(&map, f0, 10_800, 225);
+            who += 1;
+            let on = stand(&t, id(who), node, um(from));
+            let mut c = Runner::new(TICK);
+            match walk(&mut c, &mut t, on, SPEED, f0, um(to)) {
+                Ok(_) => panic!("a walk down from {name} is planned through an approach with no room"),
+                Err(e) => println!(
+                    "down from {name} {from:?} to the lower level {to:?}: refused {}: {}",
+                    e.name, e.detail
+                ),
             }
         }
     }
