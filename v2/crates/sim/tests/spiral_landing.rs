@@ -172,8 +172,8 @@ fn faults(text: &str, drawn: &str, places: &[(&str, &str, i64, i64)], sizes: &[S
             if least < room - 2_000.0 {
                 out.insert(format!("{what}, {size:?}: ground nearer a floor's edge than the body's room"));
             }
-            // The place nearest `to` on the floor's ground, on a 25 mm lattice.
-            let nearest = |t: &Town, f: Id, to: Vec3| -> Vec3 {
+            // The place nearest `to` on the floor's ground for `size`, on a 25 mm lattice.
+            let nearest = |t: &Town, size: Size, f: Id, to: Vec3| -> Vec3 {
                 let ground = &t.surfaces_for(size).unwrap()[&f];
                 (-100..=100i64)
                     .flat_map(|i| (-100..=100i64).map(move |j| Vec3::new(i * 25_000, 0, j * 25_000)))
@@ -181,23 +181,42 @@ fn faults(text: &str, drawn: &str, places: &[(&str, &str, i64, i64)], sizes: &[S
                     .min_by_key(|p| dist(*p, to))
                     .unwrap_or_else(|| panic!("{what}: a standing point for {size:?}"))
             };
-            let build = Build { size, ..Build::STANDARD };
-            let (low, high) = (nearest(&t, f0, Vec3::ZERO), nearest(&t, top, Vec3::ZERO));
-            let by_the_opening = nearest(&t, f1, opening);
             let mut r = Runner::new(TICK);
             let mut ladder = Ladder::new();
-            let mut put = |t: &mut Town, r: &mut Runner, f: Id, at: Vec3| {
+            let mut put = |t: &mut Town, size: Size, f: Id, at: Vec3| {
                 who += 1;
+                let build = Build { size, ..Build::STANDARD };
                 let body = t.surfaces_for(size).unwrap()[&f]
                     .place_built(id(who), frame(f), at, Quat::IDENTITY, build)
                     .unwrap_or_else(|e| panic!("{what} {size:?}: {}: {}", e.name, e.detail));
                 t.set_class(body.id, size);
-                r.controller.add_built(humanoid(), body, build).unwrap();
-                body
+                (body, build)
             };
-            let up = put(&mut t, &mut r, f0, low);
-            let down = put(&mut t, &mut r, top, high);
-            let still = put(&mut t, &mut r, f1, by_the_opening);
+            // A body too wide for the flights is refused them by name. It can still stand on the landing, where a god may
+            // put it: two standard bodies then pass it.
+            let (low, high) = (nearest(&t, size, f0, Vec3::ZERO), nearest(&t, size, top, Vec3::ZERO));
+            let (asks, _) = put(&mut t, size, f0, low);
+            let walkers = match t.plan_with_metrics(&asks, top, high) {
+                Ok(_) => size,
+                Err(e) => {
+                    assert!(
+                        size > Size::Standard && e.detail.contains("link-too-narrow"),
+                        "{what} {size:?}: no way: {}: {}",
+                        e.name,
+                        e.detail
+                    );
+                    println!("{what}, {size:?}: {}", e.detail);
+                    Size::Standard
+                }
+            };
+            let (low, high) = (nearest(&t, walkers, f0, Vec3::ZERO), nearest(&t, walkers, top, Vec3::ZERO));
+            let by_the_opening = nearest(&t, size, f1, opening);
+            let [up, down, still] = [(walkers, f0, low), (walkers, top, high), (size, f1, by_the_opening)]
+                .map(|(size, f, at)| {
+                    let (body, build) = put(&mut t, size, f, at);
+                    r.controller.add_built(humanoid(), body, build).unwrap();
+                    body
+                });
             for (body, f, goal) in [(up, top, high), (down, f0, low)] {
                 let legs = walk(&mut r, &mut t, body, SPEED, f, goal)
                     .unwrap_or_else(|e| panic!("{what} {size:?}: no way: {}: {}", e.name, e.detail));
@@ -210,7 +229,7 @@ fn faults(text: &str, drawn: &str, places: &[(&str, &str, i64, i64)], sizes: &[S
                     .step(&mut r, &mut t)
                     .unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail));
                 ticks += 1;
-                for body in [up.id, down.id, still.id] {
+                for (body, size) in [(up.id, walkers), (down.id, walkers), (still.id, size)] {
                     let pose = r.controller.body(body).unwrap().pose;
                     let (f, p) = (pose.frame.node, pose.position);
                     if r.controller.carrying(body).is_some() {
@@ -223,7 +242,7 @@ fn faults(text: &str, drawn: &str, places: &[(&str, &str, i64, i64)], sizes: &[S
                         }
                     } else if f != f0 {
                         match held(&outlines[&f], p) {
-                            Some(off) => closest = closest.min(off),
+                            Some(off) => closest = closest.min(off - (size.radius_mm() + MARGIN) as f64 * 1000.0),
                             None => {
                                 out.insert(format!("{what}, {size:?}: a body stands off the floor"));
                             }
@@ -234,14 +253,14 @@ fn faults(text: &str, drawn: &str, places: &[(&str, &str, i64, i64)], sizes: &[S
                 moved = moved.max(dist(at(still.id), still.pose.position));
                 met = met.min(dist(at(up.id), at(down.id)));
             }
-            if closest < room - 2_000.0 {
+            if closest < -2_000.0 {
                 out.insert(format!("{what}, {size:?}: a body over the edge"));
             }
             let aside = (ladder.log.iter())
                 .filter(|l| l.who == still.id && matches!(l.rung, Rung::StepAside { .. }))
                 .count();
             println!(
-                "{what}, {size:?}: up and down in {} s, {on_stair} body ticks on the flights; the two came within {} mm of each other; the one by the opening moved up to {} mm ({aside} steps aside); no centre nearer a floor's edge than {:.0} mm (its ground ends {:.0} mm inside, its radius is {} mm)",
+                "{what}, {size:?}: two {walkers:?} bodies up and down in {} s, {on_stair} body ticks on the flights; they came within {} mm of each other; the {size:?} one by the opening moved up to {} mm ({aside} steps aside); off the flights every body kept its radius and clearance from a floor's edge, with {:.0} mm to spare at the least (the ground for {size:?} ends {:.0} mm inside, its radius is {} mm)",
                 ticks * TICK / 1_000_000,
                 met / 1000,
                 moved / 1000,
