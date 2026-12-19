@@ -5,6 +5,8 @@ export const STREAM_NOTICE = "This world's stream is not available right now.";
 export const STREAM_RELOADING = 'A new version of this world is out: reloading.';
 /** #4684: the reader is behind and playing the parts it missed; it says so as it goes, so the stream is alive. */
 export const STREAM_CATCHING = 'Catching up with this world.';
+/** #8808: the reader cannot play a part of the stream and waits for its next start (at most a few minutes). */
+export const STREAM_OUT_OF_STEP = 'This page is out of step with the world and waits to rejoin it.';
 /** How long without a part (or a catch-up's word) after the last one before the notice shows. */
 export const STREAM_SILENCE_MS = 15_000;
 /** 25 Nov: how long the first load may take, from the start to the first sign of life, before the notice shows. A slow
@@ -28,6 +30,8 @@ export type StreamHealth = {
   startedAt: number; lastPartAt: number | null; now: number;
   /** #4684: the reader is catching up (no part since its latest word). */
   catching?: boolean;
+  /** #8808: the reader takes a fresh copy, or waits for the stream's next start (no part since it said so). */
+  outOfStep?: 'anew' | 'waits';
 };
 
 /** When the stream last showed life, as the page reads the bridge's view (use-v2-souls.ts): a new part, a later world
@@ -51,6 +55,9 @@ export class StreamLife {
 export function streamNotice(h: StreamHealth): string | null {
   if (h.reloading) return STREAM_RELOADING;
   if (h.failed) return STREAM_NOTICE;
+  if (h.outOfStep === 'waits') return STREAM_OUT_OF_STEP;
+  // a fresh copy is on its way within seconds: the error that called for it is no sign that the stream is gone
+  if (h.outOfStep === 'anew' && h.lastPartAt !== null && h.now - h.lastPartAt < STREAM_SILENCE_MS) return STREAM_CATCHING;
   const livedSince = h.errorAt != null && h.lastPartAt != null && h.lastPartAt > h.errorAt;
   if (h.error && h.parts <= (h.errorAtParts ?? h.parts) && !livedSince) return STREAM_NOTICE;
   if (h.lastPartAt === null ? h.now - h.startedAt >= STREAM_FIRST_MS : h.now - h.lastPartAt >= STREAM_SILENCE_MS) return STREAM_NOTICE;

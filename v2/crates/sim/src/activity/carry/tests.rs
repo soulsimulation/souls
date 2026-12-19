@@ -839,6 +839,61 @@ fn retake_carry() -> Carry {
     )
 }
 
+/// A board at rest on the test world's open ground, 60 m off its things, and a carry on that world open to lift it:
+/// the world, the carry, where the board lies and an id for the lift's transfer.
+fn to_lift() -> (Tree, Carry, (Vec3, Quat), Id) {
+    let w = testworld::generate(1, 40).expect("a world");
+    let mut mint = Minter::new(Scope([0x84; 16]));
+    let soul = mint.mint().expect("an id");
+    let (mut tree, rules, ground, root) = with_carry(&w.text, &[soul]);
+    let header = header(root);
+    let board = mint.mint().expect("an id");
+    let lay = (Vec3::new(-60_000_000, 0, 60_000_000), Quat::IDENTITY);
+    let e = Effect {
+        envelope: Envelope {
+            sequence: tree.next(),
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: ground,
+        },
+        body: EffectBody::Changes(vec![ChangeRec {
+            change: Change::Create {
+                node: board,
+                kind: n(BOARD),
+                pose: Pose {
+                    frame: Frame {
+                        node: ground,
+                        slot: None,
+                    },
+                    position: lay.0,
+                    orientation: lay.1,
+                    support: Support::Surface {
+                        surface: ground,
+                        height: 0,
+                    },
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    tree.commit(&header, &part(&header, &[e]), &rules)
+        .expect("the board");
+    let kinds = vec![carry_kind()];
+    let mut acts = Activities::new(header.clone(), rules.clone(), tree.next(), kinds);
+    let a = ask(&mut mint, soul, 0);
+    let activity = acts
+        .propose(&mut tree, &mut mint, a, &n(ACTIVITY), ground)
+        .expect("proposed");
+    let carry = Carry::new(activity, board, ground, Audience::Everyone, header, rules);
+    (tree, carry, lay, mint.mint().expect("an id"))
+}
+
 mod from_entry {
     use replica::rules::json::parse;
 
@@ -1080,6 +1135,32 @@ mod from_entry {
             Ok(()),
             "beside it"
         );
+        // A box is judged by its heights, never excused by its outline: an identical thing lying exactly on the load
+        // (and a shelf of its very outline above it) stops it, though a box of that outline stands where it lies.
+        let (own, rest) = super::super::outline_at(&load, from, 0).unwrap();
+        let tall = rest[1] - rest[0];
+        assert!(top > rest[1] + 100_000);
+        for over in [
+            [rest[1], rest[1] + tall],
+            [rest[1] + 100_000, rest[1] + 150_000],
+        ] {
+            let both = Fixed::with_heights(vec![own, own], vec![rest, over]);
+            let r = rise_way(&both, &load, from, up, 0).expect_err("a thing of its own outline");
+            assert_eq!(r.name, "carry-load-blocked", "{over:?}");
+            // Its next step is one this crew can take: such a kind is always measured to its side holds.
+            assert!(
+                r.detail.ends_with("next: clear what is over it"),
+                "{}",
+                r.detail
+            );
+        }
+        assert_eq!(
+            rise(own, rest),
+            Ok(()),
+            "what stands only at its own heights"
+        );
+        // A box it stands in that reaches above its top at rest is in its way too.
+        assert_eq!(rise(over, [0, 800_000]), Err("carry-load-blocked"));
         // Read from its carriers' floor: the same box 3 m up, a floor 3 m up.
         let lift = |v: (Vec3, Quat)| (Vec3::new(v.0.x, v.0.y + 3 * M, v.0.z), v.1);
         let upstairs = Fixed::with_heights(vec![over], vec![[760_000, 800_000]]);
@@ -1089,23 +1170,37 @@ mod from_entry {
         );
     }
 
-    /// #8446 rule 2: a node held turned off its carriers' line is a side-held load's; a take's node, held off its
-    /// carriers' middle but turned as their line is, is not.
+    /// #8446 rule 2: a load lifted by its side holds is held across its carriers' line because the lift chose so, not
+    /// by the angle it is held at: a take 45 degrees off that line is not, and a side lift along it is. The choice is
+    /// in a set-down's planning copy too, and a later lift or take of the same carry makes it again.
     #[test]
     fn a_node_held_across_its_carriers_line_is_known_from_a_takes() {
         use super::super::Carry;
         use replica::pose::{Quat, Vec3};
         let mut carry = super::retake_carry();
+        assert!(!carry.held_across());
         let hands = Carry::pose_at(Vec3::new(M, 0, M), Vec3::new(-M, 0, -M), 1_050_000).unwrap();
         let lying = (Vec3::new(100_000, 0, 0), Quat::IDENTITY);
         let rest = (carry.ground, lying.0, lying.1);
         carry.take_up(0, lying, hands, 2 * M, rest, false).unwrap();
-        assert!(carry.held_across(), "45 degrees off their line");
-        let along = (Vec3::new(100_000, 0, 0), hands.1);
-        carry.take_up(0, along, hands, 2 * M, rest, false).unwrap();
-        assert!(carry.held.is_some() && !carry.held_across());
-        carry.take_up(0, along, hands, 2 * M, rest, true).unwrap();
-        assert!(!carry.held_across());
+        assert!(
+            carry.held.is_some() && !carry.held_across(),
+            "a take 45 degrees off their line"
+        );
+        // The same board, lying along x, lifted by carriers 45 degrees off it and by carriers in line with it.
+        for (dz, kept) in [(M, true), (0, true), (M, false)] {
+            let (mut tree, mut carry, lay, transfer) = super::to_lift();
+            let at = lay.0;
+            let front = Vec3::new(at.x + M, at.y, at.z + dz);
+            let back = Vec3::new(at.x - M, at.y, at.z - dz);
+            carry
+                .lift_as(&mut tree, 0, front, back, lay, transfer, kept)
+                .unwrap();
+            assert_eq!(carry.held_across(), kept, "carriers {dz} um aside");
+            assert_eq!(carry.planning_copy().held_across(), kept);
+            carry.take_up(0, lying, hands, 2 * M, rest, false).unwrap();
+            assert!(!carry.held_across(), "taken again");
+        }
     }
 
     /// E202 (#5424): every load in `content/kinds` has its end grips at most 0.36 m in from its ends, so an end carrier

@@ -347,7 +347,7 @@ impl Engine {
                 "carry-turn-unproven",
                 format!(
                     "{} holds its load by its side holds, across the line between its carriers; next: walk it \
-                     where it goes as it is held, or set it down and lift it by its ends",
+                     where it goes as it is held, or set it down",
                     show(activity)
                 ),
             ));
