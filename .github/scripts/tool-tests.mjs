@@ -12,6 +12,7 @@ import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { legTestFiles, webTestFiles } from './test-legs.mjs';
 import { BROWSER, MEDIA, playtestSet } from './playtest-tests.mjs';
+import { BY_HAND, GOING } from './tests-not-run.mjs';
 
 /** The folders whose test files, at any depth, the soul-tools job runs. A change to one picks the job (ci-scope.mjs). */
 export const TOOL_DIRS = ['scripts', 'tools/bench', 'tools/camera-reel', 'tools/cdn', 'tools/coordinator', 'tools/docs', 'tools/launch-video', 'tools/lib',
@@ -24,16 +25,14 @@ const BUILT = /^tools\/test-harness\/bundle-budget\//;
 /** Too slow for a pull request: the packages job runs them, daily. */
 export const SLOW = ['tools/test-harness/release-gate.test.mjs',
   'mars/viewer/app/engine-view/humans-gesture-ground.test.ts', 'mars/viewer/app/engine-view/humans-gesture-jump.test.ts'];
-/** Deleted by the next change of #8840, with the code they test; then this goes too. */
-const GOING = /^(?:packages\/engine-native|tools\/(?:art|context-views|core|edge-skill|meaning|mars-rotation|parity|release-diagnostics|rename|template-upgrade)|worlds\/patches\/mars-chiba-seating-20261029)\/|^tools\/mars-fidelity\/patch\.test/;
 
 export const toolTests = tracked => tracked.filter(f => /\.test\.mjs$/.test(f) && (TOOL_FILES.includes(f) || TOOL_DIRS.some(d => f.startsWith(`${d}/`)))
-  && !BUILT.test(f) && !GOING.test(f) && ![...SLOW, ...MEDIA, ...BROWSER].includes(f));
+  && !BUILT.test(f) && !GOING.includes(f) && ![...SLOW, ...MEDIA, ...BROWSER].includes(f));
 /** They import the page's modules as the browser build reads them: `node --import=./tools/test-harness/web-loader.mjs`. */
 export const rendererTests = tracked => tracked.filter(f => /^mars\/viewer\/(?:app|cinematography|lib)\/.*\.test\.ts$/.test(f) && !SLOW.includes(f));
 
-const TEST = /\.test\.(?:mjs|cjs|js|ts|tsx)$/;
-const NAMED = /[\w@.{},*/-]*\.test\.(?:mjs|cjs|js|ts|tsx)\b/g;
+const ENDS = String.raw`(?:\.(?:test|spec|e2e)\.(?:mjs|cjs|js|ts|tsx|sh)|_test\.py)`;
+const TEST = new RegExp(`${ENDS}$`), NAMED = new RegExp(String.raw`[\w@.{},*/-]*${ENDS}\b`, 'g');
 
 /** The lines of a workflow or shell script that do something: no comments. */
 export const commands = text => text.split('\n').filter(l => !/^\s*#/.test(l)).map(l => l.replace(/\s#\s.*$/, '')).join('\n');
@@ -60,8 +59,8 @@ export function unrun(root, tracked) {
     ...readdirSync(join(root, 'packages')).flatMap(p => named(script(`packages/${p}`, 'test'), [`packages/${p}`])),
     'v2/web/src/**/*.test.{ts,mjs}', // ci.sh web_tests
   ].map(glob);
-  const listed = new Set([...webTestFiles(root), ...legTestFiles('launcher', root), ...playtestSet('ci', root), ...playtestSet('nightly', root), ...toolTests(tracked), ...rendererTests(tracked), ...SLOW]);
-  return tracked.filter(f => TEST.test(f) && !GOING.test(f) && !listed.has(f) && !globs.some(g => g.test(f)));
+  const listed = new Set([...webTestFiles(root), ...legTestFiles('launcher', root), ...playtestSet('ci', root), ...playtestSet('nightly', root), ...toolTests(tracked), ...rendererTests(tracked), ...SLOW, ...GOING, ...Object.keys(BY_HAND)]);
+  return tracked.filter(f => TEST.test(f) && !listed.has(f) && !globs.some(g => g.test(f)));
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
