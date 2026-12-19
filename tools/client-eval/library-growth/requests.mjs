@@ -6,11 +6,14 @@
 //
 //   node tools/client-eval/every-act.mjs run --requests tools/client-eval/library-growth/requests.json --dir .local/<fresh>
 //     [--add tools/client-eval/library-growth/addition.json] [--out <rows.json>]
+//   node tools/client-eval/library-growth/requests.mjs compare --before a.json,b.json --after c.json,d.json
 //
 // A row: `shown` (the things find listed), `more` (those it left out), `rank` (the place in the list of the first thing
 // of the request's kind, null: not listed), `accepted` (the first act taken: its kind and place in the list),
 // `completed`, `asks` (acts sent), `errors` (refusals before it, by code), `bytes` (every answer read, with `lookBytes`
 // and `findBytes` of them), `ms` (request to the act's end), `findMs`, `actMs`.
+import { readFileSync } from 'node:fs';
+import { isMain } from '../../lib/is-main.mjs';
 import { finish, heldIds, judge, catalog } from '../every-act.mjs';
 
 /** How many of the listed things are tried: the rows `find` gives by default. */
@@ -62,3 +65,47 @@ export const requesting = (set, { added }) => async ({ seat, log }) => {
   const all = await catalog(seat);
   return { rows, catalog: { kinds: all.length, acts: all.reduce((n, k) => n + (k.offers ?? []).length, 0), bytes: size(all) } };
 };
+
+const median = (v) => { const s = v.filter((x) => x != null).sort((a, b) => a - b); return s.length ? (s[(s.length - 1) >> 1] + s[s.length >> 1]) / 2 : null; };
+const sum = (v) => v.reduce((a, b) => a + b, 0);
+/** What must be the same for a case to count as unchanged: what it was shown, what was taken, and the refusals. */
+const outcome = (r) => JSON.stringify([r.kinds, r.rank, r.accepted?.kind ?? null, r.accepted?.place ?? null, r.completed, r.errors]);
+const cell = (r) => ({ shown: r.shown + r.more, rank: r.rank, accepted: r.accepted, completed: r.completed, asks: r.asks, errors: r.errors, findBytes: r.findBytes, bytes: r.bytes });
+
+/** The repeats of both arms, case by case. A case whose repeats differ within an arm is `unsteady`: it is listed, and a
+ *  difference between the arms is then not laid to the addition. → [{id, group, before, after, ms, changed, unsteady}] */
+export function compare(before, after) {
+  const of = (runs, id) => runs.map((r) => r.rows.find((x) => x.id === id)).filter(Boolean);
+  const ids = [...new Set([...before, ...after].flatMap((r) => r.rows.map((x) => x.id)))];
+  return ids.map((id) => {
+    const b = of(before, id), a = of(after, id), steady = (rs) => new Set(rs.map(outcome)).size <= 1;
+    return { id, group: (b[0] ?? a[0]).group, words: (b[0] ?? a[0]).words, before: b[0] ? cell(b[0]) : null, after: a[0] ? cell(a[0]) : null,
+      ms: { before: median(b.map((r) => r.ms)), after: median(a.map((r) => r.ms)), findBefore: median(b.map((r) => r.findMs)), findAfter: median(a.map((r) => r.findMs)) },
+      changed: !!b.length && !!a.length && outcome(b[0]) !== outcome(a[0]), unsteady: !steady(b) || !steady(a) };
+  });
+}
+
+/** One arm's line for one group, over all its repeats. */
+export function totals(runs, group) {
+  const rows = runs.flatMap((r) => r.rows).filter((r) => r.group === group);
+  return { tries: rows.length, completed: rows.filter((r) => r.completed).length, first: rows.filter((r) => r.completed && r.asks === 1).length, own: rows.filter((r) => r.accepted?.kind === r.kind).length,
+    shown: median(rows.map((r) => r.shown)), all: median(rows.map((r) => r.shown + r.more)), findBytes: median(rows.map((r) => r.findBytes)), bytes: median(rows.map((r) => r.bytes)), refused: sum(rows.flatMap((r) => Object.values(r.errors))),
+    findMs: median(rows.map((r) => r.findMs)), actMs: median(rows.map((r) => r.actMs)), ms: median(rows.map((r) => r.ms)) };
+}
+
+/** The comparison as tables for the issue. */
+export function markdown(before, after) {
+  const took = (c) => (!c ? '' : c.completed ? `${c.accepted.kind} (${c.accepted.place})` : 'none'), errs = (c) => (c ? Object.entries(c.errors).map(([k, n]) => `${k} ×${n}`).join(', ') : '');
+  const line = (name, t) => `| ${name} | ${t.completed}/${t.tries} | ${t.first} | ${t.own} | ${t.shown} of ${t.all} | ${t.findBytes} | ${t.bytes} | ${t.refused} | ${t.findMs} | ${t.actMs} | ${t.ms} |`;
+  const groups = ['old', 'control', 'new'].flatMap((g) => [['before', before], ['after', after]].map(([arm, runs]) => [`${g}, ${arm}`, totals(runs, g)])).filter(([, t]) => t.tries);
+  return ['| cases | completed | at the first act | on the kind meant | shown of all found (median) | bytes of find | bytes of all answers | refusals | find ms | act ms | whole ms |', '|---|---|---|---|---|---|---|---|---|---|---|', ...groups.map(([n, t]) => line(n, t)), '',
+    '| case | words | found before → after | place of the kind meant | first accepted before | first accepted after | refusals before → after | |', '|---|---|---|---|---|---|---|---|',
+    ...compare(before, after).map((c) => `| ${c.id} | ${c.words} | ${c.before?.shown ?? ''} → ${c.after?.shown ?? ''} | ${c.before?.rank ?? ''} → ${c.after?.rank ?? ''} | ${took(c.before)} | ${took(c.after)} | ${errs(c.before)} → ${errs(c.after)} | ${[c.changed && 'changed', c.unsteady && 'unsteady'].filter(Boolean).join(', ')} |`)].join('\n');
+}
+
+if (isMain(import.meta.url)) {
+  const opt = (n) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? [] : process.argv[i + 1].split(',').map((f) => JSON.parse(readFileSync(f, 'utf8'))); };
+  const before = opt('before'), after = opt('after');
+  if (process.argv[2] !== 'compare' || !before.length || !after.length) { console.error('usage: requests.mjs compare --before a.json,b.json --after c.json,d.json'); process.exit(2); }
+  console.log(markdown(before, after));
+}
