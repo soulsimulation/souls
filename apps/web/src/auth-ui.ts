@@ -19,7 +19,6 @@ export function soulNameOk(name:string):boolean{
 }
 /** #8100: the one sentence below that line, on the home page and the New Soul dialog, followed by `(nodejs.org).`: the
  * client's minimum (its package.json's `engines`), the one its start page and its refusal on an older Node say. */
-export const NODE_NEEDED='Needs Node 22.18 or newer';
 /** #6565: the one line that sends a person's agent to make a Soul, the same on the New Soul dialog, the home page, the
  * docs and the README. With a name the directory's rule accepts, it names the Soul; otherwise the agent chooses one. */
 export function agentOnboarding(worldUrl:string,worldName?:string,windowCode?:string|null,name?:string|null){
