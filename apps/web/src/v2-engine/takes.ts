@@ -9,7 +9,7 @@
 
 import { heldAt, heldEntriesAt, instrumentOf, postureOf, type Held, type Seat } from './take-bodies.ts';
 import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
-import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, otherTouchAt, takenAt, type Gesture, type SeatMove } from './take-gestures.ts';
+import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, otherTouchAt, takenAt, reachesCut, type Gesture, type SeatMove } from './take-gestures.ts';
 import { juggleBallsOut } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { markOf, type Talk } from './take-speech.ts';
 import { holdLineAt, onLineAt, type HoldClimb } from './take-holds.ts';
@@ -457,7 +457,8 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
   const events: ReturnType<typeof markOf>[] = [];
   const endUs = (fromTick + ticks) * TICK_US;
   const byNode = new Map(bodies.flatMap((b) => (b.node ? [[b.node, b] as const] : [])));
-  for (const b of bodies) {
+  for (const body of bodies) {
+    const gestures = reachesCut(body.gestures, body.seatMoves), b = gestures === body.gestures ? body : { ...body, gestures: gestures as Body['gestures'] };
     if (!b.samples.length || b.samples[0].at > endUs || (b.until !== undefined && fromTick * TICK_US >= b.until)) continue;
     const track: number[][] = [];
     const handoffAt = facingHandoffs(b.samples, b.heading, b.turns, b.standing, b.seatMoves);

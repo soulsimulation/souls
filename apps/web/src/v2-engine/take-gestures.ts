@@ -268,6 +268,15 @@ function reachNow(gestures: readonly Gesture[] | undefined, t: number): Gesture 
   return out?.activity === REACH && t < out.end ? out : null;
 }
 
+/** #8653: the gestures with each reach ended where the body starts to get up, sit or lie down during it: what was taken
+ *  is taken, and the arm does not stay out at the place while the body leaves it. The same list when none is. */
+export function reachesCut(gestures: readonly Gesture[] | undefined, moves: readonly SeatMove[] | undefined): readonly Gesture[] | undefined {
+  if (!gestures || !moves?.length) return gestures;
+  let out: Gesture[] | null = null;
+  gestures.forEach((g, i) => { if (g.activity !== REACH) return; const m = moves.find((x) => x.start > g.start && x.start < g.end); if (m) (out ??= [...gestures])[i] = { ...g, end: m.start }; });
+  return out ?? gestures;
+}
+
 /** The gesture playing at world time t (the newest begun, or the reach a loop waits for), or null. */
 export function gestureNow(gestures: readonly Gesture[] | undefined, t: number): Gesture | null {
   let out: Gesture | null = reachNow(gestures, t);

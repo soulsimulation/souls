@@ -35,10 +35,10 @@ const CUP_ENTRY = { owner: 'thing', points: { grip: { role: 'grip', at_mm: [0, 4
 const family = { kind: BODY, resources: [{ name: 'souls:hand-left', class: 2 as const, slot: 1 }, { name: 'souls:hand-right', class: 2 as const, slot: 2 }] };
 /** The world's moments: the cup into the left hand and, later, out of it onto the bench's other place; the body's looped
  *  move begins again `again` after each (the other hand works, as the world's record says). */
-const TAKE = T0 + 3_500_000, PUT = T0 + 9_500_000;
+const TAKE = T0 + 3_500_000;
 
 type Frame = { at: number; activity: string; palm: Record<'left' | 'right', THREE.Vector3>; cup: THREE.Vector3 | null };
-function play(tpl: Awaited<ReturnType<typeof template>>, again: number, contact = 'work'): Frame[] {
+function play(tpl: Awaited<ReturnType<typeof template>>, again: number, contact = 'work', PUT = T0 + 9_500_000, phase = 0): Frame[] {
   const b = new V2Bridge({ rulesVersion: 'hand-between-moves/1' });
   const node = (id: string, parent: string | null, kind: string, pos: number[], extra = {}) => ({ id, parent, kind, pos: pos as [number, number, number], slot: null as number | null, rot: [Q, 0, 0, 0] as [number, number, number, number], at: null, ...extra });
   const cup = node('c.1', 't.1', CUP, [0, 0, 0], { slot: 2 }), rot = [Q, 0, 0, 0] as const;
@@ -67,7 +67,7 @@ function play(tpl: Awaited<ReturnType<typeof template>>, again: number, contact 
       const tick = t / 50_000, take = takes.find((x) => x.startTick <= tick && tick < x.startTick + x.ticks);
       assert.ok(take, 'a window holds each frame');
       people.setTake(take); people.setWaterHistory(takes.filter((x) => x.startTick <= take.startTick && x.startTick + x.ticks >= tick - 80)); // the four seconds the live page keeps (WorldMotionHistory)
-      people.show((tick - take.startTick) * 0.05, t / 1e6);
+      people.show((tick - take.startTick) * 0.05, t / 1e6 + phase);
       const [id, bones] = Object.entries(views.bones())[0], arms = (bones as unknown as { arms: { side: 'left' | 'right'; palm: [number, number, number] }[] }).arms;
       const held = [...((views as unknown as { heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D } }>> }).heldPictures.get(id)?.values() ?? [])][0];
       out.push({ at: t, activity: people.frame!.entities[id].activity!, palm: Object.fromEntries(arms.map((a) => [a.side, new THREE.Vector3(...a.palm)])) as Frame['palm'],
@@ -87,9 +87,12 @@ test('#8653: a hand that takes or puts a thing while the body\'s other move begi
   try {
     for (const name of Object.keys(CHARACTER_WIRE)) {
       const tpl = await template(name);
-      // with the other move's own contact known to the page, and with one it cannot place
-      for (const [again, contact] of [[150_000, 'work'], [350_000, 'work'], [350_000, 'unknown']] as const) await t.test(`${name}, the move again after ${again / 1e6} s at ${contact}`, () => {
-        const f = play(tpl, again, contact), at = (us: number) => f.reduce((a, b) => (Math.abs(b.at - us) < Math.abs(a.at - us) ? b : a));
+      // with the other move's own contact known to the page, and with one it cannot place; the put at moments whose reach
+      // begins or ends just before one of the page's half-second windows does, and the other move (it repeats about every
+      // 7 s of the page's clock) with its hand down, on its way and up
+      for (const [again, contact, after, phase] of [[150_000, 'work', 6, 0], [350_000, 'work', 6, 0], [350_000, 'unknown', 6, 0], [350_000, 'work', 5.85, 0], [350_000, 'work', 5.85, 3.5], [350_000, 'work', 6.1, 1.7], [450_000, 'work', 6.35, 5.2]] as const) await t.test(`${name}, the move again after ${again / 1e6} s at ${contact}, put after ${after} s, phase ${phase}`, () => {
+        const PUT = TAKE + after * 1e6;
+        const f = play(tpl, again, contact, PUT, phase), at = (us: number) => f.reduce((a, b) => (Math.abs(b.at - us) < Math.abs(a.at - us) ? b : a));
         for (const side of ['left', 'right'] as const) {
           const far = steps(f, side).filter((x) => x.d > ONE_FRAME);
           assert.deepEqual(far.map((x) => `${s(x.at)} s ${x.d.toFixed(2)} m ${x.act}`), [], `the ${side} palm, frame by frame`);

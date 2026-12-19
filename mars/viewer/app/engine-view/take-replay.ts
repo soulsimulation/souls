@@ -248,7 +248,7 @@ export class TakePeople {
   private waveTakes = new WeakMap<Take,boolean>();
   private activityStreams = new WeakMap<Take,{changes:Take['changes'];activityAt:Set<string>;hasWave:boolean}>();
   private clipOwnerTicks=new Map<string,number[]>();
-  private clipOwnerStreams=new WeakMap<Take,Map<string,number[]>>();
+  private clipOwnerStreams=new WeakMap<Take,{ticks:Map<string,number[]>;first:[string,string,string][];last:Map<string,string>}>();
   private seatSamples = new Map<string, SampledHuman>();
   private heldWindows:readonly [Take,number][]=[];
   private heldContext={};
@@ -706,18 +706,27 @@ export class TakePeople {
       }
       this.waveTakes.set(take,parsed.hasWave);
     };
+    const stated=new Map<string,string>();
     for(const [take,offset]of windows){
       add(take,offset);
       let owners=this.clipOwnerStreams.get(take);
       if(!owners){
-        owners=new Map();
+        owners={ticks:new Map(),first:[],last:new Map()};
         const fields=new Set(['hands','grip','on','prop','instrument','handHold','rps','handActuator','itemTransferV1','heldItemsV1','handTransferV1','carryContactV1','wateringV1','letGoV1','cupV1','formPress']);
-        for(const [tick,id,field,value]of take.changes)if(fields.has(field)&&value&&(typeof value!=='object'||Object.keys(value).length)){
-          let ticks=owners.get(id);if(!ticks)owners.set(id,(ticks=[]));ticks.push(tick);
+        for(const [tick,id,field,value]of take.changes)if(fields.has(field)){
+          const owned=value&&(typeof value!=='object'||Object.keys(value).length),key=id+'|'+field,text=owned?JSON.stringify(value):'';
+          owners.last.set(key,text);if(!owned)continue;
+          if(tick===0){owners.first.push([id,key,text]);continue;}
+          let ticks=owners.ticks.get(id);if(!ticks)owners.ticks.set(id,(ticks=[]));ticks.push(tick);
         }
         this.clipOwnerStreams.set(take,owners);
       }
-      for(const [id,ticks]of owners){let all=this.clipOwnerTicks.get(id);if(!all)this.clipOwnerTicks.set(id,(all=[]));all.push(...ticks.map(t=>t+offset));}
+      const own=(id:string,ticks:readonly number[])=>{let all=this.clipOwnerTicks.get(id);if(!all)this.clipOwnerTicks.set(id,(all=[]));for(const t of ticks)all.push(t+offset);};
+      // #8653: a window's first tick states again what the window before it ended with (the thing still in the hand): that
+      // is no new owner, and read as one it cut a fade under way at every window's start, and the hand jumped
+      for(const [id,key,text]of owners.first)if(stated.get(key)!==text)own(id,[0]);
+      for(const [id,ticks]of owners.ticks)own(id,ticks);
+      for(const [key,text]of owners.last)stated.set(key,text);
     }
     this.waveActs.clear();this.waveOwners.clear();
     // Cached discovery scans each immutable take once. Ordinary forward idle

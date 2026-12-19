@@ -5,7 +5,7 @@ import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { readFileSync } from 'node:fs';
 import { ACTIVITY_OVERLAYS, CYCLES, FACE_DOWN, LYING } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
-import { cut, endGesture, endReading, gestureAt, gestureFrom, gestureOf, LOOP_HOLD, readingFrom } from './take-gestures.ts';
+import { cut, endGesture, endReading, gestureAt, gestureFrom, gestureOf, LOOP_HOLD, readingFrom, reachesCut } from './take-gestures.ts';
 import { chunkOf, TICK_US, type Body } from './takes.ts';
 
 const FROM = 2000, t0 = FROM * TICK_US, frame = { rulesVersion: 'test/1', datetime: null };
@@ -241,4 +241,12 @@ test('#8653: a reach is drawn to its end though a looped move begins in it; any 
   // a press's own end is kept past the latest the take can record that it ended (five ticks) and the renderer's fade
   const g = gestureFrom({ name: 'souls:press', start: t0, ends: [t0 + 250_000, t0 + 550_000], limbs: ['souls:hand-left'] })!;
   assert.ok(pressAt([g], t0 + 550_000 + 249_999 + 300_000)); assert.equal(pressAt([g], t0 + 550_000 + 250_000 + 300_000), null);
+});
+
+test('#8653: a reach ends where the body starts to get up during it, and at no other seat move', () => {
+  const reach = { activity: 'reach', start: 1_000_000, end: 2_200_000, hand: 'left' } as const, eat = { activity: 'eat', start: 0, end: 9_000_000 } as const, list = [eat, reach] as never;
+  const rise = (start: number) => [{ kind: 'rise', start, contact: start + 500_000, end: start + 800_000 }] as never;
+  assert.deepEqual(reachesCut(list, rise(1_500_000))!.map((g) => g.end), [9_000_000, 1_500_000]);
+  for (const at of [500_000, 1_000_000, 2_200_000]) assert.equal(reachesCut(list, rise(at)), list, `a rise at ${at}`);
+  assert.equal(reachesCut(list, undefined), list);
 });

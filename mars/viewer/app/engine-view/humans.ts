@@ -1646,7 +1646,11 @@ export class HumanViews {
     let seatOwnerShare = 1;
     if (v.seatSample && seatHandOwner && freeBody && !gripping && !v.handHold && !v.rps) {
       seatOwnerShare = this.blendSeat(v, tSec, sourcePose);
-      if (act && seatOwnerShare < 1) act = blendFrames(null, act, seatOwnerShare);
+      // #8653: holding a thing the world records in a hand, the arms already cross from the move before to this one (blendFrom, above): only what bends
+      // the body waits for its share. Faded a second time, the working hand left its place and came back in two jumps.
+      if (act && seatOwnerShare < 1) act = blendFrom && canonicalHeld && !hasHands && !v.formPress?.length
+        ? { ...act, lean: act.lean * seatOwnerShare, side: act.side * seatOwnerShare, look: act.look * seatOwnerShare, feetOut: act.feetOut * seatOwnerShare, hop: act.hop * seatOwnerShare }
+        : blendFrames(null, act, seatOwnerShare);
     }
     // Synthetic seat fallback retains truthful current metadata, but its old body base must precede
     // the selected held layer. The final held fold composes that owner once over the attained seat.
