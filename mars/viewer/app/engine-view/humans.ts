@@ -2101,6 +2101,7 @@ export class HumanViews {
     if(!heldArmBlocked&&(canonicalArmFree||!act?.lying&&!clipBody&&!waveClip&&!interactClip&&v.heldArmOrigin?.hands.every(handFree))&&v.heldArmOrigin)this.blendHeldArmOrigin(v,v.heldArmOrigin,tSec,sourcePose);
     // No recorded pickup predecessor: preserve the actual initial owner, not an invented open-arm base.
     if(sourcePose&&v.heldArmKnown===false&&heldOwnerHands?.size)v.ownerArmBase=armBases(v,heldOwnerHands);
+    if(act?.reach&&reachHand&&v.handAt&&!act.lying){const i=v.arms.findIndex((_,i)=>armSide(v,i)===reachHand);if(i>=0)reachOver(v,v.arms[i],v.handAt,act.reach,(v.since??0)>REACH_TURN,canonicalHeld?heldIn(reachHand):undefined);}
     this.drawHeld(v);
     v.diag = diagOf(v, gait?.g ?? null, gait?.f.id ?? '', pz, targets, source, fp, proneW > 0 ? pr : null);
     if(expression)v.diag.expression=expression;
@@ -3291,11 +3292,49 @@ function flatHand(v: View, arm: Arm, t: THREE.Vector3, floor: number, w: number,
     armTo(arm, t, 1, BODY_MODEL.maxExtension, v.rig.holder, pole);
   }
   lay();
-  const dip = floor + 0.002 - lowestY(v.surf.hand.get(arm.side));
+  const dip = Number.isFinite(floor) ? floor + 0.002 - lowestY(v.surf.hand.get(arm.side)) : 0;
   if (dip > 0) {
     armTo(arm, t.setY(t.y + dip), 1, BODY_MODEL.maxExtension, v.rig.holder, pole);
     lay();
   }
+}
+
+/** #8653: seconds into a reach at which the hand is at the place and goes out no further (activity-poses.ts `reach`). */
+const REACH_TURN = 0.5;
+/** #8653: the fingers opened by `w` toward the way the palm points, each joint about the axis its finger bends about. */
+function openFingers(arm: Arm, w: number) {
+  if (!arm.curlAxis || arm.fingers.length < 16) return;
+  const hq = arm.hand.getWorldQuaternion(new THREE.Quaternion()), axis = V().copy(arm.curlAxis).applyQuaternion(hq), ahead = V().copy(arm.palmLocal).applyQuaternion(hq).normalize();
+  for (let f = 0; f < 4; f++) for (const j of [1, 2]) {
+    const along = arm.fingers[f * 4 + j + 1].getWorldPosition(V()).sub(arm.fingers[f * 4 + j].getWorldPosition(V()));
+    turn(arm.fingers[f * 4 + j], axis, -w * Math.atan2(axis.dot(V().crossVectors(ahead, along)), ahead.dot(along)));
+  }
+}
+
+/** #8653: the share of a reach over which the hand comes up to the height of the place it reaches for, and over which it
+ *  goes down again from it (listed stand-ins: the world says where the hand is at the moment, not its way there). */
+const REACH_UP = 0.2, REACH_DOWN = 0.5;
+/**
+ * #8653: a hand on its way to or from the place the world names (`at`: where the palm is with the thing at rest there) stays
+ * over the surface the thing lies on, whatever the pose before and the fades made of the way: the palm no lower than at that
+ * place, and, where the thing is turned in the hand so that more of it hangs below the palm, higher by that. A hand that
+ * points down at the place lies level there, palm down; its fingers open, since bent as they rest they reach into the surface. Drawn last, over the
+ * attained pose, in by the reach's own share, so nothing jumps; at the place itself the palm is where the world says.
+ */
+function reachOver(v: View, arm: Arm, at: readonly [number, number, number], reach: number, back: boolean, held?: { current: { picture: HeldPicture }; entry: Parameters<typeof heldGripBounds>[1] }) {
+  const t = palm(arm, V()), w = smooth(reach / (back ? REACH_DOWN : REACH_UP));
+  const hangs = held && heldGripBounds(held.current.picture, held.entry)?.min.y, rests = held && heldGripBounds(held.current.picture, { ...held.entry, rot: [1, 0, 0, 0] })?.min.y;
+  const up = at[1] + (hangs !== undefined && rests !== undefined ? Math.max(0, rests - hangs) : 0) - t.y;
+  const down = arm.hand.getWorldPosition(V()).sub(t).normalize().y, level = smooth(down / 0.3);
+  if (w <= 0) return;
+  const bones = [arm.upper, arm.lower, arm.hand, ...arm.fingers], saved = bones.map(o => o.quaternion.clone());
+  if (up > 0) t.y += up;
+  const pole = V().copy(_right).multiplyScalar(-arm.side * .6).addScaledVector(UP, -.5).addScaledVector(_fwd, -.2);
+  armTo(arm, t, 1, .98, v.rig.holder, pole);
+  if (level > 0) flatHand(v, arm, t, -Infinity, level, pole);
+  openFingers(arm, 1);
+  bones.forEach((o, k) => o.quaternion.slerpQuaternions(saved[k], o.quaternion.clone(), w));
+  v.rig.holder.updateMatrixWorld(true);
 }
 
 /** Closed hand on every arm that holds something (contact from 0.3, fully closed by 0.8). */

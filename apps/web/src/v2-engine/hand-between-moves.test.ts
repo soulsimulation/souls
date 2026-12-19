@@ -37,16 +37,26 @@ const family = { kind: BODY, resources: [{ name: 'souls:hand-left', class: 2 as 
  *  move begins again `again` after each (the other hand works, as the world's record says). */
 const TAKE = T0 + 3_500_000;
 
+/** How high the bench's places are, mm. */
+const TOP = 760;
 /** How often the page asked for the held thing only to work out the pose a fade starts from, in the last `play`. */
 let probes = 0;
-type Frame = { at: number; activity: string; palm: Record<'left' | 'right', THREE.Vector3>; cup: THREE.Vector3 | null };
-function play(tpl: Awaited<ReturnType<typeof template>>, again: number, contact = 'work', PUT = T0 + 9_500_000, phase = 0): Frame[] {
+type Frame = { at: number; activity: string; palm: Record<'left' | 'right', THREE.Vector3>; cup: THREE.Vector3 | null; low: number };
+/** The lowest point of the left hand's own drawn surface (its skin, posed), m up. */
+function handLow(body: THREE.Object3D): number {
+  let low = Infinity; const p = new THREE.Vector3(), hand = new Set<THREE.Object3D>();
+  body.updateMatrixWorld(true); body.getObjectByName('WristL')!.traverse((o) => hand.add(o));
+  body.traverse((o) => { const m = o as THREE.SkinnedMesh; if (!m.isSkinnedMesh || !m.visible) return; const { skinIndex: si, skinWeight: sw } = m.geometry.attributes;
+    for (let k = 0; k < si.count; k++) { let w = 0; for (let j = 0; j < 4; j++) if (hand.has(m.skeleton.bones[si.getComponent(k, j)])) w += sw.getComponent(k, j); if (w > .5) low = Math.min(low, m.localToWorld(m.getVertexPosition(k, p)).y); } });
+  return low;
+}
+function play(tpl: Awaited<ReturnType<typeof template>>, again: number, contact = 'work', PUT = T0 + 9_500_000, phase = 0, shelf = TOP): Frame[] {
   const b = new V2Bridge({ rulesVersion: 'hand-between-moves/1' });
   const node = (id: string, parent: string | null, kind: string, pos: number[], extra = {}) => ({ id, parent, kind, pos: pos as [number, number, number], slot: null as number | null, rot: [Q, 0, 0, 0] as [number, number, number, number], at: null, ...extra });
   const cup = node('c.1', 't.1', CUP, [0, 0, 0], { slot: 2 }), rot = [Q, 0, 0, 0] as const;
   b.receive({ t: 'snapshot', s: { nodes: [node('w.0', null, 'souls:place@1', [0, 0, 0], { family }),
     node('k.1', null, 'souls:kind@1', [0, 0, 0], { defines: CUP, entry: enc(CUP_ENTRY) }), node('k.2', null, 'souls:kind@1', [0, 0, 0], { defines: BENCH, entry: enc(BENCH_ENTRY) }),
-    node('t.1', 'w.0', BENCH, [0, 0, 0], { slots: [[1, 0, 460, 0, 90_000, 1], [2, 400, 760, -300, 0, 1], [3, 400, 760, 250, 0, 1]] }),
+    node('t.1', 'w.0', BENCH, [0, 0, 0], { slots: [[1, 0, 460, 0, 90_000, 1], [2, 400, 760, -300, 0, 1], [3, 400, shelf, 250, 0, 1]] }),
     node('b.7', 't.1', BODY, [0, 0, 0], { soul: 'fixture-soul', slot: 1, at: T0 }), cup], removed: [] } as never });
   const work = (start: number, limb: string, run: string) => ({ body: 'b.7', name: 'souls:dine', target: 't.1', limbs: [limb, 'souls:eyes'], contact, run, start, ends: [start + 400_000, start + 3_600_000_000] });
   const moves = [work(T0, 'souls:hand-left', 'r1'), work(TAKE + again, 'souls:hand-right', 'r2'), work(PUT + again, 'souls:hand-left', 'r3')];
@@ -74,7 +84,7 @@ function play(tpl: Awaited<ReturnType<typeof template>>, again: number, contact 
       const [id, bones] = Object.entries(views.bones())[0], arms = (bones as unknown as { arms: { side: 'left' | 'right'; palm: [number, number, number] }[] }).arms;
       const held = [...((views as unknown as { heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D } }>> }).heldPictures.get(id)?.values() ?? [])][0];
       out.push({ at: t, activity: people.frame!.entities[id].activity!, palm: Object.fromEntries(arms.map((a) => [a.side, new THREE.Vector3(...a.palm)])) as Frame['palm'],
-        cup: held ? held.picture.object.getWorldPosition(new THREE.Vector3()) : null });
+        cup: held ? held.picture.object.getWorldPosition(new THREE.Vector3()) : null, low: Math.abs(t - TAKE) < 800_000 || Math.abs(t - PUT) < 800_000 ? handLow(views.bodyObject(id)!) : Infinity });
     }
   } finally { people.dispose(); }
   return out;
@@ -110,6 +120,33 @@ test('#8653: a hand that takes or puts a thing while the body\'s other move begi
         assert.ok(probes <= 16, `${probes} times`);
         // the body goes on with its move with the other hand
         assert.equal(at(TAKE + 1_500_000).activity, 'eat');
+      });
+    }
+  } finally { setHumanGround(null); }
+});
+
+// The cup is held by its grip, 40 mm above its foot: drawn lower than that over a place, it is drawn in the bench. Both ways
+// there were real: the hand came up to an empty place's cup from beside the body, through the top, and the fade from the
+// pose before a put drew the hand under the straight way down.
+test('#8653: between the place it rests at and the hand, a thing never goes below the surface it leaves or is put on, nor does the hand', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      for (const [again, phase, shelf] of [[350_000, 0, TOP], [150_000, 3.5, TOP], [350_000, 1.7, 860]] as const) await t.test(`${name}, the move again after ${again / 1e6} s at ${phase} s of its turn, put ${shelf} mm up`, () => {
+        const PUT = TAKE + 6_000_000, f = play(tpl, again, 'work', PUT, phase, shelf), mm = (x: number) => Math.round(x * 1000);
+        const over = (x: Frame, z: number) => Math.hypot(x.palm.left.x - .4, x.palm.left.z - z) < .2;
+        const bad = { thing: [] as string[], palm: [] as string[], hand: [] as string[] };
+        for (const x of f) for (const [moment, top, z] of [[TAKE, TOP, -.3], [PUT, shelf, .25]] as const) {
+          if (Math.abs(x.at - moment) > 800_000 || x.activity !== 'reach') continue;
+          const at = `${((x.at - moment) / 1000).toFixed(0)} ms`;
+          if (x.cup && (moment === TAKE || over(x, z)) && mm(x.cup.y) < top - 2) bad.thing.push(`${at} ${mm(x.cup.y) - top} mm`);
+          // (the hand comes from beside the body, below the bench: it is up within the first 0.12 s of its 0.4 s way, and goes down the last third of its 0.5 s back)
+          if (x.at < moment - 280_000 || x.at > moment + 580_000) continue;
+          if (over(x, z) && mm(x.palm.left.y) < top + 38) bad.palm.push(`${at} ${mm(x.palm.left.y) - top - 40} mm`);
+          if (over(x, z) && mm(x.low) < top - 10) bad.hand.push(`${at} ${mm(x.low) - top} mm`);
+        }
+        assert.deepEqual(bad, { thing: [], palm: [], hand: [] }, 'the cup\'s foot under its surface; the palm under the grip\'s height; the hand\'s own skin more than 10 mm under the surface');
       });
     }
   } finally { setHumanGround(null); }
