@@ -102,7 +102,10 @@ async function run() {
   const started = await creator('start');
   must(started.ok !== false, `god start: ${started.code ?? started.raw}`);
   await born('Foreman');
-  step('approval 1: the creator and the Foreman; three wrong requests refused', { runs: 1 });
+  // the stranger's request for this world, made with the same grant, is left unanswered by the run that approved the real one
+  const unanswered = async (when) => { const w = await testOwner(stack.base).post('/v1/pair/show', { code: same }); must(w.status === 200 && w.body.code === same, `the stranger's request did not stay unanswered ${when}`); };
+  await unanswered('after approval 1');
+  step('approval 1: the creator and the Foreman; three wrong requests refused, one of a stranger left unanswered', { runs: 1 });
 
   // approvals 2 to 5: one builder at a time, each asked only once the one before it is approved and started
   for (const name of SOULS.slice(1)) {
@@ -126,7 +129,8 @@ async function run() {
       must(again.answer.step === 'here' && again.answer.soul === seats.Ada.soul && !again.lines.some((l) => l.code && l.step === 'approve'), `Ada asked again: ${JSON.stringify(again.answer).slice(0, 200)}`);
     }
   }
-  step('approvals 2 to 5: Ada, Bo, Cy and Di, one run each; a request without --another asked nothing; two wrong refused; Ada asked again answered here', { runs: 4 });
+  await unanswered('after approval 5');
+  step('approvals 2 to 5: Ada, Bo, Cy and Di, one run each; a request without --another asked nothing; two wrong refused; Ada asked again answered here; the stranger\'s still unanswered', { runs: 4 });
 
   for (const k of ['soul', 'body']) must(new Set(SOULS.map((n) => seats[n][k])).size === SOULS.length, `two Souls share a ${k}`);
   const held = (await testOwner(stack.base).post('/v1/account/souls')).body.souls.filter((s) => s.world === world.world);
