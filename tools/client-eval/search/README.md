@@ -14,7 +14,7 @@ exporter writes, how many rows a Soul's copy held, and the id scope.
 
 | World | Template | Rows | Queries |
 | --- | --- | --- | --- |
-| `eden` | `worlds/templates/eden-2026.json` | 10,126 | 114 |
+| `eden` | `worlds/templates/eden-2026.json` | 10,375 | 114 |
 | `mars` | `worlds/templates/mars-two.json` (the Mars campus: Chiba, Mimos, the kitchen, the camps) | 210 | 108 |
 | `hamlet` | `worlds/templates/hello-hamlet.json` (the small world: a cottage, three halls, a pond) | 66 | 42 |
 
@@ -26,12 +26,15 @@ worldd seed --facts <facts.json> --dir <new folder> --souls 0 --at 0,0 --entries
 ```
 
 Then serve it and pair one test Soul, as `v2/client/served/e2e/world.test.mjs` does. The answers were taken from
-such a Soul's copy on 5 December 2026: every named row, through the client's own read. No id is invented. A second
+such a Soul's copy on 5 December 2026: every named row, through the client's own read. Eden's were read again on
+19 December, after its template had gained 83 footpaths. No id is invented. A second
 export and seed of the hamlet gave the same hash, ids and names.
 
 **Before scoring, a runner checks the world is the one the set was written for:** the facts file's hash, and that
 every accepted id still names the row the file says (`name`). A world that differs is not scored; the set is updated
-instead, in its own change (see "Changing the set").
+instead, in its own change (see "When a world changed"). `tools/client-eval/search-facts.test.mjs` compares the hashes
+without an engine, in the pull request that changes a template or a map and daily; the runner itself runs daily
+(`v2/tools/ci.sh`, `search-score`).
 
 Nobody else is in these worlds. A state query ("a free bench") is judged in that state: every seat free, every piano
 silent, the garden beds bare. A query whose answer depends on another Soul's doing is not in the set yet.
@@ -183,5 +186,19 @@ against. Write a new results file beside it for a change; replace the baseline o
 ## Changing the set
 
 - Never to suit a result. A query is changed when the world changed, or its answer was wrong in the data.
-- A template that changes ids or names is followed by a change here alone: the new hash, the new ids, nothing else.
+- A template that changes the facts is followed by a change here: the answers read again, then the new hash (below).
 - New queries are welcome (a class a world shows, a miss an owner reports): add them at the end with the next id.
+
+### When a world changed
+
+The test or the runner says "its exported facts changed". Never move the hash alone: ids are numbered in the template's
+order, so one added thing moves the ids of every door, zone and named place after it, and an old id then names
+another row.
+
+1. `node tools/client-eval/search/run.mjs --read <file.json> --world <name>` writes today's rows and what `find` gives
+   for each query, scores nothing, and prints each accepted id that no longer names its row.
+2. Find each such row again by its name. Where several rows share the name, take the one the query means (the bed in
+   lake cabin 4 is one of six `cabin-bed` rows).
+3. Read every query of that world against the new rows: something added may be a right answer, or something a `none`
+   query asks for. Judge by the rows, never by what `find` gave.
+4. Write the ids, the world's `regions`, `rows` and last `factsSha256`, and say in the change which answers changed.
