@@ -725,14 +725,14 @@ async function run(stream: URL) {
   };
   const lookUp = async () => {
     if (hidden || busy || askAt() === null) return;
-    const n = Number(player.next()), sent = Date.now();
+    const n = Number(player.next());
     let p: StreamPointer | null = null;
     busy = true;
     ask!.looks++;
     try { const b = await get(origin, LOOK_MS); p = b && readPtr(b) as StreamPointer; } catch { /* the edge's pointer says it */ }
     busy = false;
     if (p?.generation && p.generation !== ptr.generation) return void poll(p);
-    if (p) ask!.looked(n, p.newest ?? -1, sent, Date.now()); else ask!.stop();
+    if (p) ask!.looked(n, p.newest ?? -1, Date.now()); else ask!.stop();
     askDue();
   };
   /** How many parts the world's writer puts in a generation (worldd view_out GENERATION_PARTS): what this one is taken to

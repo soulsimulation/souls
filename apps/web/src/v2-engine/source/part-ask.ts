@@ -29,9 +29,6 @@ export const SHIFTED = 8;
  *  written: this share of a part's length before that part would be due, anywhere between the two. The world names the new
  *  generation just after the old one's last part, and the viewers of a world, who all meet it at once, are spread by it. */
 export const LOOK_FROM = 0.9, LOOK_TO = 0.5;
-/** After this many asks in a row for a part that is not there, the origin's pointer is asked for in place of the next one:
- *  the generation may have ended where the page did not expect it. */
-export const UNSURE = 2;
 
 /** `ms` a fifth less to a fifth more. */
 export const varied = (ms: number, random: () => number = Math.random): number => ms * (0.8 + 0.4 * random());
@@ -94,27 +91,24 @@ export class PartAsk {
 
   /** #8096: when to ask for the origin's pointer (wall ms) in place of part `n`, the one after `p`'s newest, due at `due`;
    *  null: ask for the part. `count`: how many parts the generation before this one had, which the pointer says. This one
-   *  most likely ends there too. */
+   *  most likely ends there too. Only there: no part is asked for or played while that pointer is read, and a part that is
+   *  late anywhere else is a late part. */
   lookAt(p: AskPointer, n: number, count: number | undefined, due: number): number | null {
     if (this.settled === n) return null;
     if (this.look?.n === n) return this.look.at;
     if (n === count && !this.tries) this.look = { n, at: due - p.period / 1000 * (LOOK_TO + (LOOK_FROM - LOOK_TO) * this.random()), tries: 0 };
-    // at a random moment in the wait before the ask it stands for
-    else if (this.tries === UNSURE) this.look = { n, at: due - WAITS[UNSURE - 1]! * 0.8 * this.random(), tries: 0 };
     return this.look?.n === n ? this.look.at : null;
   }
 
-  /** The origin's pointer, asked for at `sent`, names the generation still. If it names every part before `n`, this is not
+  /** The origin's pointer names the generation still. If it names every part before `n`, this is not
    *  the generation's end and `n` is asked for as any other; else the pointer has not been written since the last part, and
    *  is asked for again. */
-  looked(n: number, newest: number, sent: number, now: number): void {
+  looked(n: number, newest: number, now: number): void {
     const has = newest >= n - 1;
     if (!has && this.look && this.look.tries < WAITS.length) { this.look.at = now + varied(WAITS[this.look.tries++]!, this.random); return; }
     this.look = null;
     this.settled = n;
     if (!has) this.stop();
-    // it stood for one of the five asks: the part is asked for at once if it is named, else after the next wait
-    else if (this.tries) { const wait = varied(WAITS[this.tries++]!, this.random); this.again = newest >= n ? now : Math.max(now, sent + wait); }
   }
 
   /** When to ask for the part after `p`'s newest (wall ms, in the past when it is overdue); null: not by its number now. */
