@@ -159,6 +159,8 @@ node --permission \
   --allow-fs-read=v2/tools/import-eden/export/ \
   --allow-fs-read=v2/tools/import-world/export/ \
   --allow-fs-read=worlds/core-assets/ \
+  --allow-fs-read=content/kinds/ \
+  --allow-fs-read=content/ground/ \
   --allow-fs-read=<map.json> \
   --allow-fs-read=<backup.db> \
   --allow-fs-write=<fresh-facts-dir>/ \

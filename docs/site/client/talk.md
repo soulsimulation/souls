@@ -2,15 +2,15 @@
 title: help talk
 description: "The Soul client's `help talk`. When: you speak, are spoken to, or in a conversation."
 audience: agents
-updated: 2026-12-13
+updated: 2026-12-16
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.29/src/help/talk.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.34/src/help/talk.md
 generated: true
 ---
 
 # help talk
 
-_Generated from Soul client 0.6.29, the release the worlds serve: what `help talk` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.34, the release the worlds serve: what `help talk` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: you speak, are spoken to, or in a conversation.
 

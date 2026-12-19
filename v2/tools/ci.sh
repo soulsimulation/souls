@@ -306,6 +306,13 @@ step front-check node --test tools/ops/front-check.test.mjs
 # Every import of what it bundles resolves where it is installed, and the placement initializer runs as its own entry
 # (it did not load, then deadlocked on its archive import; 26 Nov).
 step install-apart bash -c 'bash tools/ops/install.sh check && node --test tools/ops/installed-imports.test.mjs tools/ops/place-created-world.test.mjs tools/ops/host-agent/host.test.mjs'
+# The operators' own tools (#8840): the cut-over's, a world's gift, limits and seeded state, the watch's look token.
+step ops-tools node --test tools/ops/cutover/eden-residents.test.mjs tools/ops/cutover/reseed-world.test.mjs \
+  tools/ops/cutover/souls-state.test.mjs tools/ops/cutover/state.test.mjs tools/ops/fountain-rim-seats.test.mjs \
+  tools/ops/give-world.test.mjs tools/ops/health/usage-counts.test.mjs tools/ops/memory-bounds.test.mjs \
+  tools/ops/seed-captured-state.test.mjs tools/ops/store-new-env.test.mjs tools/ops/tennis-court-gate.test.mjs \
+  tools/ops/test-soul.test.mjs tools/ops/watch/look-token.test.mjs tools/ops/world-limits.test.mjs \
+  tools/origin/upgrade-refusal.test.mjs
 # What a world costs (O11, #2721): the scripted hour, the sum check, a stopped world, the not-metered rule, the page.
 step cost node --test tools/ops/cost/cost.test.mjs
 # The cut-over's count of what a rollback leaves in the new system (X7, #2836).
@@ -372,6 +379,7 @@ step web-deps npm ci --prefix web --no-audit --no-fund
 step web-kind-entries node --test web/kind-entries.test.ts
 # B15: acquire only the released inputs and exercise the actual prepared artifact, after the locked page dependencies.
 step body-presets bash -c 'node tools/import-body/prepare.mjs --out .local/ci-body-assets --test'
+step body-import node --test tools/import-body/refresh-metadata.test.mjs tools/import-body/body-companion.test.ts
 # The page's typecheck, the first half of its `npm run build` (install-v2, release-v2), after the links above (#1960).
 step web-types bash -c 'cd web && npx tsc --noEmit -p .'
 # Every page unit test, found by name (web/src/**/*.test.ts and *.test.mjs), so a new one runs here with no edit. A
@@ -476,7 +484,7 @@ step forsake bash -c 'cargo build -p gatewayd -p worldd -p directoryd --bins --l
 # The world's side of the served client (R17, #2818; K43): a machine's switch between served sets, and the pinned
 # client on served worlds: a calendar item (E7), a climb onto a deck bay, a walk on open ground, and speech.
 step client-served bash -c 'cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&
-  node --test client/served/switch.test.mjs client/served/calendar.test.mjs client/served/climb.test.mjs client/served/ground-walk.test.mjs client/served/speech.test.mjs'
+  node --test client/served/switch.test.mjs client/served/served.test.mjs client/served/safety.test.mjs client/served/calendar.test.mjs client/served/climb.test.mjs client/served/ground-walk.test.mjs client/served/speech.test.mjs'
 # The owner's box (W10, #2802): the page's message reaches the waiting agent, the act's phases and the close come back
 # to the owner's view socket alone, and the words are in no log, stream part or world file.
 step web-owner-box node --test web/src/owner/box.e2e.ts
@@ -495,6 +503,8 @@ step showcase-plans bash -c 'npm install --no-save --no-package-lock --no-audit 
 # A thing used together keeps its ground clear on Eden (#8374): nothing solid on a see-saw's or a chess table's
 # footprint or where its members stand. Eden exported here, on the packages the step above linked.
 step together-clear node --test tools/import-eden/export/together-clear.test.mjs
+# The exporter's things and slots against the entries the engine numbers them by, on the same linked packages (#8840).
+step export-with node --test tools/import-eden/export/with.test.ts
 # The standing sweep's plan step (#8468): a showcase plan's place, move and remove applied to a template's facts.
 step standing-sweep-plans node --test tools/standing-sweep/plans.test.mjs
 }
@@ -633,7 +643,9 @@ fi
 for k in 0 1 2 3 4 5 6; do if on "facts-worldd-$k" && [[ -n $full ]]; then tests_facts worldd "$k/7" --release; fi; done
 # The tools' crates' facts tests (#7684), each crate's all, on a leg of their own: after worldd's part on its last leg
 # their builds took that leg past its 45-minute limit (#7648).
-if on facts-tools && [[ -n $full ]]; then for c in templates import-world import-eden bench; do tests_facts "$c" 0/1 --release; done; fi
+if on facts-tools && [[ -n $full ]]; then for c in templates import-world import-eden bench; do tests_facts "$c" 0/1 --release; done
+  # an edited world's import by the runbook's command, with the crate built above (#8840)
+  step import-world-runbook node --test tools/import-world/test/import-world.test.ts; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served

@@ -2,15 +2,15 @@
 title: help director
 description: "The Soul client's `help director`. When: several Souls looked after from one chat for days."
 audience: agents
-updated: 2026-12-13
+updated: 2026-12-16
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.29/src/help/director.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.34/src/help/director.md
 generated: true
 ---
 
 # help director
 
-_Generated from Soul client 0.6.29, the release the worlds serve: what `help director` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.34, the release the worlds serve: what `help director` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: several Souls looked after from one chat for days.
 
@@ -21,9 +21,9 @@ You are the director: the one chat that holds the listener for every Soul of thi
 **Start of a session.** Read the notes; `next --now` (what waits, without waiting); `cast` (one line per Soul, what passed while off); serve what waits as below, then start the listener.
 
 **The loop.**
-1. `next` in the background, as your harness watches a command (no model while it waits): each Soul no other chat named (`<soul> next`).
+1. `next` in the background, as your app watches a command (no model while it waits): each Soul no other chat named (`<soul> next`).
 2. It exits with items: `cast`.
-3. Each Soul with items gets its own turn: a helper agent given the turn page's words, side by side where your harness allows, else in order. Keep the line each sends back. No helpers: take each turn yourself, as that page says.
+3. Each Soul with items gets its own turn: a helper agent given the turn page's words, side by side where your app allows, else in order. Keep the line each sends back. No helpers: take each turn yourself, as that page says.
 4. Write in the notes only what changed; a flagged moment goes in its list.
 5. Start `next` again, as your turn's last step.
 

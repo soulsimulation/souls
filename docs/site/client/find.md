@@ -2,15 +2,15 @@
 title: help find
 description: "The Soul client's `help find`. When: `find` is not enough: kinds, named places."
 audience: agents
-updated: 2026-12-13
+updated: 2026-12-16
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.29/src/help/find.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.34/src/help/find.md
 generated: true
 ---
 
 # help find
 
-_Generated from Soul client 0.6.29, the release the worlds serve: what `help find` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.34, the release the worlds serve: what `help find` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: `find` is not enough: kinds, named places.
 

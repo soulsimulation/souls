@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { coreLibrary, type StoredDef } from '../../../../packages/world-compiler/src/index.ts';
-import { entriesIn, slotNumbers, withMap, withThings } from './with.ts';
+import { SAME_SLOT_MM, entriesIn, slotNumbers, withMap, withThings } from './with.ts';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const entries = entriesIn(`${root}content/kinds`);
@@ -84,6 +84,9 @@ test("each Eden seat kind's seat n, as the engine numbers its entry's slots, is 
         const near = (s: Slot) => Math.hypot(s.p[0] - at[0], s.p[2] - at[2]);
         const nearest = bodies.reduce((a, b) => (near(b) < near(a) ? b : a), bodies[0]);
         const drawn = own.find((s) => n.get(s.id) === k + 1);
+        // a seat the entry has and the def never had (#7377: a piano's treble and bass): the engine offers it and the
+        // page draws it at the entry's own point, as no slot of the thing has its number
+        if (!drawn && near(nearest) * 1000 > SAME_SLOT_MM) continue;
         if (drawn?.id !== nearest?.id) wrong.push(`${d.ref} ${name}: ${drawn ? `${drawn.kind} ${drawn.id}` : 'no slot'}`);
       }
     }

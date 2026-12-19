@@ -16,7 +16,7 @@
     "typecheck": "pnpm -r --filter '!@souls/launcher' exec tsc --noEmit -p .",
     "check": "pnpm typecheck && pnpm test",
     "test:mars": "pnpm --filter ./mars/viewer test:engine",
-    "test:client": "node --test --test-concurrency=1 tools/client-eval/*.test.mjs tools/world-launcher/soul/*.test.mjs",
+    "test:client": "node --test --test-concurrency=1 tools/client-eval/*.test.mjs tools/client-eval/*/*.test.mjs tools/world-launcher/soul/*.test.mjs",
     "e2e:smoke": "node e2e/local-smoke.mjs",
     "assets:pull": "node tools/assets/pull.mjs",
     "assets:check": "node tools/assets/pull.mjs --check",

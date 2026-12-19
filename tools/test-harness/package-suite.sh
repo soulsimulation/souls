@@ -9,7 +9,7 @@ for p in "${packages[@]}"; do
   (
     cd "packages/$p" || exit 1
     shopt -s nullglob
-    files=(src/*.test.ts src/core-kit/*.test.ts)
+    files=(src/*.test.ts src/core-kit/*.test.ts src/core-kit/families/*.test.ts)
     [ ${#files[@]} -gt 0 ] || { echo "no test files for $p"; exit 1; }
     node --test --test-reporter=tap --test-concurrency=4 "${files[@]}"
   )
