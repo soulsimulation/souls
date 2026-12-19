@@ -55,10 +55,12 @@ export async function addTo(god, file, { dir, log = () => {}, kinds = libraryKin
     if (a.ok !== true || !a.defines) throw new Error(`${k.kind} was not defined: ${JSON.stringify(a).slice(0, 400)}`);
     full.set(k.kind, [a.defines].flat()[0]);
   }
-  const batch = join(out, 'batch.json');
-  writeFileSync(batch, JSON.stringify({ schema: 'souls-named-batch/1', world: 'eden-2026', note: spec.note, ops: spec.things.map((t) => ({ op: 'place', ...t, kind: full.get(t.kind) })) }, null, 1));
-  const placed = await god('apply-batch', batch);
-  if (!placed.ok) throw new Error(`the things were not all placed: ${JSON.stringify(placed).slice(0, 1500)}`);
+  for (const t of spec.things) {
+    const batch = join(out, `${t.name}.json`);
+    writeFileSync(batch, JSON.stringify({ schema: 'souls-named-batch/1', world: 'eden-2026', note: spec.note, ops: [{ op: 'place', ...t, kind: full.get(t.kind) }] }, null, 1));
+    const placed = await god('apply-batch', batch);
+    if (!placed.ok) throw new Error(`${t.name} was not placed: ${JSON.stringify(placed).slice(0, 1000)}`);
+  }
   log(`added ${full.size} kinds and ${spec.things.length} things`);
   return spec.kinds.map((k) => ({ kind: k.kind, full: full.get(k.kind), from: k.from }));
 }
