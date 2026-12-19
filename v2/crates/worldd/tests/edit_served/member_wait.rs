@@ -208,7 +208,9 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let w = seed_entries(
         &d,
-        &testworld::generate(1, 0).unwrap().text,
+        &testworld::generate(1, std::env::var("WAIT_THINGS").map_or(0, |v| v.parse().unwrap()))
+            .unwrap()
+            .text,
         6,
         (x / 1000 - 4, z / 1000 - 5),
         Some(&entries),

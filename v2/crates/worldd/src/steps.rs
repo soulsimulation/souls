@@ -379,8 +379,10 @@ impl Engine {
             }
             // #8717 part 1b: a passed-over place is tried again when its thing is moved or a member has joined.
             if let Some(asm) = self.asm.as_mut() {
+                let t0 = std::time::Instant::now();
                 let joins = members.iter().map(|m| m.intent).collect();
                 asm.retry_skipped(&tree, plan, &joins);
+                eprintln!("COST retry {} ns", t0.elapsed().as_nanos());
             }
             let work = match child {
                 Some(a) => self
@@ -3289,7 +3291,10 @@ impl Engine {
             asm.approaches.remove(&crew);
             asm.unstate(crew);
             let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
-            let Err(r) = act(self, Verb::Put, put) else {
+            let t_put = std::time::Instant::now();
+            let put = act(self, Verb::Put, put);
+            eprintln!("COST put {} ns", t_put.elapsed().as_nanos());
+            let Err(r) = put else {
                 if let Some(asm) = self.asm.as_mut() {
                     asm.unstalled(crew);
                 }
@@ -3300,6 +3305,7 @@ impl Engine {
             // world asks the ordinary set-down, and the place is passed over once the part is on its way down. A
             // set-down that is refused leaves the crew holding: that refusal is then the build's wait, asked again
             // each pass.
+            let t_count = std::time::Instant::now();
             let off = tree
                 .handle(plan)
                 .zip(tree.handle(ground))
@@ -3316,8 +3322,13 @@ impl Engine {
                 crate::assembly::Stall::AtRest,
                 Some(crate::assembly::STALLED_AT_REST),
             ));
-            if asm.stalls(crew, now, cause, off, skills::route::AT_SPOT) {
-                act(self, Verb::SetDown, BTreeMap::new())?;
+            let up = asm.stalls(crew, now, cause, off, skills::route::AT_SPOT);
+            eprintln!("COST count {} ns", t_count.elapsed().as_nanos());
+            if up {
+                let t_down = std::time::Instant::now();
+                let down = act(self, Verb::SetDown, BTreeMap::new());
+                eprintln!("COST set-down {} ns", t_down.elapsed().as_nanos());
+                down?;
                 // Taken is not yet going down: where the part would rest is judged off the clock first, and a member's
                 // join is no open request, so nothing runs that set-down again but this pass, which asks it again.
                 if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
@@ -3330,7 +3341,10 @@ impl Engine {
                     .unwrap_or_default();
                 let asm = self.asm.as_mut().ok_or_else(stale)?;
                 let reason = crate::assembly::Stated { refusal: r, tested };
-                return Err(asm.skip(tree, (plan, slot), reason, joins));
+                let t_skip = std::time::Instant::now();
+                let said = asm.skip(tree, (plan, slot), reason, joins);
+                eprintln!("COST skip {} ns", t_skip.elapsed().as_nanos());
+                return Err(said);
             }
             let Some(hint) = self
                 .asm
