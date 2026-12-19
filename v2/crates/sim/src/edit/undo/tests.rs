@@ -1258,7 +1258,7 @@ fn the_kept_edits_say_what_they_did_where_and_what_an_undo_took_back() {
     let (told, older) = w.history.told(0, 64);
     assert_eq!((told.len(), older), (3, 0));
     let placed = thing(Did::Placed, new, "souls:key", &in_crate, true);
-    assert_eq!(told[0].things, [placed.clone()]);
+    assert_eq!(told[0].things, std::slice::from_ref(&placed));
     let removed = thing(Did::Removed, key, "souls:key", &in_crate, true);
     assert_eq!(told[1].things, [removed], "a thing that is gone is named");
     // What was placed with things in it is one thing, and the build's step it was.
@@ -1274,7 +1274,11 @@ fn the_kept_edits_say_what_they_did_where_and_what_an_undo_took_back() {
     let undo = w.undo(&mut ok()).expect("undone");
     let (now, _) = w.history.told(0, 64);
     assert_eq!((now.len(), now[0].state), (3, State::Undone));
-    assert_eq!(now[0].things, [placed.clone()], "what the undo took back");
+    assert_eq!(
+        now[0].things,
+        std::slice::from_ref(&placed),
+        "what the undo took back"
+    );
     assert_eq!(
         (now[0].first, now[0].turned),
         (first(&undo.part), Some(w.at))
