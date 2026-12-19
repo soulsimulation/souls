@@ -324,6 +324,7 @@ fn chiba_trace(room: bool) {
                     .collect();
                 let mut tally = Tally::default();
                 let mut refused = None;
+                let mut outdoors = 0;
                 for _ in 0..12_000 {
                     if c.runs.is_empty() {
                         break;
@@ -334,17 +335,19 @@ fn chiba_trace(room: bool) {
                     }
                     let b = *c.controller.body(id(who)).unwrap();
                     let frame = b.pose.frame.node;
+                    // Read with room, a side approach is shut, and its walk may go round by the open ground.
                     assert!(
-                        level.contains_key(&frame),
-                        "the walk stays on Chiba's floors"
+                        level.contains_key(&frame) || (room && frame == t.ground),
+                        "{name} {dir}: the walk leaves Chiba's floors for {frame:?}"
                     );
+                    outdoors += usize::from(frame == t.ground);
                     let x = xform_to(&t.tree, t.tree.handle(frame).unwrap(), ch).unwrap();
                     tally.add(&all, x.point(b.pose.position).unwrap());
                 }
                 on = *c.controller.body(id(who)).unwrap();
                 let arrived = arrived(&c, id(who)).map(|a| (a - began) / 1000);
                 println!(
-                    "{name} {dir} ({goal_name}): {at:?} to {to:?} across [{}]: arrived {arrived:?} ms, refused {refused:?}, ends on level {:?} at {:?}; {} ticks, centre inside a solid on {}",
+                    "{name} {dir} ({goal_name}): {at:?} to {to:?} across [{}]: arrived {arrived:?} ms, refused {refused:?}, ends on level {:?} at {:?}; {} ticks, {outdoors} of them outdoors, centre inside a solid on {}",
                     crossed.join(", "),
                     level.get(&node_of(&on)),
                     mm(on.pose.position),
