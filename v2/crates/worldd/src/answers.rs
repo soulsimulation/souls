@@ -124,8 +124,9 @@
 //! Not here (K18's known limits): a walk or a sit in progress at a kill is not resumed (its intent is taken again
 //! when sent again); one zone a process; a check off the clock that a free-running tick does not find back is not
 //! one of the recorder's inputs, so a lockstep replay, which waits for every check, commits its act at an earlier tick
-//! than the free run did, and commits an edit the free run refused `act.timed-out` for its late check (whether the
-//! recorder should keep when a check comes back is #8711; the tests named `i8670_known_limit_` show both).
+//! than the free run did, and commits an edit the free run refused `act.timed-out` for its late check. Neither the
+//! tick a check was taken back at nor the bodies it read are recorded: what a replay promises, and where that ends,
+//! is the "Replay" section of `docs/architecture/engine-contract.md` (the tests named `i8670_known_limit_` show both).
 // worldd's real clock (`Real`): the one place the process reads time.
 #![allow(clippy::disallowed_methods)]
 
@@ -14788,8 +14789,9 @@ mod tests {
     }
 
     /// What each of #8670's known-limit asserts says when it fails: the limit is gone, and the assert is due a change.
-    const KNOWN_LIMIT: &str = "known limit (#8711): this becomes an equality with the free run once the recorder keeps \
-                               an input for when a check off the clock comes back";
+    const KNOWN_LIMIT: &str = "known limit (\"Replay\" in docs/architecture/engine-contract.md): this becomes an \
+                               equality with the free run once the recorder keeps the tick a late result was taken at \
+                               and what it was checked on";
 
     /// #8670's control: a free-running world whose edit check is back before the next tick commits the edit at that
     /// tick, as lockstep does, and its recording replayed in lockstep gives the same answer at the same tick, the same
