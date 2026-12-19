@@ -1,8 +1,9 @@
 //! #8717: why a joined build waits is a published fact. The reason is in the build's `souls:member-waiting` and on
 //! the build's own node, which is what a member's `look` reads, and it goes when the work goes on. A put refused
 //! because a body is in the way states that body, where the refusal is made: never the carrier who would have walked.
-//! A thing at rest beside the same way is refused earlier, by the walk the feed plans, with another name: its reason is
-//! published like any other and states no fact yet.
+//! A thing at rest beside the same way is refused earlier, by the walk the feed plans, with another name: that refusal
+//! states the thing and no body. A build stopped before its put, a body where its crew would carry the part to, says why
+//! too.
 use super::member_bay::{field, number, pinned, place, slot_kind, staging};
 use super::member_unloaded::flat;
 use super::*;
@@ -11,26 +12,41 @@ use sim::activity::F_MEMBER_WAIT;
 use worldd::assembly::in_slot;
 
 /// A thing nobody carries stands beside the way of the carrier who walks the part in. The feed finds no ground for that
-/// walk and the put is refused as out of reach, the feed's own refusal inside its words: not the refusal a blocked way
-/// makes, so no fact is stated and no body is named. The reason is still on the build's node while it waits, and Leave
-/// is accepted. When a later part states what that refusal was tested against, `tested` here names the thing.
+/// walk and the put is refused as out of reach, the feed's own refusal inside its words: its name and words are as
+/// they were, and it states that it was tested against what is at rest, which thing, and no body. The reason is on the
+/// build's node while it waits, and Leave is accepted. After a restart the node's field is what the world says then, or
+/// empty: never what it said before.
 #[test]
-fn a_put_stopped_by_a_thing_at_rest_is_published_and_names_no_body() {
+fn a_put_stopped_by_a_thing_at_rest_says_the_thing_and_no_body() {
     let clear = waits("member-wait-clear-a", None);
     waits("member-wait-thing", Some((Blocker::Thing, clear)));
 }
 
-/// A body that is no member of the build stands beside that way, and later walks off.
+/// A body that is no member of the build stands beside that way, and later walks off. A member who holds nothing
+/// leaves during the wait.
 #[test]
 fn a_put_stopped_by_a_body_says_that_body_and_the_wait_ends_when_it_goes() {
     let clear = waits("member-wait-clear-b", None);
     waits("member-wait-body", Some((Blocker::Body, clear)));
 }
 
+/// A body that is no member stands where the crew would carry the lifted part on its way to its place. The build
+/// says why it waits within 30 s of world time of the lift, on its own node as any other wait, or the part is seated.
+#[test]
+fn a_build_stopped_on_its_approach_says_why() {
+    let nowhere = Way {
+        from: Vec3::ZERO,
+        to: Vec3::ZERO,
+        other: Vec3::ZERO,
+    };
+    waits("member-wait-approach", Some((Blocker::Approach, nowhere)));
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Blocker {
     Thing,
     Body,
+    Approach,
 }
 
 /// Where the carrier who walks the part in walked, in the same build with nothing in the way: from where it stood as
@@ -178,7 +194,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let beside = blocked_by.map(|(b, way)| {
         way.beside(match b {
             Blocker::Thing => 750_000,
-            Blocker::Body => 520_000,
+            Blocker::Body | Blocker::Approach => 520_000,
         })
     });
     eprintln!("{tag}: {blocked_by:?} beside {beside:?}");
@@ -233,6 +249,8 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let mut stranger_hand = Hand::new(&socket, &w, w.souls[5]);
     let stranger_at = match (blocker, beside) {
         (Some(Blocker::Body), Some(at)) => at,
+        // Where the crew's leading carrier passes with the part lifted.
+        (Some(Blocker::Approach), _) => point(1_020_000, -850_000),
         _ => point(-10_000_000, -2_000_000),
     };
     stranger_hand.walk_to(w.ground, stranger_at);
@@ -277,6 +295,8 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let mut walked = 0usize;
     let mut left = false;
     let mut away = false;
+    let mut lifted_at = None;
+    let mut seen: BTreeMap<(String, bool), usize> = BTreeMap::new();
     let mut remaining = 60_000u64;
     while remaining > 0 {
         pass(&w, Duration::from_millis(250));
@@ -293,7 +313,18 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             for e in &part.effects {
                 for (n, event) in e.events.iter().flatten().enumerate() {
                     let f = &event.fields;
+                    if lifted_at.is_some() {
+                        let on = e.envelope.node == parent;
+                        *seen.entry((event.name.as_str().to_owned(), on)).or_default() += 1;
+                    }
                     match event.name.as_str() {
+                        "souls:member-waiting" if e.envelope.node != parent => {
+                            eprintln!(
+                                "{tag}: a wait on another node at {}: {:?}",
+                                e.envelope.at,
+                                wait_of(f)
+                            );
+                        }
                         "souls:member-waiting" if e.envelope.node == parent => {
                             assert_eq!(read_id(&f[&1]).unwrap(), parent);
                             let wait = wait_of(f);
@@ -342,6 +373,9 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                                 if phase.as_str() == "souls:fit" {
                                     fit_from.get_or_insert(feet);
                                 }
+                                if phase.as_str() == "souls:lifted" {
+                                    lifted_at.get_or_insert(world_tick(&w));
+                                }
                                 fitted |= phase.as_str() == "souls:fitted";
                             }
                         }
@@ -356,8 +390,18 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             walked += 1;
             opener.walk_to(w.ground, far[walked % 2]);
         }
-        if blocker.is_none() && fitted {
+        if (blocker.is_none() || blocker == Some(Blocker::Approach)) && fitted {
             break;
+        }
+        if blocker == Some(Blocker::Approach)
+            && blocked.is_none()
+            && let Some(at) = lifted_at
+        {
+            remaining = remaining.max(250);
+            assert!(
+                world_since(&w, at) < Duration::from_secs(30),
+                "{tag}: the part is lifted, 30 s on it is not seated and the build has said nothing: {seen:?}"
+            );
         }
         let Some(wait) = &blocked else { continue };
         let Some(blocker) = blocker else { continue };
@@ -381,11 +425,8 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
                 assert_eq!(wait.name, "part.out-of-reach", "{wait:?}");
                 assert!(wait.words.contains("not fed from here"), "{wait:?}");
-                assert_eq!(
-                    wait.tested, None,
-                    "this refusal states no fact yet: {wait:?}"
-                );
-                assert_eq!((wait.body, wait.thing), (None, None), "{wait:?}");
+                assert_eq!(wait.tested, Some(0), "tested against what rests: {wait:?}");
+                assert_eq!((wait.body, wait.thing), (None, thing), "{wait:?}");
                 // Leave is accepted during the wait: the third member, who holds nothing, is out at once.
                 let got = crew[2].act("activity:leave", parent, BTreeMap::new());
                 assert_eq!(got.kind, 1, "{got:?}");
@@ -411,11 +452,23 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     wait.words.ends_with(&format!("needs room to pass {it}")),
                     "{wait:?}"
                 );
+                // Leave is accepted during this wait too: the third member, who holds nothing, is out at once.
+                let got = crew[2].act("activity:leave", parent, BTreeMap::new());
+                assert_eq!(got.kind, 1, "{got:?}");
+                assert!(
+                    !joined(served_copy(&w).0.tree())
+                        .iter()
+                        .any(|m| m.body == bodies[2])
+                );
                 // The body in the way walks off by its own Soul's command; nothing else moved it.
                 assert_eq!(body_at(&w, stranger), stood);
                 stranger_hand.walk_to(w.ground, point(-10_000_000, -2_000_000));
                 assert_eq!(socket_end(&mut stranger_hand.s).kind, 1);
                 away = true;
+            }
+            Blocker::Approach => {
+                assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
+                break;
             }
         }
     }
@@ -450,8 +503,13 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         replayed_state(&w, &live);
         return way;
     };
+    if blocker == Blocker::Approach && fitted && blocked.is_none() {
+        eprintln!("{tag}: the part was seated past the body: {seen:?}");
+        return blocked_by.expect("a blocked build").1;
+    }
     let blocked =
         blocked.unwrap_or_else(|| panic!("{tag}: the put was never refused for its way: {said:?}"));
+    eprintln!("{tag}: after the lift: {seen:?}");
     // Until #8719 lands, the wait's event is not one an activity's members are told wherever they stand: a member
     // reads the reason from the build's node. This line goes with that change.
     assert!(!replica::activity::TO_MEMBERS.contains(&"souls:member-waiting"));
@@ -462,6 +520,45 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             assert_eq!(in_slot(live.tree(), site, target), None);
             // Nothing was moved to make room: the thing is where the creator put it.
             assert_eq!(where_is(&w, thing.unwrap()).0, Some(w.ground));
+            replayed_state(&w, &live);
+            // A restart with the field set. What the node says afterwards is what the world said after it started
+            // again (the same reason, found again, or none): the world says one or the other within a minute.
+            let before = logged_all(&w).len();
+            drop((crew, opener, stranger_hand, server));
+            CLOCKS.lock().unwrap().remove(&w.dir);
+            CLOCKED.lock().unwrap().remove(&socket);
+            let server = serve_with(&w, &d.join("r"), None);
+            server.line("listening ", 120);
+            let started = std::time::Instant::now();
+            let mut again: Option<Option<Wait>> = None;
+            let mut settled = 0;
+            while settled < 8 {
+                assert!(
+                    started.elapsed() < Duration::from_secs(60),
+                    "{tag}: a minute after the restart the wait was neither said again nor emptied: {:?}",
+                    looked(served_copy(&w).0.tree())
+                );
+                std::thread::sleep(Duration::from_millis(250));
+                for part in &logged_all(&w)[before..] {
+                    for e in &part.effects {
+                        for event in e.events.iter().flatten() {
+                            if event.name.as_str() == "souls:member-waiting"
+                                && e.envelope.node == parent
+                            {
+                                let wait = wait_of(&event.fields);
+                                again = Some((!wait.name.is_empty()).then_some(wait));
+                            }
+                        }
+                    }
+                }
+                settled += usize::from(again.is_some());
+            }
+            eprintln!("{tag}: after the restart: {again:?}");
+            assert_eq!(looked(served_copy(&w).0.tree()), again.unwrap());
+            return blocked_by.expect("a blocked build").1;
+        }
+        Blocker::Approach => {
+            assert_eq!(looked(live.tree()), Some(blocked));
         }
         Blocker::Body => {
             assert!(away && cleared && fitted, "{said:?}");

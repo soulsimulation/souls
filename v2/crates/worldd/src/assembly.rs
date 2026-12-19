@@ -1808,6 +1808,20 @@ pub fn fed<T>(
     to: (Vec3, Quat),
     feed: &Feed<T>,
 ) -> R<Fed> {
+    fed_stating(t, carriers, from, to, feed, &mut None)
+}
+
+/// [`fed`], and in `unwalked`, where it refuses because a carrier neither walks beside the part nor may let it go
+/// (#8717): that carrier and the straight way it was not given (`feed.walk`: the walkers' ground, cut round what
+/// rests on it, never round a body). What stopped it there is the caller's to name.
+fn fed_stating<T>(
+    t: &T,
+    carriers: &[Carrier],
+    from: (Vec3, Quat),
+    to: (Vec3, Quat),
+    feed: &Feed<T>,
+    unwalked: &mut Option<(Id, Vec3, Vec3)>,
+) -> R<Fed> {
     let walkable = |body, a, b| (feed.walk)(t, body, a, b);
     let (dx, dz) = (to.0.x - from.0.x, to.0.z - from.0.z);
     let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
@@ -1928,6 +1942,7 @@ pub fn fed<T>(
         for j in k..=n {
             if !(feed.bears)(t, at(j)?) {
                 let p = at(j)?.0;
+                *unwalked = Some((c.body, c.feet, beside));
                 return Err(refusal(
                     "part.feed-unborne",
                     format!(
@@ -2025,7 +2040,7 @@ fn step_asides<T>(
             continue;
         };
         // #8717: judged against the ground and the crew's own walks, never a body outside it. Its caller folds this
-        // refusal into the put's own ([`Assembly::put`], "not fed from here"), which states no fact.
+        // refusal into the put's own ([`Assembly::put`], "not fed from here"), which states its own.
         let rest = Tested::AtRest {
             thing: None,
             loose: false,
@@ -3482,9 +3497,17 @@ impl Assembly {
         // (judged where its carriers stand: a feed walks nobody to a place first).
         let rests = bay && !s.stands(pk.as_str()) && !joins.is_empty();
         let mut feeding = None;
+        let mut unwalked = None;
         let mut walks = match (straight, feed.filter(|_| rests)) {
             (Ok(w), _) => w,
-            (Err(mut r), Some(feed)) => match fed(&*tree, carriers, from, end, feed) {
+            (Err(mut r), Some(feed)) => match fed_stating(
+                &*tree,
+                carriers,
+                from,
+                end,
+                feed,
+                &mut unwalked,
+            ) {
                 Ok(f) => {
                     let w = f.walks.clone();
                     feeding = Some(f);
@@ -3537,7 +3560,18 @@ impl Assembly {
                         "{whence}; not fed from here: {} ({}); not set in: {}",
                         why.name, why.detail, r.detail
                     );
-                    return Err(r);
+                    // #8717: the feed's walk beside the part was judged against the ground and what rests on it,
+                    // never a body. The fact is kept with this refusal as it is returned; its name and words stay.
+                    let tested = unwalked.map(|(body, a, b)| {
+                        let room = (feed.radius)(body) + sim::ground::CUT_ROOM;
+                        let met = met_at_rest(tree, ground, a, b, room);
+                        Tested::AtRest {
+                            thing: met.map(|m| m.0),
+                            loose: met.is_some_and(|m| m.1),
+                        }
+                    });
+                    let stated = Stated { refusal: r, tested };
+                    return Err(Self::state(&mut self.stated, activity, stated));
                 }
             },
             // #5067: refused, it says where the crew's node would be admitted from, nearest where it is: the same

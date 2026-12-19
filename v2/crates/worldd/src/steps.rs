@@ -951,7 +951,13 @@ impl Engine {
     }
 
     fn build_wait(&mut self, tree: &mut Tree, activity: Id, next: Option<BuildWait>, now: Micros) {
-        if self.build_waits.get(&activity) == next.as_ref() {
+        // A wait written before a restart is on the node and not in memory (#8717): work that goes on empties it.
+        let kept = || {
+            let node = tree.handle(activity).and_then(|h| tree.node(h));
+            node.and_then(|n| n.fields().get(&sim::activity::F_MEMBER_WAIT))
+                .is_some_and(|v| !matches!(v, Value::Map(m) if m.is_empty()))
+        };
+        if self.build_waits.get(&activity) == next.as_ref() && (next.is_some() || !kept()) {
             return;
         }
         let (reason, tested) = match &next {
