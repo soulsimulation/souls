@@ -3,10 +3,14 @@
   "kind": "eden:piano",
   "owner": "thing",
   "state": {
-    "music": {"n":28,"type":"enum","values":["silent","calm","happy","sad"],"default":"silent","audience":{"rule":"everyone"}}
+    "music": {"n":28,"type":"enum","values":["silent","calm","happy","sad"],"default":"silent","audience":{"rule":"everyone"}},
+    "carry_crew": { "n": 29, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } }
   },
   "links": {"player":{"n":1,"from":"soul","most":2,"audience":{"rule":"everyone"}},"primo":{"n":2,"from":"soul","most":1,"audience":{"rule":"everyone"}},"secondo":{"n":3,"from":"soul","most":1,"audience":{"rule":"everyone"}}},
-  "points": {"bench_back":{"role":"stand","at_mm":[0,0,1100]},"treble_back":{"role":"stand","at_mm":[190,0,1100]},"bass_back":{"role":"stand","at_mm":[-190,0,1100]},"keys":{"role":"contact","at_mm":[0,780,100]}},
+  "points": {"bench_back":{"role":"stand","at_mm":[0,0,1100]},"treble_back":{"role":"stand","at_mm":[190,0,1100]},"bass_back":{"role":"stand","at_mm":[-190,0,1100]},"keys":{"role":"contact","at_mm":[0,780,100]},
+    "grip_left": { "role": "grip", "at_mm": [-710, 600, -37], "hand_offsets_mm": [[0, 0, -257], [0, 0, 257]] },
+    "grip_right": { "role": "grip", "at_mm": [710, 600, -37], "hand_offsets_mm": [[0, 0, -257], [0, 0, 257]] }
+  },
   "slots": {"bench":{"admits":"body","posture":"sit","most":1,"at_mm":[0,475,650],"yaw_mdeg":180000,"stand":"bench_back"},"treble":{"admits":"body","posture":"sit","most":1,"at_mm":[190,475,650],"yaw_mdeg":180000,"stand":"treble_back"},"bass":{"admits":"body","posture":"sit","most":1,"at_mm":[-190,475,650],"yaw_mdeg":180000,"stand":"bass_back"}},
   "roles": {"primo":{"need":"required","open":true,"turns":false,"places":{"in":"this","slots":["treble"],"posture":"sit"}},"secondo":{"need":"required","open":true,"turns":false,"places":{"in":"this","slots":["bass"],"posture":"sit"}}},
   "geometry": {"bounds_mm":[1420,1290,1100]},

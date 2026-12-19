@@ -1199,7 +1199,7 @@ under the rule they break; the rest are checked on top (`tools/entry/check.mjs`,
 | `bounded` | a link without `most`; state, links, forms or parts over the budget (`BUDGET`: 32 forms, 48 for a body's family, which cannot be split) | slots and lists carry `most` |
 | `way-out` | a form no sequence of forms can reach (a chain of needs with no start), or a form for its holder on a thing that offers no way to hold it (no take; for a vehicle, no drive seat a body can take) | no |
 | `moves` | a thing says neither how it moves nor how long it lasts loose | no |
-| `crew` | a thing whose `motion.how` is `two_souls` says no `state.carry_crew`, has fewer `grip` points than that crew, or has its outermost grips more than 0.36 m in from the ends of its longest side (#8802). The kinds that stood so when the rule came are listed in `tools/entry/cases/no-crew-grips.json`; a kind that gets its grips leaves the list | no |
+| `crew` | a thing whose `motion.how` is `two_souls` says no `state.carry_crew`, has fewer `grip` points than that crew, or has its outermost grips not apart along its longest side, or more than 0.36 m in from its ends (#8802). The kinds that stood so when the rule came are listed in `tools/entry/cases/no-crew-grips.json`; a kind that gets its grips leaves the list | no |
 | `card` | no card, or a card whose purpose text is over 80 characters | no (a card that is given must name a text entry) |
 | `no-labels` | a mood word in the card | no |
 | `refs` | a kind that is not loaded, or kinds in a circle | no |

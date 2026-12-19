@@ -85,7 +85,7 @@ const both = (...p) => Promise.all(p);
 
 async function meet(seats) {
   for (const s of seats) ids[s.label] = (await s.join()).body;
-  for (const word of ['stock', 'pocket']) for (const f of (await seats[0].cli('find', word)).found ?? []) ids[f.name.split(' ').at(-1)] = f.id;
+  for (const word of ['stock', 'pocket']) for (const f of (await seats[0].cli('find', word, '--limit', '40')).found ?? []) ids[f.name.split(' ').at(-1)] = f.id;
   viewer = await streamViewer({ world });
   if (!await viewer.until((v) => Object.values(ids).every((id) => v.nodes.has(pageKey(id))), 30_000)) throw new Error(`the stream lacks a thing: ${viewer.errors.join(' ')}`);
 }
@@ -181,6 +181,8 @@ async function carry() {
     await both(ada(`carry grip @${is} front --wait`), bo(`carry grip @${is} back --wait`));
     const take = filmed && is === CARRIED[0].is ? await film(at) : null;
     ids.crew = (await ada('carry offer @bo --wait')).crew;
+    // Bo's own copy must have the offer before Bo answers it: a seat decides from what it has been told
+    for (let i = 0; i < 25 && !JSON.stringify(await b.cli('look')).includes(ids.crew); i++) await sleep(200);
     await bo('carry accept Ada --wait');
     await ada(`carry lift @crew @${is} --wait`);
     await stand('lifted');

@@ -6,7 +6,8 @@ import { REPO_ROOT } from '../../lib/paths.mjs';
 
 const GROUND = 'v2/crates/worldd/tests/fixtures/party-benches.facts.json';
 const ENTRY = { chair: 'seating/chair', bench: 'seating/bench', table: 'furniture/table', bowl: 'kitchen/bowl', lamp: 'lights/floor_lamp', crates: 'construction/pallet_crates', counter: 'furniture/shop_counter',
-  workbench: 'furniture/workbench', desk: 'furniture/office_desk', longtable: 'furniture/long_table', picnic: 'furniture/picnic_table', bed: 'rest/bed' };
+  workbench: 'furniture/workbench', desk: 'furniture/office_desk', longtable: 'furniture/long_table', picnic: 'furniture/picnic_table', bed: 'rest/bed',
+  oldbench: 'repair/repairable_bench', pew: 'seating/pew', log: 'seating/log', pool: 'play/pool_table', piano: 'rest/piano', bunk: 'rest/bunk', shelving: 'storage/shop_shelving', canoe: 'vehicles/canoe', rowboat: 'vehicles/rowing_boat' };
 const entryOf = (k) => JSON.parse(readFileSync(join(REPO_ROOT, 'content/kinds', `${ENTRY[k]}.json`), 'utf8'));
 
 /** Where each thing starts: [x, z] metres and degrees about +y. */
@@ -42,6 +43,15 @@ export const CARRIED = [
   { name: 'stock workbench', is: 'workbench', at: [-6, -10] },
   { name: 'stock desk', is: 'desk', at: [-6, 10] },
   { name: 'stock picnic', is: 'picnic', at: [-6, 15] },
+  { name: 'stock oldbench', is: 'oldbench', at: [10, 15] },
+  { name: 'stock pew', is: 'pew', at: [10, 10] },
+  { name: 'stock log', is: 'log', at: [10, 5] },
+  { name: 'stock pool', is: 'pool', at: [10, 0] },
+  { name: 'stock piano', is: 'piano', at: [10, -5] },
+  { name: 'stock bunk', is: 'bunk', at: [10, -10], yaw: 90 },
+  { name: 'stock shelving', is: 'shelving', at: [10, -15] },
+  { name: 'stock canoe', is: 'canoe', at: [-6, -15], yaw: 90 },
+  { name: 'stock rowboat', is: 'rowboat', at: [-6, -20], yaw: 90 },
 ];
 
 /** A thing walked round has one box, its entry's bounds, as the world gives a thing its creator places. The bowl has none. */

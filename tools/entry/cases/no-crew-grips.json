@@ -1,5 +1,6 @@
 {
   "_": "Kinds that say two Souls move them and have no grips a crew can use yet (#8802). The check gate lets these stand and refuses any other. Take a kind out when it gets its grips; add none.",
-  "end_grips_to_come": ["eden:bunk", "eden:canoe", "eden:drum_kit", "eden:log", "eden:pew", "eden:piano", "eden:pool_table", "eden:projector_screen", "eden:repairable_bench", "eden:rowing_boat", "eden:screen", "eden:shop_shelving", "eden:wall_board"],
+  "too_high_to_hold_upright": ["eden:screen", "eden:wall_board"],
+  "loose_pieces": ["eden:drum_kit", "eden:projector_screen"],
   "taller_than_wide": ["eden:arcade_cabinet", "eden:bookcase", "eden:bookshelf", "eden:conference_question", "eden:fridge", "eden:parasol_table", "eden:podium", "eden:wardrobe"]
 }

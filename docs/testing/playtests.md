@@ -176,7 +176,7 @@ node tools/playtest/room-two-ways/room.mjs creator --dir .local/<fresh folder>
 node tools/playtest/room-two-ways/room.mjs carry --dir .local/<fresh folder>
 ```
 
-`carry` (#8802) has the two residents lift the bench and five other things that need two, carry each 5 m over open
+`carry` (#8802) has the two residents lift the bench and fourteen other things that need two, carry each 5 m over open
 ground and set it down; it fails when one is refused or falls short. `--film` records the bench from the page.
 
 ### A gathering rehearsed in a borrowed room

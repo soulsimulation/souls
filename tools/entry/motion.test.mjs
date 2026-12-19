@@ -105,7 +105,7 @@ test('#8802: the kinds still without crew grips are exactly those listed, and on
   const without = all.filter(e => e?.motion?.how === 'two_souls' && crewGripFault(e)).map(e => e.kind);
   assert.deepEqual(without.sort(), [...C.NO_CREW_GRIPS].sort());
   // The list only gets shorter: lower this with every kind that leaves it, never raise it.
-  assert.ok(C.NO_CREW_GRIPS.length <= 21, `${C.NO_CREW_GRIPS.length} kinds without crew grips, over 21: give the new one its grips`);
+  assert.ok(C.NO_CREW_GRIPS.length <= 12, `${C.NO_CREW_GRIPS.length} kinds without crew grips, over 12: give the new one its grips`);
   const listed = JSON.parse(readFileSync(root + 'content/kinds/seating/bench.json', 'utf8'));
   listed.kind = C.NO_CREW_GRIPS[0];
   assert.deepEqual(C.checkText(JSON.stringify(listed)).findings.map(f => f.rule), ['crew']);
