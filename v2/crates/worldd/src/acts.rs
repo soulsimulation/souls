@@ -335,6 +335,19 @@ fn place_stand(entry: &Json, slot: &str) -> Option<[i64; 3]> {
     }
 }
 
+/// Whether form `f` needs its thing argument `key` in the actor's hand (`held_by_actor`, #8799).
+fn needs_in_hand(f: &Json, key: &str) -> bool {
+    f.get("needs")
+        .and_then(Json::arr)
+        .unwrap_or(&[])
+        .iter()
+        .any(|n| {
+            let thing = n.get("thing").and_then(|t| t.get("arg"));
+            n.get("need").and_then(Json::str) == Some("held_by_actor")
+                && thing.and_then(Json::str) == Some(key)
+        })
+}
+
 /// Whether form `f` walks to the place its slot argument `key` names.
 fn walks_to(f: &Json, key: &str) -> bool {
     f.get("steps")
@@ -6141,14 +6154,21 @@ impl Acts {
             // is made ([`put_point`]: the place's stand point, else its own; the act's thing when the place is not
             // known): the body walks there alone, so one further off is refused `out-of-reach` by its name before any
             // walk, never moved to the place from afar. Told before a place none free: the bicycle first. One the caller
-            // named is measured so too when the form walks to the place it goes into (#8799).
-            if let Some(f) = entry.get("forms").and_then(|f| f.get(form)) {
+            // named is measured so too when the form walks to the place it goes into (#8799): not one the form needs in
+            // the hand, which is refused as not held however far it is, and not for a place kept from the Soul in a closed
+            // container, which the refusal would tell the nearness of.
+            if let Some(f) = entry
+                .get("forms")
+                .and_then(|f| f.get(form))
+                .filter(|_| !hidden_from(tree, &self.kinds, *node, soul_of(tree, body)))
+            {
                 for (key, _) in f.get("takes").and_then(Json::obj).unwrap_or(&[]) {
                     if let Some(skills::form_runner::Arg::Node(t)) = all.get(key)
                         && !selected.iter().any(|(_, c)| c == t)
                         && let Some(into) = put_into(f, key)
                         && matches!(all.get(into), Some(skills::form_runner::Arg::Name(_)))
                         && walks_to(f, into)
+                        && !needs_in_hand(f, key)
                         && put_needs(tree, &self.kinds, f, into, (*node, Some(*node)), body, &all)
                             .contains(t)
                     {
