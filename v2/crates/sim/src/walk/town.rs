@@ -270,6 +270,8 @@ pub struct Town {
     /// The walks planned on ground the last installs changed, not yet planned again: each body with how soon its
     /// route reaches the change (its index in the ground the plan crossed; 0 for the node it stood on).
     pub stale: BTreeMap<Id, usize>,
+    /// The ground the installs cut again since it was last asked for ([`Town::take_recut`], #8794).
+    recut: Recut,
     /// Who may wade or swim, who stands in the water, and the open ground's wet surfaces (#3225).
     pub water: Water,
 }
@@ -841,6 +843,24 @@ impl RebindSurfaces {
     }
 }
 
+/// The ground a town's installs cut again (#8794): where what a body may stand on can differ from before, at the place a
+/// thing left and the one it came to alike.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Recut {
+    /// The floors read again.
+    pub floors: BTreeSet<Id>,
+    /// The open ground's squares ([`crate::ground::SQUARE`]) cut again.
+    pub squares: BTreeSet<(i32, i32)>,
+    /// Whether the open ground was built whole instead.
+    pub whole: bool,
+}
+
+impl Recut {
+    pub fn is_empty(&self) -> bool {
+        self.floors.is_empty() && self.squares.is_empty() && !self.whole
+    }
+}
+
 /// A square of the open ground cut again: where it is, its dry pieces, per piece and triangle whether it lies on the
 /// terrain, and its wet pieces (#5602).
 pub type Square = ((i32, i32), Vec<Piece>, Vec<Vec<bool>>, crate::ground::Wet);
@@ -1131,6 +1151,7 @@ impl Town {
             planned: BTreeMap::new(),
             planned_squares: BTreeMap::new(),
             stale: BTreeMap::new(),
+            recut: Recut::default(),
             water: Water::default(),
         })
     }
@@ -2437,6 +2458,16 @@ impl Town {
         self.install_then(r, part, || Ok(()))
     }
 
+    /// The ground the installs cut again since the last call (#8794).
+    pub fn take_recut(&mut self) -> Recut {
+        std::mem::take(&mut self.recut)
+    }
+
+    /// Whether an install cut ground again since [`Town::take_recut`] was last called.
+    pub fn was_recut(&self) -> bool {
+        !self.recut.is_empty()
+    }
+
     /// All map and tree input checks precede the paired live write. Its refusal rolls the town tree back;
     /// its success leaves only installation of already checked geometry, with no fallible input check.
     pub fn install_then<T>(
@@ -2551,6 +2582,12 @@ impl Town {
             _ => None,
         };
         let ground = self.ground;
+        let floors = touched.iter().copied().filter(|n| *n != ground);
+        self.recut.floors.extend(floors);
+        match &cut {
+            Some(cut) => self.recut.squares.extend(cut),
+            None => self.recut.whole |= touched.contains(&ground),
+        }
         for (size, (f, _)) in classes {
             let (Some(g), Some(b)) = (self.classes.get_mut(&size), after.classes.get(&size)) else {
                 unreachable!("check_install matched the prepared classes");
@@ -2990,6 +3027,7 @@ impl Town {
             planned: BTreeMap::new(),
             planned_squares: BTreeMap::new(),
             stale: BTreeMap::new(),
+            recut: Recut::default(),
             water: Water::default(),
         }
     }
@@ -3046,6 +3084,7 @@ impl Town {
             planned: BTreeMap::new(),
             planned_squares: BTreeMap::new(),
             stale: BTreeMap::new(),
+            recut: Recut::default(),
             water: Water::default(),
         };
         Ok((town, planner))

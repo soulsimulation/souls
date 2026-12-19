@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { PlayDelay } from '../src/play-delay.ts';
 import { test } from 'node:test';
-import { arrivalsOf, FRAME, holdsOf, measure, play, SETTLE } from '../../../tools/smooth/holds.mjs';
+import { arrivalsOf, FRAME, holdsOf, lost, measure, play, SETTLE } from '../../../tools/smooth/holds.mjs';
 import { askedDirectly, recorded, TRACES } from '../../../tools/smooth/traces.mjs';
 
 const pins = (r) => ({ freezesPer10s: +r.freezesPer10s.toFixed(2), runsWithFreezes: r.runsWithFreezes, shorterPer10s: +r.shorterPer10s.toFixed(2), longestMs: Math.round(r.longestMs), heldFrames: r.heldFrames, latencyMs: Math.round(r.latencyMs) });
@@ -34,14 +34,17 @@ test('#8093 the picture never plays below 0.9 of its rate, on any line, and on a
     assert.ok(m.slowest >= 0.9 && m.slowShare === 0, `${name}: ${m.slowest.toFixed(3)} at the lowest`);
     if (!['on-time', 'lab', 'jitter', 'asked'].includes(name)) continue;
     const fixed = measure(line(), { runs: 4, delay: 12 });
-    for (const k of ['slowest', 'fastest', 'latencyMs', 'freezesPer10s', 'handsLateMs']) assert.equal(m[k], fixed[k], `${name}: ${k}`);
+    for (const k of ['slowest', 'fastest', 'latencyMs', 'freezesPer10s']) assert.equal(m[k], fixed[k], `${name}: ${k}`);
   }
 });
 
 test('#8093 a thing taken or put down by hand changes as the picture reaches it, also while the delay is raised', () => {
   for (const name of ['poor', 'stall', 'edge']) {
-    const m = measure(TRACES[name](), { runs: 8 });
-    assert.equal(m.handsLateShare, 0, `${name}: ${(m.handsLateShare * 100).toFixed(1)} % late, by ${m.handsLateMs.toFixed(0)} ms at most`);
+    // #8850: also when it is taken again at once; at 12 ticks and at the following delay
+    for (const gap of [0.3, 0.5, 1]) for (const delay of [12, undefined]) {
+      const m = lost(TRACES[name](), gap, { runs: 4, delay });
+      assert.ok(m.setDowns > 20 && m.share === 0, `${name}, taken again ${gap} s later: ${(m.share * 100).toFixed(1)} % of ${m.setDowns} set-downs with a frame that draws the thing nowhere or twice`);
+    }
   }
   assert.ok(measure(TRACES.poor(), { runs: 2 }).longestDelay >= 14, 'the delay was raised');
 });

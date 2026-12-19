@@ -1534,13 +1534,43 @@ async fn g7b_standalone_metadata_creator_still_edits_without_a_directory() {
     );
 }
 
+/// The rows of the public event index in the world's history export, as its archiver thread has written them so far.
+fn public_rows(w: &Seeded) -> Vec<replica::history::events::Row> {
+    let mut files = Vec::new();
+    let events = w.dir.join("history/history/everyone/events");
+    for day in std::fs::read_dir(&events).into_iter().flatten().flatten() {
+        let p = day.path();
+        // A `.tmp` is an index being written (`view_out::write_whole`), renamed over its key once whole: the
+        // origin never serves it, and reading it beside its key reads each row twice.
+        if p.extension().is_some_and(|x| x == "tmp") {
+            continue;
+        }
+        if p.is_dir() {
+            files.extend(
+                std::fs::read_dir(&p)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|h| h.path())
+                    .filter(|h| h.extension().is_none_or(|x| x != "tmp")),
+            );
+        } else {
+            files.push(p);
+        }
+    }
+    files
+        .iter()
+        .filter_map(|f| replica::history::events::EventIndex::read(&std::fs::read(f).ok()?).ok())
+        .flat_map(|x| x.rows)
+        .collect()
+}
+
 /// #5006 row 14 (N2's test world, in CI): a creator's edit and its undo, through a real gateway, reach the world's
 /// public event index as its archiver thread writes it into the history export the page reads (nothing asks the
 /// world): a `souls:placed` row, the wall's own `souls:made` and a `souls:undone` row, each by the creator, the undo's after
 /// the edit's.
 #[tokio::test(flavor = "multi_thread")]
 async fn row14_a_creators_edit_and_its_undo_reach_the_public_event_index() {
-    use replica::history::events::EventIndex;
     let d = scratch("row14");
     let w = seed(
         &d,
@@ -1574,33 +1604,9 @@ async fn row14_a_creators_edit_and_its_undo_reach_the_public_event_index() {
     assert_eq!(got.kind, 1, "and is undone: {got:?}");
     // The open day's index is written at most every 5 s while parts come (`serve.rs` `VIEWS_EVERY`): read every
     // object of it in the export until the creator's two rows are there.
-    let events = w.dir.join("history/history/everyone/events");
     let creators = || -> Vec<(i64, String)> {
-        let mut files = Vec::new();
-        for day in std::fs::read_dir(&events).into_iter().flatten().flatten() {
-            let p = day.path();
-            // A `.tmp` is an index being written (`view_out::write_whole`), renamed over its key once whole: the
-            // origin never serves it, and reading it beside its key reads each row twice.
-            if p.extension().is_some_and(|x| x == "tmp") {
-                continue;
-            }
-            if p.is_dir() {
-                files.extend(
-                    std::fs::read_dir(&p)
-                        .into_iter()
-                        .flatten()
-                        .flatten()
-                        .map(|h| h.path())
-                        .filter(|h| h.extension().is_none_or(|x| x != "tmp")),
-                );
-            } else {
-                files.push(p);
-            }
-        }
-        let mut rows: Vec<(i64, String)> = files
-            .iter()
-            .filter_map(|f| EventIndex::read(&std::fs::read(f).ok()?).ok())
-            .flat_map(|x| x.rows)
+        let mut rows: Vec<(i64, String)> = public_rows(&w)
+            .into_iter()
             .filter(|r| r.actor == creator)
             .map(|r| (r.at, r.kind.as_str().to_owned()))
             .collect();
@@ -1625,6 +1631,111 @@ async fn row14_a_creators_edit_and_its_undo_reach_the_public_event_index() {
     );
     assert_eq!(rows[0].0, rows[1].0, "one edit: {rows:?}");
     assert!(rows[1].0 < rows[2].0, "the undo after the edit: {rows:?}");
+}
+
+/// #8837: a served world tells its archiver which kinds are closed containers, so nothing of a mug that its creator
+/// puts in a chest, and takes out by an undo, is in the public event index; the same mug in the open is.
+#[tokio::test(flavor = "multi_thread")]
+async fn row14_what_is_put_in_a_closed_chest_stays_out_of_the_public_event_index() {
+    let d = scratch("row14-chest");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    for (folder, file) in [("storage", "chest.json"), ("food", "coffee_mug.json")] {
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../content/kinds")
+                .join(folder)
+                .join(file),
+            entries.join(file),
+        )
+        .unwrap();
+    }
+    let facts = testworld::generate(1, 0).unwrap().text;
+    let w = seed_entries(&d, &facts, 1, (-40, 30), Some(&entries));
+    let bucket = d.join("bucket");
+    let (c, creator) = creator(0xc7);
+    record(&bucket, &w, c);
+    let socket = d.join("s");
+    let s = serve(&w, &socket, &bucket);
+    s.line("listening ", 60);
+    let (_, rules) = served_copy(&w);
+    let pinned = |plain: &str| {
+        let full = |k: &&String| replica::world_model::plain(k) == plain;
+        rules.kinds.keys().find(full).expect("pinned").clone()
+    };
+    let (chest, mug) = (pinned("eden:chest"), pinned("eden:coffee_mug"));
+    let inside = *rules.kinds[&chest].slots.keys().next().expect("its slot");
+    let place = |kind: &str, parent: Id, slot: Option<u64>, x: i64| Op::Place {
+        name: 1,
+        kind: Name::new(kind).unwrap(),
+        parent: Ref::Node(parent),
+        at: Spot {
+            slot,
+            position: slot.map_or(Vec3::new(x, 0, 30 * M), |_| Vec3::ZERO),
+            orientation: Quat::IDENTITY,
+            support: slot.map_or(
+                Support::Surface {
+                    surface: parent,
+                    height: 0,
+                },
+                |_| Support::Slot,
+            ),
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let (url, tokens) = gateway(&socket, &[creator]).await;
+    let mut ws = sign_in(&url, &tokens[0]).await;
+    let op = place(&chest, w.ground, None, -30 * M);
+    let (got, _) = send(&mut ws, edit_intent(&w, creator, 1, 0, op)).await;
+    assert_eq!(got.kind, 1, "a chest on the ground: {got:?}");
+    let chest = got.names[&1];
+    let op = place(&mug, w.ground, None, -26 * M);
+    let (got, _) = send(&mut ws, edit_intent(&w, creator, 2, got.version, op)).await;
+    assert_eq!(got.kind, 1, "a mug on the ground: {got:?}");
+    let open = got.names[&1];
+    let op = place(&mug, chest, Some(inside), 0);
+    let (got, _) = send(&mut ws, edit_intent(&w, creator, 3, got.version, op)).await;
+    assert_eq!(got.kind, 1, "a mug in the chest: {got:?}");
+    let hidden = got.names[&1];
+    let (got, _) = send(
+        &mut ws,
+        asked_intent(&w, creator, 4, got.version, &Asked::Undo),
+    )
+    .await;
+    assert_eq!(got.kind, 1, "and out of it, undone: {got:?}");
+    // Last, what everyone may see: once its row is there, so are those of all that went before.
+    let op = Op::Remove {
+        node: Ref::Node(open),
+    };
+    let (got, _) = send(&mut ws, edit_intent(&w, creator, 5, got.version, op)).await;
+    assert_eq!(got.kind, 1, "the open mug is removed: {got:?}");
+    let end = Instant::now() + Duration::from_secs(60);
+    let rows = loop {
+        let mut rows = public_rows(&w);
+        rows.retain(|r| r.actor == creator);
+        rows.sort_by_key(|r| r.at);
+        if rows.iter().any(|r| r.kind.as_str() == "souls:removed") || Instant::now() > end {
+            break rows;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+    let told: Vec<(&str, Id)> = rows.iter().map(|r| (r.kind.as_str(), r.node)).collect();
+    assert!(
+        told.iter().all(|(_, n)| *n != hidden),
+        "the hidden mug {hidden:?} is never named: {told:?}"
+    );
+    assert_eq!(
+        told,
+        [
+            ("souls:placed", w.ground),
+            ("souls:made", chest),
+            ("souls:placed", w.ground),
+            ("souls:made", open),
+            ("souls:removed", open),
+        ],
+        "the open ground's edits, and nothing at the chest"
+    );
 }
 
 /// #3923: BUILDSAFE on a served world, in CI (N2's test world, no Eden facts): a wall where a Soul stands, once its
