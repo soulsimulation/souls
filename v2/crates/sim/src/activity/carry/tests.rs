@@ -3432,3 +3432,165 @@ fn recovery_uses_the_recorded_height_over_the_floor_to_find_what_the_load_rests_
         assert_eq!(rest_top(&fixed, &recorded, node, &[]).unwrap(), expected);
     }
 }
+
+/// What a load rests on is read where it is set down, never carried over from where its carry was before (#8741): a
+/// crew that walked from one floor of a building to the next sets its load down by what lies on that floor. Two floors
+/// 3 m apart share one frame, so nothing about the crew's shape changes on the way. The load is a sheet 2600 by 900 mm.
+mod set_down_on_another_floor {
+    use replica::ids::Id;
+    use replica::pose::{Quat, Vec3};
+    use replica::world_model::Audience;
+
+    use super::super::{Carry, Fixed, Load, Quad};
+
+    const UP: i64 = 3_000_000;
+    const TOP: i64 = 300_000;
+
+    /// A building of two floors: downstairs a box 0.2 m high at (-3, -3) m, upstairs one 0.3 m high at (3, 3) m.
+    const TWO_FLOORS: &str = r#"{
+      "format": "souls/import-eden/1",
+      "kinds": [{"ref": "core-hall@1", "hash": "aa", "name": "core:hall", "form": "point"},
+                {"ref": "core-crate@1", "hash": "ab", "name": "core:crate", "form": "point"}],
+      "things": [
+        {"id": "e_hall", "def": "core-hall@1", "ref": "core-hall@1", "parent": null, "pose": [0, 0, 0, 0],
+         "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-hall",
+         "floors": [{"level": 0, "y": 0, "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]},
+                    {"level": 1, "y": 3000, "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]}],
+         "rooms": [{"id": "low", "name": "Low", "floor": 0, "pose": [0, 0, 0, 0], "height": 2400,
+                    "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]},
+                   {"id": "high", "name": "High", "floor": 1, "pose": [0, 3000, 0, 0], "height": 2400,
+                    "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]}]},
+        {"id": "e_low", "def": "core-crate@1", "ref": "core-crate@1", "parent": "e_hall",
+         "pose": [-3000, 0, -3000, 0], "world": [-3000, 0, -3000, 0], "scale_ppm": 1000000,
+         "slot": {"room": "low"}, "name": "low-box", "solids": [[0, 0, 150, 150, 0, 0, 200, 0, 0]]},
+        {"id": "e_high", "def": "core-crate@1", "ref": "core-crate@1", "parent": "e_hall",
+         "pose": [3000, 0, 3000, 0], "world": [3000, 3000, 3000, 0], "scale_ppm": 1000000,
+         "slot": {"room": "high"}, "name": "high-box", "solids": [[0, 0, 150, 150, 0, 0, 300, 0, 0]]}
+      ],
+      "doors": [],
+      "places": [],
+      "bake": {"things": 3},
+      "byRef": {"core-hall@1": 1, "core-crate@1": 2}
+    }"#;
+
+    fn sheet() -> Load {
+        Load {
+            half: Vec3::new(1_300_000, 9_000, 450_000),
+            above: 0,
+            ..Load::board()
+        }
+    }
+
+    /// The two ends of a crew about (x, z) on the floor `y` up, the front ahead along x.
+    fn crew(x: i64, y: i64, z: i64) -> (Vec3, Vec3) {
+        (
+            Vec3::new(x + 1_000_000, y, z),
+            Vec3::new(x - 1_000_000, y, z),
+        )
+    }
+
+    /// A carry begun on the lower floor, held at (x, z) on it.
+    fn begun(im: &import_eden::Import, x: i64, z: i64) -> Carry {
+        let world = im.nodes["world"];
+        let mut carry = Carry::new(
+            world,
+            Id::new(world.scope(), 999_999).unwrap(),
+            im.nodes["e_hall/floor-0"],
+            Audience::Everyone,
+            super::header(world),
+            im.rules.clone(),
+        );
+        carry.load = sheet();
+        carry.span = 2_000_000;
+        let (f, b) = crew(x, 0, z);
+        let (p, q) = carry.node_at(f, b).unwrap();
+        carry.track.push((0, p, q));
+        carry
+    }
+
+    /// How far above its carriers' floor `carry`'s load rests, its crew walked to (x, z) on the floor `y` up (`node`)
+    /// and setting it down there ([`Carry::set_down`], its track's end).
+    fn rests(im: &import_eden::Import, carry: &mut Carry, node: &str, at: [i64; 3]) -> i64 {
+        let [x, y, z] = at;
+        let (f, b) = crew(x, y, z);
+        let (p, q) = carry.node_at(f, b).unwrap();
+        carry.track.push((1, p, q));
+        let transfer = Id::new(im.nodes["world"].scope(), 999_998).unwrap();
+        carry
+            .set_down(&im.tree, 2, im.nodes[node], f, b, None, transfer)
+            .unwrap();
+        let (on, rest, _) = carry.hoist.take().expect("on its way down").rest;
+        assert_eq!(on, im.nodes[node]);
+        let floor = Vec3::new(p.x, p.y - carry.load.carried, p.z);
+        rest.y - carry.load.resting(floor, q).unwrap().0.y
+    }
+
+    /// Never stopped on its way, set down on the next floor: on the top of the box there, on the floor clear of it, and
+    /// on the floor over where a box stands on the floor below.
+    #[test]
+    fn a_load_never_stopped_rests_on_what_is_on_the_floor_it_is_set_down_on() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        for (at, up) in [
+            ([3_000_000, UP, 3_000_000], TOP),
+            ([-3_000_000, UP, 3_000_000], 0),
+            ([-3_000_000, UP, -3_000_000], 0),
+        ] {
+            let mut carry = begun(&im, 0, 0);
+            assert_eq!(
+                rests(&im, &mut carry, "e_hall/floor-1", at),
+                up,
+                "set down at {at:?}"
+            );
+        }
+    }
+
+    /// Stopped by a wall over a box on the first floor, then carried on to the next: what it would have rested on
+    /// where it stopped says nothing there.
+    #[test]
+    fn a_load_stopped_on_one_floor_rests_on_what_is_on_the_next() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let square = |x: i64, z: i64, h: i64| -> Quad {
+            [[x - h, z - h], [x + h, z - h], [x + h, z + h], [x - h, z + h]]
+        };
+        for (at, up) in [
+            ([3_000_000, UP, 3_000_000], TOP),
+            ([-3_000_000, UP, 3_000_000], 0),
+        ] {
+            let mut carry = begun(&im, -3_000_000, -3_000_000);
+            // The box under it, and a wall 200 mm ahead of it, met 600 mm on.
+            let fixed = Fixed::with_heights(
+                vec![
+                    square(-3_000_000, -3_000_000, 150_000),
+                    square(-1_300_000, -3_000_000, 200_000),
+                ],
+                vec![[0, 200_000], [0, 2_400_000]],
+            );
+            let (f, b) = crew(-2_400_000, 0, -3_000_000);
+            let stopped = carry.stage(1, f, b, &fixed).unwrap_err();
+            assert_eq!(stopped.name, "carry-load-blocked");
+            assert_eq!(
+                rests(&im, &mut carry, "e_hall/floor-1", at),
+                up,
+                "set down at {at:?}"
+            );
+        }
+    }
+
+    /// On one floor all along, upstairs: the box there is as high as it stands on that floor.
+    #[test]
+    fn a_box_is_as_high_as_it_stands_on_its_own_floor() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        for (node, at, up) in [
+            ("e_hall/floor-0", [-3_000_000, 0, -3_000_000], 200_000),
+            ("e_hall/floor-0", [3_000_000, 0, 3_000_000], 0),
+            ("e_hall/floor-1", [3_000_000, UP, 3_000_000], TOP),
+            ("e_hall/floor-1", [-3_000_000, UP, -3_000_000], 0),
+        ] {
+            let mut carry = begun(&im, 0, 0);
+            carry.ground = im.nodes[node];
+            assert_eq!(rests(&im, &mut carry, node, at), up, "{node} at {at:?}");
+            let turned = carry.track.last().unwrap().2;
+            assert_eq!(turned, Quat::IDENTITY, "its crew stands along x");
+        }
+    }
+}
