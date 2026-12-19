@@ -262,11 +262,10 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
   }
 
   // ---- B. the room is prepared with what is there; the host covers the helper who declined ---------------------------
-  const tableIn = async () => [{ name: 'in the hall', pass: viewer.node(ids.table)?.parent === viewer.node(ids.hall)?.parent || viewer.node(ids.table)?.parent === pageKey(ids.hall), detail: `the table at ${where(ids.table)}` }];
+  const tableIn = async () => { const at = where(ids.table); return [{ name: 'in the hall', pass: !!at && inHall({ x: at[0], z: at[1] }), detail: `the table at ${at}` }]; };
   const hostTable = (async () => {
-    const refused = await step('B table', hana, ['act', 'pick_up', ids.table, '--wait'], { takes: ['refused:moves_by'], note: 'a table is not carried: the refusal should say how it moves',
+    await step('B table', hana, ['act', 'pick_up', ids.table, '--wait'], { takes: ['refused:moves_by'], note: 'a table is not carried: the refusal should say how it moves',
       check: async (a) => [{ name: 'try', pass: a.try?.act?.startsWith('push'), detail: `its try is ${a.try?.act ? String(a.try.act).split(':')[0] : 'none'} (the body's own push takes hold of it)` }] });
-    void refused;
     await step('B table', hana, ['act', `push:${ids.table}`, '--wait']);
     await step('B table', hana, ['act', `walk:${STAGE.tableSpot.join(',')}`, '--wait']);
     await step('B table', hana, ['set-down', ids.table, 'here'], { check: async () => { await settle(1500); return [...(await tableIn()), within('reach', hana.body, ids.table, 2.5)]; } });
@@ -305,15 +304,7 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
     }
   }
   await play(1);
-  // the late guest arrives. First the control: a seat nobody moved (the hall's own bench) is sat on and risen from
-  // with no change of place, so the `moved` check is the moved things' and not the checker's.
-  const bench = ((await lena.cli('find', 'bench', '--in', 'library')).found ?? []).find((r) => /bench/.test(r.kind ?? ''));
-  if (bench) {
-    names.set(bench.id, 'the hall bench');
-    await step('C control', lena, ['act', `sit:${bench.id}`, '--wait'], { note: 'a seat nobody moved', check: async () => [{ name: 'seated', pass: viewer.node(lena.body)?.parent === pageKey(bench.id), detail: 'the public stream has the body on the bench' }] });
-    await step('C control', lena, ['act', 'stand', '--wait'], { note: 'rising from it', check: async () => { await settle(1200); return [within('stood up by the bench', lena.body, bench.id, 3)]; } });
-  }
-  // the table is full
+  // the late guest: the table is full
   await step('C late guest', lena, ['join', ids.table], { takes: ['refused:', 'failed:', 'not-sent:'], note: 'four of four seats are taken: a no with its reason is the right answer' });
   await step('C late guest', lena, ['act', `sit:${ids.chairA}`, '--wait'], { note: 'the chair the helper brought', check: async () => [{ name: 'seated', pass: viewer.node(lena.body)?.parent === pageKey(ids.chairA), detail: 'the public stream has the body in the chair' }] });
   await play(2);
@@ -346,6 +337,14 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
   }
   await step('D tidy', hana, ['act', `push_in:${ids.chairB}`, '--wait'], { note: 'the spare chair stays, pushed in' });
   await Promise.all(seats.filter((s) => s !== idris).map((s) => step('D exit', s, ['act', `walk:${STAGE.away.join(',')}`, '--wait'], { takes: ['done', 'refused:walk.stopped-short'] })));
+  // the control: a seat nobody moved (a bench on the square) is sat on and risen from with no change of place, so the
+  // `moved` failures above are the moved things' and not the checker's
+  const bench = await find(lena, ['plaza', 'bench'], 'eden:bench');
+  if (bench) {
+    names.set(bench.id, 'the plaza bench');
+    await step('D control', lena, ['act', `sit:${bench.id}`, '--wait'], { note: 'a seat nobody moved', check: async () => [{ name: 'seated', pass: viewer.node(lena.body)?.parent === pageKey(bench.id), detail: 'the public stream has the body on the bench' }] });
+    await step('D control', lena, ['act', 'stand', '--wait'], { note: 'rising from it', check: async () => { await settle(1200); return [within('stood up by the bench', lena.body, bench.id, 3)]; } });
+  }
 
   // the return: the room as the next person finds it, and whether it works for them
   const before = table();
