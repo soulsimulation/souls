@@ -10,9 +10,17 @@
 //!   formulas). Over random lines, boxes turned on the plan and body sizes, every case in which a sampled point
 //!   overlaps the box by more than a hair is one the exact test calls met (no false pass), and every case the
 //!   exact test calls met has a sampled point within a sample's travel of overlapping (no refusal out of nothing).
+//! - **What it costs.** A walk pays nothing: it reads the flag the building's read left on the link, as it read
+//!   every other reason a link is not crossed. The read pays: each crossing's line against what the building holds.
+//!   `the_room_check_costs_a_small_part_of_reading_a_building` times every building of Eden read both ways.
 //! - **What is forgiven is what the rule says.** Every met solid the exact test leaves out as carrying the line
 //!   has, by the same separate arithmetic, a point where the centre is over its outline and, within the body's
 //!   reach along the line, a point where the feet stand no lower than a step below its top.
+
+// Times its own runs: the wall-clock rule binds the engine, not this test.
+#![allow(clippy::disallowed_methods)]
+
+mod common;
 
 use import_eden::Import;
 use replica::pose::Vec3;
@@ -348,7 +356,7 @@ fn differential(seed: u64, n: usize, spacing: f64) -> [usize; 3] {
 
 #[test]
 fn the_exact_test_passes_nothing_a_sampled_test_refuses() {
-    let n = 4_000;
+    let n = 10_000;
     let [met, carried, deep] = differential(0x8412_0001, n, 3_000.0);
     println!("{n} cases: {met} met by the exact test, {carried} of them carried; {deep} deep by samples");
     // The cases are worth having: plenty of each answer.
@@ -357,16 +365,20 @@ fn the_exact_test_passes_nothing_a_sampled_test_refuses() {
     assert!(deep > n / 10, "{deep} deep");
 }
 
-/// The same over a million cases, sampled twice as finely:
-/// `cargo test -p sim --release --test crossing_readings -- --ignored --nocapture`.
+/// The same over twenty million cases, sampled twice as finely:
+/// `cargo test -p sim --release --test crossing_readings at_length -- --ignored --nocapture`.
 #[test]
-#[ignore = "a million cases: minutes in a release build"]
+#[ignore = "a measure: twenty million cases, minutes in a release build"]
 fn the_exact_test_passes_nothing_a_sampled_test_refuses_at_length() {
     let parts: Vec<[usize; 3]> = std::thread::scope(|s| {
         let runs: Vec<_> = (0..10u64)
-            .map(|part| s.spawn(move || differential(0x8412_1000 + part * 7_919, 100_000, 1_500.0)))
+            .map(|part| {
+                s.spawn(move || differential(0x8412_1000 + part * 7_919, 2_000_000, 1_500.0))
+            })
             .collect();
-        runs.into_iter().map(|h| h.join().expect("a part")).collect()
+        runs.into_iter()
+            .map(|h| h.join().expect("a part"))
+            .collect()
     });
     let mut total = [0; 3];
     for c in parts {
@@ -375,8 +387,101 @@ fn the_exact_test_passes_nothing_a_sampled_test_refuses_at_length() {
         }
     }
     println!(
-        "1000000 cases: {} met by the exact test, {} of them carried; {} deep by samples",
+        "20000000 cases: {} met by the exact test, {} of them carried; {} deep by samples",
         total[0], total[1], total[2]
     );
     assert!(total[1] > 1_000, "{} carried", total[1]);
+}
+
+/// What the check costs where it is paid, at a building's read: every building of Eden read by its ends and with
+/// room, by itself, the best of five each; and the check's own geometry, every crossing's line against what its
+/// building holds. Needs Eden's exported facts (`.local/import-eden/eden-2026.facts.json`):
+/// `cargo test -p sim --release --test crossing_readings costs -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measure: needs Eden's exported facts file; release build"]
+fn the_room_check_costs_a_small_part_of_reading_a_building() {
+    use std::time::Instant;
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.local/import-eden/eden-2026.facts.json"
+    );
+    let text = std::fs::read_to_string(path).expect("export Eden's facts first");
+    let im = import_eden::load(&text).expect("Eden loads");
+    let t0 = Instant::now();
+    let (t, _) = common::town_of(im, b"souls/crossing-cost/1");
+    let town_ms = t0.elapsed().as_millis();
+    let things: Vec<_> = t
+        .buildings
+        .iter()
+        .map(|b| b.thing)
+        .filter(|&b| b != t.ground)
+        .collect();
+    let best = |f: &dyn Fn()| {
+        (0..5)
+            .map(|_| {
+                let t0 = Instant::now();
+                f();
+                t0.elapsed().as_nanos()
+            })
+            .min()
+            .unwrap()
+    };
+    let (mut ends_ns, mut room_ns, mut worst) = (0u128, 0u128, (0i128, 0u128, 0u128));
+    let (mut lines, mut stretches, mut boxes, mut check_ns) = (0usize, 0usize, 0usize, 0u128);
+    let reach = (HUMAN_RADIUS + sim::ground::MARGIN) * 1000;
+    for &thing in &things {
+        let a = best(&|| {
+            let _ = Building::read_by_ends(&t.tree, thing, None, HUMAN_RADIUS);
+        });
+        let b = best(&|| {
+            let _ = Building::read_with_room(&t.tree, thing, None, HUMAN_RADIUS);
+        });
+        ends_ns += a;
+        room_ns += b;
+        if b as i128 - a as i128 > worst.0 {
+            worst = (b as i128 - a as i128, a, b);
+        }
+        // The geometry alone: each line the ends offer against the building's boxes.
+        let Ok(by_ends) = Building::read_by_ends(&t.tree, thing, None, HUMAN_RADIUS) else {
+            continue;
+        };
+        let h = t.tree.handle(thing).unwrap();
+        let solids = sim::ground::scene::solids_under(&t.tree, h, h).unwrap();
+        let walked: Vec<_> = by_ends
+            .links
+            .iter()
+            .filter(|l| l.kind != Kind::Doorway && l.blocked.is_none())
+            .collect();
+        lines += walked.len();
+        stretches += walked.iter().map(|l| l.line.len() - 1).sum::<usize>();
+        boxes += walked.len() * solids.len();
+        check_ns += best(&|| {
+            for l in &walked {
+                std::hint::black_box(in_the_way(&l.line, &solids, reach));
+            }
+        });
+    }
+    println!(
+        "Eden: the town built in {town_ms} ms (the check {}); {} buildings read by themselves: by ends {} ms, with room {} ms, the difference {} ms ({:.2} % of the read); the worst building {} us more ({} us by ends, {} us with room)",
+        if sim::links::WHOLE_BODY { "on" } else { "off" },
+        things.len(),
+        ends_ns / 1_000_000,
+        room_ns / 1_000_000,
+        (room_ns as i128 - ends_ns as i128) / 1_000_000,
+        (room_ns as f64 - ends_ns as f64) * 100.0 / ends_ns as f64,
+        worst.0 / 1_000,
+        worst.1 / 1_000,
+        worst.2 / 1_000
+    );
+    println!(
+        "Eden: the geometry alone: {lines} crossings ({stretches} stretches) against {boxes} boxes in all: {} us, {} ns a crossing, {} ns a box",
+        check_ns / 1_000,
+        check_ns / lines.max(1) as u128,
+        check_ns / boxes.max(1) as u128
+    );
+    // Expected: tens of nanoseconds a box, microseconds a crossing, under a hundredth of a building's read.
+    assert!(
+        check_ns / (lines.max(1) as u128) < 100_000,
+        "under 100 us a crossing"
+    );
 }

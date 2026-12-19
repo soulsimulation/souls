@@ -11,11 +11,15 @@
 mod common;
 
 use common::{arrived, id, stand, walk};
-use import_eden::{F_LEVEL, FLOOR};
-use replica::encode::Value;
+use import_eden::{F_LEVEL, F_SOLIDS, FLOOR};
+use replica::effects::{
+    Actor, Body as EffectBody, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest,
+};
+use replica::encode::{Value, encode};
 use replica::ids::Id;
 use replica::pose::Vec3;
-use replica::world_model::plain;
+use replica::world_model::{Audience, plain};
+use sim::ground::exits::piece_of;
 use sim::ground::HUMAN_RADIUS;
 use sim::host::Runner;
 use sim::links::{Building, Kind};
@@ -129,6 +133,12 @@ const TICK: i64 = 50_000; // µs
 
 /// The pair as a town: the town, its lower and upper floors.
 fn town(solids: &str) -> (sim::walk::town::Town, Id, Id) {
+    let (t, _, lower, upper) = town_and_thing(solids);
+    (t, lower, upper)
+}
+
+/// The pair as a town: the town, the pair, its lower and upper floors.
+fn town_and_thing(solids: &str) -> (sim::walk::town::Town, Id, Id, Id) {
     let im = import_eden::load(&pair(solids)).expect("loads");
     let thing = im.nodes["e_pair"];
     let t = &im.tree;
@@ -147,7 +157,7 @@ fn town(solids: &str) -> (sim::walk::town::Town, Id, Id) {
     floors.sort();
     let (lower, upper) = (floors[0].1, floors[1].1);
     let (t, _) = common::town_of(im, b"souls/crossing-room/1");
-    (t, lower, upper)
+    (t, thing, lower, upper)
 }
 
 /// A point of each floor to stand on, away from the flight (the thing's frame, µm).
@@ -223,4 +233,90 @@ fn a_body_sent_up_a_flight_with_no_room_stays_on_its_floor_and_walks_about_it() 
                 .unwrap_or_else(|e| panic!("{what}: a walk on its own floor: {e}"));
         }
     }
+}
+
+/// A god's edit as it commits: one effect setting `node`'s solids to the one box `row`.
+fn set_solids(t: &sim::walk::town::Town, node: Id, row: [u64; 9], at: replica::time::Micros) -> Part {
+    let e = Effect {
+        envelope: Envelope {
+            sequence: t.doors.next,
+            at,
+            cause: Cause::Intent(id(9_000)),
+            actor: Actor::Creator(id(9_001)),
+            audience: Audience::Everyone,
+            node,
+        },
+        body: EffectBody::Changes(vec![ChangeRec {
+            change: Change::Set {
+                node,
+                field: F_SOLIDS,
+                to: Value::Array(vec![Value::Array(
+                    row.iter().map(|&v| Value::Uint(v)).collect(),
+                )]),
+                by: None,
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    let bytes = encode(&Value::Map(std::collections::BTreeMap::from([
+        (1, Value::Bytes(t.doors.header.hash().to_bytes())),
+        (2, Value::Array(vec![e.to_value()])),
+    ])))
+    .unwrap();
+    Part::read(&bytes).unwrap()
+}
+
+#[test]
+fn a_table_set_across_the_flight_after_the_walk_was_planned_stops_it_before_the_flight() {
+    // The body sets out for the upper floor over the open flight, two and a half metres from its foot. Two ticks
+    // on a table is set across the flight's middle. The walk is not carried through it: the body never leaves the
+    // lower floor, stands on it where a body may stand, and walks about it afterwards.
+    let (mut t, thing, lower, upper) = town_and_thing("");
+    let mut r = Runner::new(TICK);
+    let who = id(13);
+    let start = Vec3::new(-2_500_000, 1_000_000, 0);
+    let on = stand(&t, who, lower, start);
+    walk(&mut r, &mut t, on, SPEED, upper, ABOVE).expect("planned over the open flight");
+    for _ in 0..2 {
+        r.tick(&mut t).expect("the first steps");
+    }
+    let part = set_solids(&t, thing, [1000, 0, 100, 600, 0, 1000, 1950, 5, 0], r.now);
+    let (base, header, versions, basis) = (
+        t.tree.frozen(),
+        t.doors.header.clone(),
+        t.versions.clone(),
+        t.basis(),
+    );
+    let ground = t.ground;
+    let rebuilt = sim::walk::town::Town::rebuild(base, &header, ground, &versions, &basis, &part)
+        .expect("the rebuild");
+    t.install(rebuilt, &part)
+        .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
+    let mut ended = None;
+    for _ in 0..4_000 {
+        if r.runs.is_empty() {
+            break;
+        }
+        if let Err(e) = r.tick(&mut t) {
+            ended = Some(format!("{}: {}", e.name, e.detail));
+            break;
+        }
+        let b = r.controller.body(who).unwrap();
+        assert_eq!(node_of(b), lower, "never on the flight or beyond it");
+        assert!(
+            piece_of(t.surfaces[&lower].pieces(), b.pose.position).is_some(),
+            "every tick on the lower floor's own ground: {:?}",
+            b.pose.position
+        );
+    }
+    let b = *r.controller.body(who).unwrap();
+    assert!(
+        arrived(&r, who).is_none() && node_of(&b) == lower,
+        "the walk did not reach the upper floor (ended {ended:?}, at {:?})",
+        b.pose.position
+    );
+    assert!(piece_of(t.surfaces[&lower].pieces(), b.pose.position).is_some());
+    go(&mut r, &mut t, who, lower, BELOW).expect("its own floor is still its to walk");
 }
