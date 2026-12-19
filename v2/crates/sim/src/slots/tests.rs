@@ -552,7 +552,7 @@ fn i8794_a_place_nobody_can_stand_at_is_not_offered_and_its_sitter_keeps_it() {
         let (thing, b) = (w.chair, w.bodies[0]);
         w.slots
             .restore(&mut w.c, b, (thing, Some(1)), was, None, Stance::Sit, 0)
-            .expect("its own seat");
+            .expect("its own place");
         assert_eq!(w.slots.holder_in(thing, 1), Some(b));
     }
 }

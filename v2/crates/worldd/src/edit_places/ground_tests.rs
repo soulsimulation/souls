@@ -216,11 +216,12 @@ impl World {
             .unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail));
     }
 
-    /// What the clock does after a tick that moved `name`.
+    /// What the clock does after a tick that moved `name`, and the things it files again: those registered again and
+    /// those whose places are judged otherwise.
     fn follow(&mut self, name: &str) -> BTreeSet<Id> {
         let moved = BTreeSet::from([self.id(name)]);
         let tree = self.town.tree.frozen();
-        let again = follow(
+        let mut again = follow(
             &mut self.slots,
             &mut self.town,
             &self.c,
@@ -228,7 +229,9 @@ impl World {
             &self.entries,
             &moved,
         );
-        self.judge(&again, false)
+        let judged = self.judge(&again, false);
+        again.extend(judged);
+        again
     }
 
     /// `it`'s slots that are offered: those with a free place.
