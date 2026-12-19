@@ -110,7 +110,8 @@ pub struct Planned {
     placed: BTreeMap<Id, u64>,
 }
 
-/// The ground the guard built for a planned part on the checker's town (#3743), kept for the map preparation: it
+/// The ground the guard built for an edit's or an undo's part on the checker's town (#3743, #8714), kept for the map
+/// preparation: it
 /// installs this instead of building the same ground again when the part, its open ground, versions and basis are
 /// the ones it prepares from ([`PlannedMap::reuse`]).
 pub struct PlannedMap {
@@ -122,6 +123,22 @@ pub struct PlannedMap {
 }
 
 impl PlannedMap {
+    /// The ground [`guard_kept_classes`] `rebuilt` for `part` on `known`, kept with what it was built from.
+    pub fn of(part: Part, known: &Known<'_>, rebuilt: Rebuilt) -> PlannedMap {
+        PlannedMap {
+            part,
+            ground: known.ground,
+            versions: known.versions.clone(),
+            basis: known.basis.clone(),
+            rebuilt,
+        }
+    }
+
+    /// The part it was built for.
+    pub fn part(&self) -> &Part {
+        &self.part
+    }
+
     /// The kept ground, when it is the ground `part` leaves on `ground` with `versions` and the very `basis` (shared
     /// handles, [`Basis::same`]): the same part byte for byte, so the same ids. Otherwise none, and the caller builds it.
     pub fn reuse(
@@ -200,14 +217,7 @@ pub fn plan_classes(
                 let (g, kept, rebuilt) =
                     guard_kept_classes(copy.tree(), copy.header(), part, k, sizes)?;
                 classes = kept;
-                let map = PlannedMap {
-                    part: part.clone(),
-                    ground: k.ground,
-                    versions: k.versions.clone(),
-                    basis: k.basis.clone(),
-                    rebuilt,
-                };
-                Ok((g, Some(map)))
+                Ok((g, Some(PlannedMap::of(part.clone(), k, rebuilt))))
             }
             None => {
                 for size in sizes {
