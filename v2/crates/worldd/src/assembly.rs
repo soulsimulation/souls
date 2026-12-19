@@ -4722,6 +4722,7 @@ mod tests {
     /// none, and neither does the same refusal given to another crew.
     #[test]
     fn a_pass_names_no_hidden_body_and_says_no_body_only_when_none_is_in_the_way() {
+        use replica::encode::Value;
         let mut mint = Minter::new(replica::ids::Scope([0x58; 16]));
         let mut id = || mint.mint().expect("an id");
         let (walker, body, container, thing) = (id(), id(), id(), id());
