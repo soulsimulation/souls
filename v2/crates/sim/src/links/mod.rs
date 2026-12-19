@@ -58,6 +58,7 @@
 //! locked door (the door's `locked` field is not read yet), the durable log (K4).
 
 pub mod boarding;
+pub mod swept;
 pub mod turns;
 
 use crate::ground::scene::{DOORWAY, F_OPEN_DOOR_LINK, FLOOR, Terrain, Xform};

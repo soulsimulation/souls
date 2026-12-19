@@ -1,0 +1,335 @@
+//! Traces for #8412: a standard body's whole path between Chiba's walking surfaces, read against Chiba's own solids
+//! in Chiba's frame (`sim::links::swept`). Two readings, neither through the route planner: each crossing's published
+//! line sampled every 10 mm (the geometry), and a body walked by the engine's runner, sampled every tick (the
+//! movement). Prints what each met. Holds only what is clear today (Chiba's steps and the flights between its upper
+//! levels; the test world's stair and ladder): no route or move reads the check yet, so the first upper level's
+//! approaches, which all meet a solid, are printed, not refused.
+//! Needs the Mars campus's exported facts, as `chiba.rs` does:
+//! `cargo test -p sim --release --test chiba_crossings -- --ignored --nocapture`.
+
+mod common;
+
+use common::trace::{ROOM, Tally, along};
+use common::{arrived, id, stand, walk};
+use import_eden::{F_DEF, F_LEVEL, FLOOR, Import};
+use replica::encode::Value;
+use replica::ids::Id;
+use replica::pose::Vec3;
+use replica::tree::{Handle, Tree};
+use replica::world_model::plain;
+use sim::ground::scene::{Solid, solids_under, xform_to};
+use sim::host::Runner;
+use sim::links::Kind;
+use sim::links::swept::met;
+use sim::routes::Map;
+use sim::walk::node_of;
+use std::collections::BTreeMap;
+
+const SPEED: i64 = 1_400_000; // µm a second
+const TICK: i64 = 50_000; // µs
+
+fn mars() -> Import {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.local/import-eden/mars-two.facts.json"
+    );
+    let text = std::fs::read_to_string(path).expect("export the Mars campus's facts first");
+    import_eden::load(&text).expect("the Mars campus loads")
+}
+
+fn chiba(im: &Import) -> (Id, BTreeMap<i64, Id>) {
+    let t = &im.tree;
+    let thing = im
+        .nodes
+        .values()
+        .copied()
+        .find(|&n| {
+            t.handle(n).and_then(|h| t.node(h)).is_some_and(|n| {
+                matches!(n.fields().get(&F_DEF), Some(Value::Bytes(d)) if d.starts_with(b"mars-fidelity-chiba@"))
+            })
+        })
+        .expect("Chiba");
+    let mut floors = BTreeMap::new();
+    for &c in t.children(t.handle(thing).unwrap()).unwrap() {
+        let n = t.node(c).unwrap();
+        if plain(n.kind().as_str()) == FLOOR
+            && let Some(Value::Uint(l)) = n.fields().get(&F_LEVEL)
+        {
+            floors.insert(*l as i64, n.id());
+        }
+    }
+    (thing, floors)
+}
+
+/// What a node is, for a reader: its kind, its definition and where it stands in its parent, mm.
+fn label(t: &Tree, h: Handle) -> String {
+    let n = t.node(h).unwrap();
+    let def = match n.fields().get(&F_DEF) {
+        Some(Value::Bytes(d)) => String::from_utf8_lossy(d).into_owned(),
+        _ => String::new(),
+    };
+    let at = n.place().map(|p| {
+        format!(
+            " at ({}, {}, {})",
+            p.position.x / 1000,
+            p.position.y / 1000,
+            p.position.z / 1000
+        )
+    });
+    format!(
+        "{} {def}{}",
+        plain(n.kind().as_str()),
+        at.unwrap_or_default()
+    )
+}
+
+/// Chiba's solids in Chiba's frame (µm), each with the child of Chiba it belongs to ("Chiba" for its own).
+fn solids(t: &Tree, chiba: Handle) -> (Vec<String>, Vec<Solid>) {
+    let (mut names, mut out) = (Vec::new(), Vec::new());
+    let mut of_children = Vec::new();
+    for &c in t.children(chiba).unwrap() {
+        for s in solids_under(t, c, chiba).unwrap() {
+            of_children.push((s.ring, s.y0, s.y1));
+            names.push(label(t, c));
+            out.push(s);
+        }
+    }
+    for s in solids_under(t, chiba, chiba).unwrap() {
+        if !of_children.contains(&(s.ring, s.y0, s.y1)) {
+            names.push("Chiba".to_string());
+            out.push(s);
+        }
+    }
+    (names, out)
+}
+
+fn mm(p: Vec3) -> [i64; 3] {
+    [p.x / 1000, p.y / 1000, p.z / 1000]
+}
+
+fn um(p: [i64; 3]) -> Vec3 {
+    Vec3::new(p[0] * 1000, p[1] * 1000, p[2] * 1000)
+}
+
+fn nearest(map: &Map, node: Id, x: i64, z: i64) -> [i64; 3] {
+    let (pieces, ..) = map.counts();
+    (0..pieces as u32)
+        .filter(|&q| map.patch_of(q).node == node)
+        .flat_map(|q| map.standing(q))
+        .min_by_key(|p| (p[0] - x).pow(2) + (p[2] - z).pow(2))
+        .expect("a standing point")
+}
+
+#[test]
+#[ignore = "needs the Mars campus's exported facts file"]
+fn chiba_crossings_against_chibas_solids() {
+    let im = mars();
+    let (thing, floors) = chiba(&im);
+    let level: BTreeMap<Id, i64> = floors.iter().map(|(l, f)| (*f, *l)).collect();
+    let ch = im.tree.handle(thing).unwrap();
+    let (names, all) = solids(&im.tree, ch);
+    println!("Chiba: {} floors, {} solids", floors.len(), all.len());
+    let (mut t, _) = common::town_of(im, b"souls/chiba-crossings/1");
+
+    // 1. The geometry: every crossing of Chiba that is no doorway, its line sampled every 10 mm, and asked whole.
+    let links: Vec<sim::links::Link> = t
+        .buildings
+        .iter()
+        .filter(|b| b.thing == thing)
+        .flat_map(|b| b.links.iter().cloned())
+        .filter(|l| l.kind != Kind::Doorway)
+        .collect();
+    println!(
+        "\n== lines ({} crossings that are no doorway) ==",
+        links.len()
+    );
+    let (mut steps_met, mut steps) = (0, 0);
+    for (n, l) in links.iter().enumerate() {
+        let tally = along(&l.line, &all);
+        let whole: Vec<usize> = met(&l.line, &all, ROOM).iter().map(|m| m.solid).collect();
+        assert_eq!(
+            whole,
+            tally.by.keys().copied().collect::<Vec<_>>(),
+            "#{n}: the whole line meets what its samples meet"
+        );
+        if l.kind == Kind::Step {
+            steps += 1;
+            steps_met += usize::from(!whole.is_empty());
+            if whole.is_empty() {
+                continue;
+            }
+        }
+        // Held: above the first upper level every flight keeps a body's room, clearance and all.
+        let upper = l
+            .ends
+            .iter()
+            .all(|e| e.is_some_and(|e| level.get(&e.floor).is_some_and(|l| *l >= 1)));
+        assert!(
+            !upper || whole.is_empty(),
+            "#{n}: a flight between upper levels meets {whole:?}"
+        );
+        let ends: Vec<String> = l
+            .ends
+            .iter()
+            .map(|e| match e {
+                Some(e) => match level.get(&e.floor) {
+                    Some(l) => format!("level {l} at {:?}", mm(e.middle())),
+                    None => "the open ground".to_string(),
+                },
+                None => "none".to_string(),
+            })
+            .collect();
+        println!(
+            "#{n} {:?} width {} mm, blocked {:?}, ends [{}], line {:?}",
+            l.kind,
+            l.width / 1000,
+            l.blocked,
+            ends.join(" | "),
+            l.line.iter().map(|p| mm(*p)).collect::<Vec<_>>()
+        );
+        tally.print(&names, &all, "samples");
+    }
+    println!("{steps} steps, {steps_met} of them meeting a solid (printed above); the rest clear");
+    assert_eq!(steps_met, 0, "every step of Chiba keeps a body's room");
+
+    // 2. The movement: a standard body walked by the runner between standing points, sampled every tick.
+    let f0 = floors[&0];
+    let f1 = floors[&1];
+    let top = floors[floors.keys().max().unwrap()];
+    let map = t.map.clone();
+    // Each approach on the lower level, and the first upper level's end of the flight it leads to (x, z mm).
+    let approaches = [
+        ("south approach", [8_400, -3_200], [8_400, -304]),
+        ("north approach", [8_400, 3_550], [8_400, 1_430]),
+        ("central approach", [10_800, 225], [8_330, 225]),
+    ];
+    let mut who = 10;
+    println!("\n== walks ==");
+    for (goal_name, goal_node) in [("the first upper level", f1), ("the top level", top)] {
+        for (name, from, to) in approaches {
+            let start = nearest(&map, f0, from[0], from[1]);
+            let goal = nearest(&map, goal_node, to[0], to[1]);
+            who += 1;
+            let mut on = stand(&t, id(who), f0, um(start));
+            let mut c = Runner::new(TICK);
+            for (dir, node, at, to) in [("up", goal_node, start, goal), ("back", f0, goal, start)] {
+                let began = c.ended.get(&id(who)).map_or(0, |e| e.0);
+                let legs = match walk(&mut c, &mut t, on, SPEED, node, um(to)) {
+                    Ok(l) => l,
+                    Err(e) => {
+                        println!(
+                            "{name} {dir}, {at:?} to {goal_name} {to:?}: refused {}: {}",
+                            e.name, e.detail
+                        );
+                        break;
+                    }
+                };
+                let crossed: Vec<String> = legs
+                    .iter()
+                    .filter_map(|l| l.link)
+                    .map(|k| {
+                        links
+                            .iter()
+                            .position(|l| l.id == k)
+                            .map_or("a doorway".to_string(), |n| format!("#{n}"))
+                    })
+                    .collect();
+                let mut tally = Tally::default();
+                let mut refused = None;
+                for _ in 0..12_000 {
+                    if c.runs.is_empty() {
+                        break;
+                    }
+                    if let Err(e) = c.tick(&mut t) {
+                        refused = Some(format!("{}: {}", e.name, e.detail));
+                        break;
+                    }
+                    let b = *c.controller.body(id(who)).unwrap();
+                    let frame = b.pose.frame.node;
+                    assert!(
+                        level.contains_key(&frame),
+                        "the walk stays on Chiba's floors"
+                    );
+                    let x = xform_to(&t.tree, t.tree.handle(frame).unwrap(), ch).unwrap();
+                    tally.add(&all, x.point(b.pose.position).unwrap());
+                }
+                on = *c.controller.body(id(who)).unwrap();
+                let arrived = arrived(&c, id(who)).map(|a| (a - began) / 1000);
+                println!(
+                    "{name} {dir} ({goal_name}): {at:?} to {to:?} across [{}]: arrived {arrived:?} ms, refused {refused:?}, ends on level {:?} at {:?}; {} ticks, centre inside a solid on {}",
+                    crossed.join(", "),
+                    level.get(&node_of(&on)),
+                    mm(on.pose.position),
+                    tally.samples,
+                    tally.centre(),
+                );
+                tally.print(&names, &all, "ticks");
+                if refused.is_some() || arrived.is_none() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// Every crossing that is no doorway, of every building of `t`, against its own building's solids: by kind, how many
+/// lines there are and how many meet a solid at the centre, by the body, and within its clearance. Returns the last,
+/// over all kinds.
+fn sweep(t: &sim::walk::town::Town, what: &str) -> usize {
+    use common::trace::{BODY, CENTRE};
+    let mut by: BTreeMap<String, [usize; 4]> = BTreeMap::new();
+    for b in &t.buildings {
+        let Some(h) = t.tree.handle(b.thing) else {
+            continue;
+        };
+        if b.thing == t.ground {
+            continue;
+        }
+        let all = solids_under(&t.tree, h, h).unwrap();
+        for l in b
+            .links
+            .iter()
+            .filter(|l| l.kind != Kind::Doorway && !l.line.is_empty())
+        {
+            let e = by.entry(format!("{:?}", l.kind)).or_default();
+            e[0] += 1;
+            for (k, reach) in [CENTRE, BODY, ROOM].into_iter().enumerate() {
+                e[k + 1] += usize::from(!sim::links::swept::clear(&l.line, &all, reach));
+            }
+            if !sim::links::swept::clear(&l.line, &all, CENTRE) {
+                println!(
+                    "  {what}: a {:?} of {} whose centre line meets a solid of its building: {:?}",
+                    l.kind,
+                    label(&t.tree, h),
+                    l.line.iter().map(|p| mm(*p)).collect::<Vec<_>>()
+                );
+                along(&l.line, &all).print(&vec![String::new(); all.len()], &all, "samples");
+            }
+        }
+    }
+    let mut met = 0;
+    for (kind, [lines, centre, body, room]) in by {
+        println!(
+            "{what}: {kind}: {lines} lines; meeting a solid of their own building: {centre} at the centre, {body} by the body, {room} within its clearance"
+        );
+        met += room;
+    }
+    met
+}
+
+#[test]
+fn the_test_worlds_crossings_against_their_buildings_solids() {
+    let (t, _) = common::town(b"souls/crossings-sweep/1");
+    assert_eq!(
+        sweep(&t, "the test world"),
+        0,
+        "the test world's stair and ladder keep a standard body's room"
+    );
+}
+
+#[test]
+#[ignore = "needs the Mars campus's exported facts file"]
+fn the_campus_crossings_against_their_buildings_solids() {
+    let (t, _) = common::town_of(mars(), b"souls/crossings-sweep/2");
+    sweep(&t, "the Mars campus");
+}

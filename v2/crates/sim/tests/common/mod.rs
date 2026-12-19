@@ -3,6 +3,8 @@
 
 #![allow(dead_code)]
 
+pub mod trace;
+
 use import_eden::Import;
 use replica::bodies::{Class, Family, Resource};
 use replica::effects::{Header, Refusal, schema_hash};
