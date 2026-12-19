@@ -563,23 +563,11 @@ const REFUSED: &[(&str, &str)] = &[
     ),
     (
         "Eden",
-        "eden:cottage core-cottage@3 at (178111, 48, 18221): Some([-100, 100, -1857]) to Some([2551, 2900, -1822])",
-    ),
-    (
-        "Eden",
         "eden:cottage core-cottage@3 at (181517, 9, -70769): Some([198, 100, -1507]) to Some([2402, 2900, -1472])",
     ),
     (
         "Eden",
-        "eden:cottage core-cottage@3 at (249907, 7319, -49157): Some([-89, 100, -1309]) to Some([2562, 2900, -1274])",
-    ),
-    (
-        "Eden",
         "eden:cottage core-cottage@3 at (251929, 8256, -1584): Some([101, 100, -1801]) to Some([2501, 2900, -1767])",
-    ),
-    (
-        "Eden",
-        "eden:cottage core-cottage@3 at (263118, 1420, 120278): Some([-1407, 100, -756]) to Some([1243, 2800, -721])",
     ),
     (
         "Eden",

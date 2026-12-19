@@ -20,8 +20,9 @@
 //!   never under it. On each pass of the line over the solid's outline on which the body meets it, within the
 //!   body's reach along the line from that pass the feet stand no lower than a step below the solid's top, where a
 //!   box on a floor stops blocking a body; and nowhere over its outline is any of the body's span below its
-//!   underside. One pass over its top excuses no other through it. [`in_the_way`] leaves such a solid out. A table, a partition and
-//!   a soffit are never that: the line leaves them with their tops still standing over the feet, or passes under.
+//!   underside. One pass over its top excuses no other through it. [`in_the_way`] leaves such a solid out. A table,
+//!   a partition and a soffit are never that: the line leaves them with their tops still standing over the feet, or
+//!   passes under.
 //!   Nor is a floor with no opening for its flight, or a shelf across a ladder: the line comes out on its top, but
 //!   through it from below. The limit of telling by geometry: a thing standing on a flight under the line, low
 //!   enough that the line out-climbs it within the body's reach of leaving it (its top no more than a step, and
@@ -36,6 +37,11 @@
 use crate::ground::scene::Solid;
 use crate::ground::{BODY_HIGH, BODY_LOW};
 use replica::pose::Vec3;
+
+/// How far outside a solid's outline, µm, a corner of the line still lies on its edge: facts are whole millimetres, so
+/// a line's point, a box's centre and its half-size are each up to half a millimetre off on an axis, together under
+/// 2 mm across an edge.
+const EDGE: i64 = 2_000;
 
 /// A solid met on a crossing: its place in the solids given, and the first stretch of the line that meets it (0 is
 /// from the line's first point to its second).
@@ -80,13 +86,16 @@ pub fn in_the_way(line: &[Vec3], solids: &[Solid], reach: i64) -> Vec<Met> {
 /// Whether `s` carries `line` for a body of `reach` µm: each time the body meets it, the body walks out over its top,
 /// and it is never under it.
 ///
-/// - A pass is one unbroken part of the line over the solid's outline. A pass is carried when, no further than the
-///   body's reach along the line from it (on it, on, or back), the feet stand no lower than a step ([`BODY_LOW`])
-///   below the solid's top: part of the body is still over the place its centre left the solid by when the solid's
-///   top is a step or less over its feet, where a box on a floor stops blocking it.
+/// - A pass is one unbroken part of the line over the solid's outline; a corner of the line nearer than [`EDGE`] to
+///   the outline does not break it (a flight's line that turns on the edge of the flight's own box, a millimetre
+///   outside it by the rounding of its facts). A pass is carried when, no further than the body's reach along the
+///   line from it (on it, on, or back), the feet stand no lower than a step ([`BODY_LOW`]) below the solid's top:
+///   part of the body is still over the place its centre left the solid by when the solid's top is a step or less
+///   over its feet, where a box on a floor stops blocking it.
 /// - Every pass on which the body's span meets the solid's is carried, and so is some pass in every run of
-///   stretches on which the body meets the solid ([`met`]'s test of a stretch), or on the stretch next to the run. One pass over its top does not
-///   excuse another through it, nor a meeting elsewhere on the line that never comes over it.
+///   stretches on which the body meets the solid ([`met`]'s test of a stretch), or on the stretch next to the run.
+///   One pass over its top does not excuse another through it, nor a meeting elsewhere on the line that never comes
+///   over it.
 /// - Nowhere the line passes over the outline do the feet stand more than a step below the solid's underside: there
 ///   part of the body's span would be under it, and what is over a body does not carry it.
 ///
@@ -148,8 +157,8 @@ pub fn carries(line: &[Vec3], s: &Solid, reach: i64) -> bool {
     // Each pass over the outline: its span (emptied by the rounding, it is carried by nothing), and whether the
     // body's span meets the solid's on it.
     let mut passes: Vec<([i128; 2], bool)> = Vec::new();
-    // The pass that reaches the end of the stretch before, to go on with; the runs of stretches on which the body
-    // meets the solid, each by the passes on it.
+    // The pass that reaches the end of the stretch before, or stays on the outline's edge to it, to go on with; the
+    // runs of stretches on which the body meets the solid, each by the passes on it.
     let mut open: Option<usize> = None;
     let mut runs: Vec<Vec<usize>> = Vec::new();
     let mut in_run = false;
@@ -196,6 +205,8 @@ pub fn carries(line: &[Vec3], s: &Solid, reach: i64) -> bool {
         in_run = meeting;
         beside = None;
         let before = open.take();
+        // The outline is convex: between its last point over the outline and this end the line is no further out.
+        let on_edge = (0..4).any(|k| near(q, ring[k], ring[(k + 1) % 4], i128::from(EDGE)));
         if let Some(t) = part {
             // The feet at each end of the part, against the heights between which the body's span meets the solid's.
             let feet = |&(n, d): &(i128, i128)| (ay * d + (by - ay) * n, d);
@@ -205,12 +216,12 @@ pub fn carries(line: &[Vec3], s: &Solid, reach: i64) -> bool {
             let [lo, hi] = ends(walked, len, t);
             let k = match before {
                 // The pass that ended the stretch before goes on from this one's start.
-                Some(k) if t[0].0 == 0 => {
+                Some(k) => {
                     passes[k].0[1] = hi;
                     passes[k].1 |= meets;
                     k
                 }
-                _ => {
+                None => {
                     passes.push(([lo, hi], meets));
                     passes.len() - 1
                 }
@@ -219,9 +230,11 @@ pub fn carries(line: &[Vec3], s: &Solid, reach: i64) -> bool {
                 runs.last_mut().unwrap().push(k);
             }
             beside = Some(k);
-            if t[1].0 == t[1].1 {
+            if t[1].0 == t[1].1 || on_edge {
                 open = Some(k);
             }
+        } else if on_edge {
+            open = before;
         }
         highs.extend(high(ay, by).and_then(|t| span(walked, len, t)));
         walked += len;
@@ -599,6 +612,38 @@ mod tests {
         for line in [past_and_over(-2400).to_vec(), back(&past_and_over(-2400))] {
             assert!(carries(&line, &wall, REACH));
             assert!(in_the_way(&line, std::slice::from_ref(&wall), REACH).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_corner_on_the_edge_of_a_solid_does_not_break_the_pass_over_it() {
+        // A flight in one box, 2700 mm high: the line climbs along it, turns at its end and leaves over its side. The
+        // feet come within a step of the top 450 mm past the corner, further than the body's reach. Turning on the
+        // box's end or a millimetre outside it (its facts are whole millimetres) is one pass, carried; turning 3 mm
+        // outside it is two, and the first is through the box.
+        let flight = solid([0, 3000], [-475, 475], [0, 2700]);
+        let turns_at = |x: i64| {
+            [
+                Vec3::new(0, 0, 0),
+                Vec3::new(x * MM, 2200 * MM, 0),
+                Vec3::new((x - 400) * MM, 2800 * MM, 900 * MM),
+            ]
+        };
+        for (x, carried) in [(2999, true), (3000, true), (3001, true), (3003, false)] {
+            for line in [turns_at(x).to_vec(), back(&turns_at(x))] {
+                assert_eq!(carries(&line, &flight, REACH), carried, "turning at {x} mm");
+            }
+        }
+        // A wall gone through at floor level, then passed back over from 100 mm beyond it: still in the way.
+        let wall = solid([1000, 1100], [-400, 1400], [0, 1000]);
+        let line = [
+            Vec3::new(0, 0, 0),
+            Vec3::new(1200 * MM, 0, 0),
+            Vec3::new(1200 * MM, 800 * MM, 1000 * MM),
+            Vec3::new(0, 800 * MM, 1000 * MM),
+        ];
+        for line in [line.to_vec(), back(&line)] {
+            assert!(!carries(&line, &wall, REACH));
         }
     }
 

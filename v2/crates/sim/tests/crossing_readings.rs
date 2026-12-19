@@ -343,13 +343,16 @@ struct Sampled {
     under_loose: bool,
     /// A reading of its own, sample by sample, of what no rule may pass: at some sample the centre is plainly over
     /// the outline with the body's span plainly through the solid's, and, walking on from there either way while
-    /// the centre stays over the outline and then no further than the body's reach, the feet never come within a
-    /// step of the solid's top. It asks each such sample, where `carried_*` ask the line as a whole.
+    /// the centre stays over the outline (or on its edge, [`EDGE`]) and then no further than the body's reach, the
+    /// feet never come within a step of the solid's top. It asks each such sample, where `carried_*` ask the line as a whole.
     through: bool,
 }
 
 /// µm: more than the exact test's rounding of a point (half a micrometre each way) and of a length.
 const HAIR: f64 = 4.0;
+
+/// µm: how far outside a box the rule still takes the centre to be on its edge (facts are whole millimetres).
+const EDGE: f64 = 2_000.0;
 
 /// The least distance between a member of `a` and one of `b`, each in rising order; infinite when either is empty.
 fn least_gap(a: &[f64], b: &[f64]) -> f64 {
@@ -421,7 +424,7 @@ fn sampled(line: &[Vec3], s: &Solid, reach: i64, spacing: f64) -> Sampled {
             }
             each.push((
                 at,
-                dist <= gap + HAIR,
+                dist <= EDGE + gap + HAIR,
                 dist < -HAIR && overlap > HAIR,
                 feet >= y1 - lo - rise - HAIR,
             ));
