@@ -23,6 +23,9 @@ Martians 3D archive (read-only; it is not distributed with this repository);
 `node policy-table.mjs` regenerates POLICY.md; `node preview.mjs [mode[:tick[:model]] …]` bundles a preview
 and screenshots it with the system Chrome (`lineup`, `side`, `kin`, `axes:0:<model>`).
 
+`npm run check` (`floaters.test.mjs`) rebuilds all thirteen models from a tiny made-up archive and bundles the preview,
+with no network, archive or browser. CI's `floaters` job runs it on every change in this folder.
+
 ## Integration
 
 1. **Seeding.** A Little Martian is an ordinary person entity (`kind: 'human'`, `human` state) with
