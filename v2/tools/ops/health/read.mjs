@@ -5,7 +5,7 @@
 // - the supervisor's health record, `health/<world>.json` (O1, #2730): state, starts in five minutes, failures since
 //   it last served, last exit, next try;
 // - the world's `health.json` (O4, #2694) in `worlds/<world>/` (`health.json` or `<log>.health.json`): ticks against
-//   their budget and each queue's oldest item;
+//   their budget, each queue's oldest item, and (#8091) how late its stream's parts were named and its ticks began;
 // - this machine's cached copy of the world's directory record, `cache/<world>` (W8, #2729): where it runs and when a
 //   sleeping world must wake.
 // - the off-machine watcher's last look, `watcher.json` (O15, #2808), written by v2/tools/ops/watch/look.mjs.
@@ -93,6 +93,11 @@ export function worldRow(root, world, now) {
       over_budget: h.over_budget ?? null,
       health_age_s: Number.isFinite(h.at_unix_ms) ? Math.max(0, Math.round((now - h.at_unix_ms) / 1000)) : null,
     } : null,
+    // #8091: since the world started, its public stream's parts by how late each was named (`stream_named`), and its
+    // ticks by how late each began (`tick_lag`). Null: a world that does not count them. `count` 0: a still world, no part.
+    parts: Number.isFinite(h?.stream_named?.count) ? { count: h.stream_named.count, over_250: h.stream_named.over_250_ms ?? null,
+      over_500: h.stream_named.over_500_ms ?? null, p99_ms: ms(h.stream_named.p99_us), max_ms: ms(h.stream_named.max_us) } : null,
+    tick_lag: Number.isFinite(h?.tick_lag?.count) ? { overruns: h.tick_lag.overruns ?? null, p99_ms: ms(h.tick_lag.p99_us), max_ms: ms(h.tick_lag.max_us) } : null,
     // `disk.low` (#2806 follow-up): free space under the world, `ok` or `low`, from the world's own reading.
     disk: h?.disk ? { state: h.disk.state, free_bytes: h.disk.free_bytes, free_pct: h.disk.free_pct } : null,
     watcher: json(join(root, 'watcher.json'))?.at_unix_ms ?? null,

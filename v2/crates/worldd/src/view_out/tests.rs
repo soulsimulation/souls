@@ -6602,7 +6602,7 @@ fn named_part<S: ObjectStore>(
 }
 
 /// What `stream_named` says of a writer's parts: its count, max (µs), and how many over 250 ms and 500 ms.
-fn named_says<S>(w: &PublicWriter<S>) -> [i64; 4] {
+fn named_says<S>(w: &PublicWriter<S>) -> [i128; 4] {
     let mut o = String::new();
     w.named.json(&mut o);
     let v = replica::rules::json::parse(&o).expect("json");
