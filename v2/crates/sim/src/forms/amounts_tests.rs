@@ -2783,7 +2783,7 @@ fn i8854_an_amount_out_of_what_the_actor_holds_moves_whole_or_not_at_all_and_nev
                 .0
                 .iter()
                 .flat_map(Effect::changes)
-                .cloned()
+                .map(|c| c.change.clone())
                 .collect();
             if !part.is_empty() {
                 parts.push(part);

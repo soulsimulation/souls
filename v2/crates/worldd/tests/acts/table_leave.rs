@@ -201,10 +201,15 @@ impl Game {
     }
 
     /// The world stopped, and started again on its own log.
-    pub(super) fn reopen(&mut self) {
+    pub(super) fn reopen(self) -> Game {
         self.world.stop();
-        self.world = opened(&self.initial, &self.store);
-        self.t += 5;
+        Game {
+            world: opened(&self.initial, &self.store),
+            initial: self.initial,
+            store: self.store,
+            seq: self.seq,
+            t: self.t + 5,
+        }
     }
 
     /// `what` read on the world as built and after every part of its log (what is written in one step is in one part).

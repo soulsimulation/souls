@@ -91,12 +91,12 @@ fn i8854_a_restart_in_the_middle_of_a_round_loses_and_doubles_no_card() {
     g.ok(0, "test:deal", 20);
     g.ok(0, "test:play_card", 60);
     assert_eq!(cards(&g.now()), (37, 1, [4, 5, 5]));
-    g.reopen();
+    g = g.reopen();
     g.ok(1, "test:play_card", 60);
     assert_eq!(cards(&g.now()), (37, 2, [4, 4, 5]));
     g.rise(&[1]);
     assert_eq!(cards(&g.now()), (41, 2, [4, 0, 5]));
-    g.reopen();
+    g = g.reopen();
     assert_eq!(cards(&g.now()), (41, 2, [4, 0, 5]), "the leave, replayed");
     all_there(&g, "restart");
     g.world.stop();
