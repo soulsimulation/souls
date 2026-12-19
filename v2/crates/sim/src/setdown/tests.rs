@@ -1149,7 +1149,12 @@ fn i8827_a_body_in_a_slot_with_no_point_is_placed_by_the_entry_or_refused_in_wor
         t,
         frame,
         off,
-        &|_, n| (n == 3).then_some(Vec3::new(1_000, 500, 2_000)),
+        &|_, n| {
+            (n == 3).then_some(super::Given {
+                at: Vec3::new(1_000, 500, 2_000),
+                stand: Vec3::ZERO,
+            })
+        },
         0,
     );
     let free = Frame {

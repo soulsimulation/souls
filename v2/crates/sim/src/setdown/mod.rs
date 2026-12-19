@@ -835,9 +835,17 @@ pub fn body_in_root(
         .map_err(err)
 }
 
-/// The point of a thing's slot, in the thing's own axes, as the thing's entry gives it: asked for a slot the thing
-/// itself lists no point for (its field 13), which a thing whose slots hold only bodies may not (#8827).
-pub type Points<'a> = dyn Fn(Id, u64) -> Option<Vec3> + 'a;
+/// What a thing's entry says of one of its slots, in the thing's own axes: the point a body is held at, and the point it
+/// stands at to get on and off.
+#[derive(Clone, Copy, Debug)]
+pub struct Given {
+    pub at: Vec3,
+    pub stand: Vec3,
+}
+
+/// A thing's slot as the thing's entry gives it: asked for the point of one the thing itself lists none for (its field
+/// 13), which a thing whose slots hold only bodies may not (#8827), and for where one gets off.
+pub type Points<'a> = dyn Fn(Id, u64) -> Option<Given> + 'a;
 
 /// The course of `frame`'s own slot, for a seat that moves about its thing (a carousel's, N14); None for any other.
 pub fn slot_course(tree: &Tree, frame: Frame) -> Option<Value> {
@@ -848,22 +856,30 @@ pub fn slot_course(tree: &Tree, frame: Frame) -> Option<Value> {
     }
 }
 
-/// Where `frame`'s slot is at world time `at` in its thing's axes, and how fast it goes there: its own course's, for
-/// one that has a course; else the thing's own point of it, or its entry's (`points`), still. None in no slot, or for
-/// a slot neither gives a point.
-fn slot_now(tree: &Tree, frame: Frame, points: &Points, at: Micros) -> Option<(Vec3, Vec3)> {
-    use replica::schedule::{F_COURSE, course::place_at};
+/// Where `frame`'s slot is at world time `at` in its thing's axes, and whether it stands there where riders get off:
+/// its own course's, for one that has a course; else the thing's own point of it, or its entry's (`points`), still. A
+/// gondola at the top of a big wheel stands too, at a stop nobody gets off at (`courses::rides`, a `SeatRun`'s `stops`):
+/// the height over its stand point says which. A run across and back (a cable car's) stands as high over the floor at
+/// each end. None in no slot, or for a slot neither gives a point.
+fn slot_now(tree: &Tree, frame: Frame, points: &Points, at: Micros) -> Option<(Vec3, bool)> {
+    use replica::schedule::{F_COURSE, course};
     let slot = frame.slot?;
-    let placed = crate::ground::scene::slot_point(tree, tree.handle(frame.node)?, slot)
-        .or_else(|| points(frame.node, slot))?;
-    Some(match slot_course(tree, frame) {
-        Some(c) => place_at(&BTreeMap::from([(F_COURSE, c)]), placed, at),
-        None => (placed, Vec3::ZERO),
-    })
+    let listed = crate::ground::scene::slot_point(tree, tree.handle(frame.node)?, slot);
+    let Some(c) = slot_course(tree, frame) else {
+        let p = listed.or_else(|| Some(points(frame.node, slot)?.at))?;
+        return Some((p, true));
+    };
+    let given = points(frame.node, slot);
+    let placed = listed.or(given.map(|g| g.at))?;
+    let across = course::Course::read(&c).is_some_and(|c| c.shape == course::Shape::ThereAndBack);
+    let (now, speed) = course::place_at(&BTreeMap::from([(F_COURSE, c)]), placed, at);
+    let y = if across { placed.y } else { now.y };
+    let off = given.is_some_and(|g| crate::courses::rides::in_reach(y - g.stand.y));
+    Some((now, speed == Vec3::ZERO && off))
 }
 
-/// Whether what a body in `frame` is on stands at world time `at` where its place can be told: its slot still, and no
-/// thing it is on away on its course (a balloon aloft). A course says where a thing is and not which way it faces, so
+/// Whether what a body in `frame` is on stands at world time `at` where its place can be told: its slot still
+/// and where riders get off, and no thing it is on away on its course (a balloon aloft). A course says where a thing is and not which way it faces, so
 /// who is on one that is away from where the tree has it has no place here.
 pub fn rests(tree: &Tree, frame: Frame, points: &Points, at: Micros) -> bool {
     use replica::schedule::{F_COURSE, course::place_at};
@@ -880,7 +896,7 @@ pub fn rests(tree: &Tree, frame: Frame, points: &Points, at: Micros) -> bool {
         }
         up = n.parent();
     }
-    slot_now(tree, frame, points, at).is_none_or(|(_, speed)| speed == Vec3::ZERO)
+    slot_now(tree, frame, points, at).is_none_or(|(_, off)| off)
 }
 
 /// Where a body at `position` of frame `frame` is at world time `at` in the axes of the frame's own thing: its position
@@ -892,10 +908,19 @@ pub fn in_thing(tree: &Tree, frame: Frame, position: Vec3, points: &Points, at: 
         detail: format!("{} {why}; next: {next}, then ask again", show(frame.node)),
     };
     if !rests(tree, frame, points, at) {
-        return Err(refused(
-            "is under way with you on it",
-            "get off when it stops",
-        ));
+        let stand = frame.slot.and_then(|slot| {
+            let g = points(frame.node, slot)?;
+            root_of(tree, frame.node).ok()?.point(g.stand).ok()
+        });
+        let next = match stand {
+            Some(p) => format!(
+                "get off at its stop, by ({}, {}) mm",
+                p.x / 1000,
+                p.z / 1000
+            ),
+            None => "get off at its stop".to_owned(),
+        };
+        return Err(refused("is under way with you on it", &next));
     }
     let Some(slot) = frame.slot else {
         return Ok(position);

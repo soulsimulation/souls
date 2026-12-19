@@ -2077,6 +2077,25 @@ mod makes {
     }
 
     impl Here {
+        /// The maker held in the rack's first place, in the tree as where it is judged.
+        fn seated(&mut self) -> Who {
+            let mut who = self.who();
+            who.pose.frame = Frame {
+                node: id(22),
+                slot: Some(1),
+            };
+            who.pose.position = Vec3::ZERO;
+            who.pose.support = Support::Slot;
+            let header = self.copy.header().clone();
+            let (n, next) = (self.mint.mint().unwrap(), self.copy.tree().next());
+            let everyone = Audience::Everyone;
+            let sat = sim::slots::hands::transfer(&header, maker(), everyone, who.pose.frame, n);
+            let part = sim::setdown::part(&header, next, 1, maker(), Cause::World, sat.to_vec())
+                .expect("the seating");
+            self.copy.apply(&part).expect("in its seat");
+            who
+        }
+
         /// The maker's set-down of the vessel where `word` and the rack say, checked with the maker `dx` µm west.
         fn put(
             &mut self,
@@ -2148,21 +2167,7 @@ mod makes {
             let mut h = holding_by(s, BTreeMap::new());
             let mut who = h.who();
             if sits {
-                who.pose.frame = Frame {
-                    node: id(22),
-                    slot: Some(1),
-                };
-                who.pose.position = Vec3::ZERO;
-                who.pose.support = Support::Slot;
-                let header = h.copy.header().clone();
-                let (n, next) = (h.mint.mint().unwrap(), h.copy.tree().next());
-                let everyone = Audience::Everyone;
-                let sat =
-                    sim::slots::hands::transfer(&header, maker(), everyone, who.pose.frame, n);
-                let part =
-                    sim::setdown::part(&header, next, 1, maker(), Cause::World, sat.to_vec())
-                        .expect("the seating");
-                h.copy.apply(&part).expect("in its seat");
+                who = h.seated();
             }
             let c = h.put_from(here, who, &[], &entries);
             let c = c.unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
@@ -2172,6 +2177,81 @@ mod makes {
             assert_eq!(r.detail.contains("next: walk nearer"), sits, "{}", r.detail);
             assert_eq!(r.detail.contains("next: stand at ("), !sits, "{}", r.detail);
         }
+    }
+
+    /// #8827: the shipped big wheel stands 3 minutes at each of its 16 stops, 14 of them with the gondola out of reach of
+    /// the platform. From the two where riders get off, and no other, a rider puts a thing down; up the wheel, the
+    /// refusal says where one gets off. Refused too while it turns.
+    #[test]
+    fn i8827_a_rider_sets_a_thing_down_only_at_the_stops_where_one_gets_off() {
+        use sim::courses::rides::seat_runs;
+        let here = replica::kinds::place::Word::Here;
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../content/kinds/rides/big_wheel.json"
+        );
+        let wheel = std::fs::read_to_string(file).unwrap();
+        let entries = parse(&format!(r#"{{ "test:rack": {wheel} }}"#)).unwrap();
+        let s = spot();
+        // The wheel where it stands, its first gondola's run as the world makes it, `t0` its clock.
+        let run = |t0: i64| {
+            let at = Vec3::new(0, 1_500_000, 0);
+            let place = sim::slots::PlaceAt {
+                thing: id(22),
+                place: replica::moves::Place {
+                    slot: 1,
+                    height: at.y,
+                    stand: [-2_000_000, 2_400_000],
+                },
+                point: at,
+                facing: Quat::IDENTITY,
+                floor: ground(),
+                more: Vec::new(),
+                turns: Vec::new(),
+            };
+            let entry = entries.get("test:rack").unwrap();
+            let one = BTreeMap::from([(1, place)]);
+            let runs = seat_runs(entry, &one, &|p| Some(p), &|_, _| Some(0), t0);
+            runs.into_iter().next().expect("the gondola's run")
+        };
+        let table = run(0).course.load().unwrap();
+        let stops: Vec<i64> = table
+            .legs
+            .iter()
+            .filter(|l| l.stop.is_some())
+            .map(|l| l.start + 1_000_000)
+            .collect();
+        assert_eq!(stops.len(), 16);
+        let gets_off: Vec<usize> = run(0).stops.iter().map(|(i, _)| *i).collect();
+        assert_eq!(gets_off.len(), 2, "the two by the platform");
+        // Its rider's set-down `t` into the wheel's lap, which the ask makes at world time 1 s.
+        let put = |t: i64| {
+            let course = run(1_000_000 - t).course.to_value();
+            let seats = Value::Map(BTreeMap::from([(1, course)]));
+            let fields = BTreeMap::from([(replica::schedule::F_SEAT_COURSES, seats)]);
+            let mut h = holding_by(s, fields);
+            let who = h.seated();
+            h.put_from(here, who, &[], &entries)
+        };
+        let off = format!("by ({}, {}) mm", s.x / 1000 - 2_000, s.z / 1000 + 2_400);
+        for (i, t) in stops.iter().enumerate() {
+            let up = table.at(*t).unwrap().0.y / 1000;
+            let got = put(*t).map(|_| ()).map_err(|r| (r.name, r.detail));
+            println!("#8827 stop {i}, {up} mm up: {got:?}");
+            match got {
+                Ok(()) => assert!(gets_off.contains(&i), "stop {i}, {up} mm up"),
+                Err((name, why)) => {
+                    assert!(!gets_off.contains(&i), "stop {i}: {why}");
+                    assert_eq!(name, "setdown.frame");
+                    assert!(why.contains(&off), "{why}");
+                }
+            }
+        }
+        // Between two stops, the second of them by the platform too.
+        let turning = stops[0] - 1_000_000 + sim::courses::rides::SEAT_STOP + 1_000_000;
+        assert_ne!(table.at(turning).unwrap().1, Vec3::ZERO);
+        let r = put(turning).map(|_| ()).expect_err("it turns");
+        assert_eq!(r.name, "setdown.frame", "{}", r.detail);
     }
 
     /// #8827: a body held in a place that neither its thing nor the thing's entry gives a point for is kept clear of at

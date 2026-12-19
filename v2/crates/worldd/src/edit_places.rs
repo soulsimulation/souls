@@ -109,9 +109,10 @@ fn entry_of<'a>(
     }
 }
 
-/// The point of slot `slot` of `thing` in the thing's own axes, as the entry it reads its places from gives it: the
-/// point a body is held at there, whether or not the thing itself lists one (#8827). None for a slot that holds no body.
-pub fn point_of(tree: &Tree, entries: &Json, thing: Id, slot: u64) -> Option<Vec3> {
+/// Slot `slot` of `thing` in the thing's own axes, as the entry it reads its places from gives it: the point a body is
+/// held at there, whether or not the thing itself lists one (#8827), and the one it gets on and off at. None for a slot
+/// that holds no body.
+pub fn point_of(tree: &Tree, entries: &Json, thing: Id, slot: u64) -> Option<sim::setdown::Given> {
     let n = tree.node(tree.handle(thing)?)?;
     let (kind, fields) = (n.kind().as_str(), n.fields());
     let entry = entry_of(tree, entries, kind, fields)?.into_owned();
@@ -119,7 +120,10 @@ pub fn point_of(tree: &Tree, entries: &Json, thing: Id, slot: u64) -> Option<Vec
     import_eden::body_slots_of(thing, kind, fields, &[(name, entry)])
         .into_iter()
         .find(|s| s.slot == slot)
-        .map(|s| s.at)
+        .map(|s| sim::setdown::Given {
+            at: s.at,
+            stand: s.stand,
+        })
 }
 
 /// Each place's slot with its line of holds and its grips ([`declared`]).
