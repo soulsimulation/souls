@@ -328,7 +328,7 @@ fn clear_flights(t: &Town, thing: Id, floors: &BTreeMap<i64, Id>, size: Size) ->
 
 /// The point of `floor` nearest `at` (µm, its y the floor's) a body of `build` stands at, within 1.5 m.
 fn standing(t: &Town, who: Id, floor: Id, at: Vec3, build: Build) -> Option<Body> {
-    let on = &t.surfaces_for(build.size).expect("prepared")[&floor];
+    let on = t.surfaces_for(build.size).expect("prepared").get(&floor)?;
     let mut by: Vec<(i64, i64)> = (-30..=30)
         .flat_map(|i| (-30..=30).map(move |j| (i * 50_000, j * 50_000)))
         .collect();
@@ -344,7 +344,7 @@ fn standing(t: &Town, who: Id, floor: Id, at: Vec3, build: Build) -> Option<Body
 }
 
 /// #8413: with the hall furnished as a new world is, the stair up the middle of the tiers keeps a whole body's room.
-/// For each size of body the tiers hold, every level has a flight to the next with nothing in the body's way, and the
+/// For each size of body with ground on the tiers, every level has a flight to the next with nothing in the body's way, and the
 /// body walks from the hall's floor to each higher tier in turn and back, overlapping no solid at any tick. With the
 /// projector table across the foot of that stair, no size has a first flight.
 #[test]
@@ -357,18 +357,28 @@ fn a_body_of_each_size_climbs_chibas_tiers_clear_of_everything_in_the_hall() {
     t.prepare_classes(Size::ALL).expect("every size of body");
     let h = t.tree.handle(thing).unwrap();
     let solids = solids_under(&t.tree, h, h).unwrap();
+    let tier = um(nearest(&t.map, floors[&1], &|_| true, 8_400, 225));
     let mut climbed = Vec::new();
     for (n, size) in Size::ALL.into_iter().enumerate() {
         let up = clear_flights(&t, thing, &floors, size);
         println!("{}: {} of {top} flights clear", size.name(), up.len());
-        if up.len() as i64 != top {
-            continue;
-        }
         let build = Build {
             size,
             ..Build::STANDARD
         };
         let who = id(100 + n as u64);
+        // The tiers are too shallow for the larger sizes to stand on, whatever stands in the hall.
+        if standing(&t, who, floors[&1], tier, build).is_none() {
+            println!("  {} has no ground on the first tier", size.name());
+            assert!(up.is_empty(), "no flight leads where no body stands");
+            continue;
+        }
+        assert_eq!(
+            up.len() as i64,
+            top,
+            "{} has a clear flight a level",
+            size.name()
+        );
         t.set_class(who, size);
         // On the hall's floor at the foot of the first flight, then past the head of each flight.
         let mut stops = vec![(0, up[0].line[0])];
@@ -431,8 +441,5 @@ fn a_body_of_each_size_climbs_chibas_tiers_clear_of_everything_in_the_hall() {
         }
         climbed.push(size);
     }
-    assert!(
-        climbed.contains(&Size::Small) && climbed.contains(&Size::Standard),
-        "the sizes that climb every tier: {climbed:?}"
-    );
+    assert_eq!(climbed, [Size::Small, Size::Standard]);
 }
