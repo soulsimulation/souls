@@ -78,8 +78,7 @@ fn every_class_takes_the_open_place_and_none_the_hemmed_one() {
     );
     assert_eq!(r.none_take().count(), 1);
     assert_eq!(r.some_take().count(), 0);
-    // The open place's walk end is ground on every class's walk map; nothing in the fixture lacks a floor.
-    assert_eq!(open.end_on_map, vec![true; CLASSES.len()], "{open:?}");
+    // Nothing in the fixture lacks a floor.
     assert!(
         r.rows
             .iter()

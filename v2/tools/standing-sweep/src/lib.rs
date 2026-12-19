@@ -27,6 +27,8 @@ use replica::ids::{Id, Scope};
 use replica::kinds::sizes::{Build, Size};
 use replica::rules::json::{self, Value as Json};
 use sim::controller::Stance;
+use replica::pose::Vec3;
+use sim::slots::PlaceAt;
 
 /// The classes judged, smallest first.
 pub const CLASSES: [Size; 5] = Size::ALL;
@@ -130,10 +132,7 @@ impl Report {
     /// The slots some classes take and others do not, or some take in only some of their places.
     pub fn some_take(&self) -> impl Iterator<Item = &Row> {
         self.rows.iter().filter(|r| {
-            r.classes.iter().any(|v| v.takes())
-                && r.classes
-                    .iter()
-                    .any(|v| matches!(v, Verdict::None | Verdict::Some(..)))
+            r.classes.iter().any(|v| v.takes()) && r.classes.iter().any(|v| *v != Verdict::Takes)
         })
     }
 
@@ -500,6 +499,49 @@ pub fn sweep_with(
         }
     }
 
+    // PROBE (#8644, temporary): every judged fact of the places whose thing's name holds SWEEP_PROBE.
+    if let Ok(probe) = std::env::var("SWEEP_PROBE") {
+        for size in CLASSES {
+            let build = Build { size, ..Build::STANDARD };
+            let floor_of = |p: &PlaceAt| town.surfaces_for(size).is_some_and(|f| f.contains_key(&p.floor));
+            let floors: Vec<bool> = places.iter().map(floor_of).collect();
+            let view = town.view_for_size(size).map_err(|e| err(&e))?;
+            for (p, has_floor) in places.iter().zip(floors) {
+                let Some((thing, place)) = named.get(&p.thing) else { continue };
+                let Some((kind, ..)) = declared.get(&(p.thing, p.place.slot)) else { continue };
+                if !probe.split(',').any(|q| thing.contains(q) || kind.contains(q)) {
+                    continue;
+                }
+                let mm = |v: Vec3| [v.x / 1000, v.y / 1000, v.z / 1000];
+                let stand = p.stand().ok();
+                let end = p.walk_end_of(0, Stance::Stand).ok();
+                let more = size.reach_more_mm() * 1000;
+                let tries: Vec<String> = [("sit", 300_000 + more), ("any", replica::moves::REACH_MOST + 600_000 + more)]
+                    .iter()
+                    .map(|(n, reach)| {
+                        let r = end.map(|e| view.walk_end(p.floor, e, *reach, None, None, None, None));
+                        match r {
+                            Some(Ok((f, to))) => format!("{n}:{}mm->{:?} on {f:?} onMap={}", reach / 1000, mm(to), view.on_map(f, to)),
+                            Some(Err(e)) => format!("{n}:{}mm->ERR {e}", reach / 1000),
+                            None => format!("{n}: no end"),
+                        }
+                    })
+                    .collect();
+                eprintln!(
+                    "PROBE {} | {} | {kind} | {} slot {} | {} | floor {:?} hasFloor={} | point {:?} stand {:?} end {:?} endOnMap={} standOnMap={} cannot={} sealed={} | {}",
+                    place, thing, p.place.slot, p.most(), size.name(), p.floor, has_floor,
+                    mm(p.point), stand.map(mm), end.map(mm),
+                    end.is_some_and(|e| view.on_map(p.floor, e)),
+                    stand.is_some_and(|e| view.on_map(p.floor, e)),
+                    place_classes.cannot(p.thing, p.place.slot, size),
+                    end.is_some_and(|e| view.sealed(p.floor, e)),
+                    tries.join(" ; ")
+                );
+                let _ = build;
+            }
+        }
+    }
+
     let body = Id::new(Scope([0x8b; 16]), 1).ok_or_else(|| format!("{name}: a body id"))?;
     let mut r = Report {
         name: name.to_owned(),
@@ -535,6 +577,9 @@ pub fn sweep_with(
                 }
             }
             let walks = !place_classes.cannot(p.thing, p.place.slot, size);
+            if std::env::var("SWEEP_PROBE").is_ok_and(|q| q.split(',').any(|q| thing.contains(q) || kind.contains(q))) {
+                eprintln!("PROBE-RISE {place} | {thing} | {kind} | {} | floor={floor} out={out}/{} walks={walks}", size.name(), p.most());
+            }
             classes.push(Verdict::of(floor, out, p.most(), walks));
         }
         r.rows.push(Row {
