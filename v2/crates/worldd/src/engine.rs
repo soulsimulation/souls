@@ -10653,6 +10653,80 @@ mod joint_tests {
         );
     }
 
+    /// #8725: a crew's lift of a thing a body uses a place of is refused by the same rule as one body's take, naming the
+    /// user and the way out, before anything else of the load is read; once the user has left, the lift is judged on.
+    #[test]
+    fn i8725_a_crew_never_lifts_a_thing_in_use() {
+        let (town, ground) = crate::testbodies::town().expect("the test world");
+        let at = |x: i64| Vec3::new(x, 0, 30_000_000);
+        let thing = town
+            .tree
+            .handle(ground)
+            .and_then(|h| town.tree.children(h)?.first().copied())
+            .and_then(|h| town.tree.node(h))
+            .expect("a thing on the ground")
+            .id();
+        let chair = replica::encode::decode(
+            &replica::effects::fixture_bytes(include_str!(
+                "../../replica/fixtures/seats/chair.diag"
+            ))
+            .unwrap(),
+        )
+        .unwrap()
+        .value;
+        let mut slots = Slots::new();
+        slots
+            .add(sim::slots::PlaceAt {
+                thing,
+                place: replica::moves::Place::from_value(&chair).expect("a seat"),
+                point: Vec3::new(-36_000_000, 450_000, 30_000_000),
+                facing: replica::pose::Quat::IDENTITY,
+                floor: ground,
+                more: Vec::new(),
+                turns: Vec::new(),
+            })
+            .expect("a place");
+        let body = crate::testbodies::body();
+        let frame = replica::pose::Frame {
+            node: ground,
+            slot: None,
+        };
+        let placed = town.surfaces[&ground]
+            .place(body, frame, at(-36_000_000), replica::pose::Quat::IDENTITY)
+            .expect("placed");
+        let leg = |n: &str| replica::bodies::Resource {
+            name: replica::encode::Name::new(n).expect("a fixed name"),
+            class: replica::bodies::Class::Locomotion,
+            slot: None,
+        };
+        let family = replica::bodies::Family {
+            name: replica::encode::Name::new("souls:humanoid").expect("a fixed name"),
+            resources: vec![leg("souls:leg-left"), leg("souls:leg-right")],
+        };
+        let mut c = Controller::new();
+        c.add(family, placed).expect("added");
+        let sit = sim::controller::Stance::Sit;
+        slots
+            .restore(&mut c, body, (thing, None), None, None, sit, 0)
+            .expect("seated");
+
+        let mut mint = Minter::new(Scope([6; 16]));
+        let (front, back) = (mint.mint().unwrap(), mint.mint().unwrap());
+        let e = engine();
+        let lift = |c: &Controller, slots: &Slots| {
+            let ends = ((front, at(-37_000_000)), (back, at(-35_000_000)));
+            e.lift_check(c, &town.tree, slots, ground, ends, &[], 2, thing)
+                .err()
+                .expect("no load of this engine's")
+        };
+        let why = lift(&c, &slots);
+        assert_eq!(why.name, sim::slots::THING_IN_USE, "{}", why.detail);
+        assert!(why.detail.contains(&show(body)), "{}", why.detail);
+        assert!(why.detail.contains("next: ask"), "{}", why.detail);
+        slots.release_body(body);
+        assert_ne!(lift(&c, &slots).name, sim::slots::THING_IN_USE, "free");
+    }
+
     /// An engine with no kinds.
     fn engine() -> Engine {
         let fixture = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
