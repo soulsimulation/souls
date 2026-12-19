@@ -1824,14 +1824,16 @@ async fn i8726_a_bench_moved_undone_and_redone_is_sat_on_where_it_stands() {
     };
     let (url, tokens) = gateway(&socket, &[creator]).await;
     let mut ws = sign_in(&url, &tokens[0]).await;
-    let (mut sequence, mut version) = (0, 0);
+    // The world's version as last told: a sit changes the bench too, so the next edit names the one after it.
+    let version = std::cell::Cell::new(0);
+    let mut sequence = 0;
     let mut go = async |ws: &mut Ws, what: &str, asked: Asked| {
         sequence += 1;
-        let got = send(ws, asked_intent(&w, creator, sequence, version, &asked))
+        let got = send(ws, asked_intent(&w, creator, sequence, version.get(), &asked))
             .await
             .0;
         assert_eq!(got.kind, 1, "{what}: {got:?}");
-        version = got.version;
+        version.set(got.version);
         got
     };
     let place = Op::Place {
@@ -1869,6 +1871,7 @@ async fn i8726_a_bench_moved_undone_and_redone_is_sat_on_where_it_stands() {
             souls.write_all(&bytes).unwrap();
             let got = socket_end(souls);
             assert_eq!(got.kind, 1, "{when}, {verb}: {got:?}");
+            version.set(got.version);
         }
     };
     sit_and_rise(&mut souls, "placed");
