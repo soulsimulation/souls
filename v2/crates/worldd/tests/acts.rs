@@ -117,6 +117,12 @@ fn kinds() -> Vec<(&'static str, String)> {
         CUT_FLOWER,
         // #8301: the shared meal's bread, Eden's roll by its own name.
         "eden:bread_roll",
+        // #8745: a board and its papers, and a made-up table that sorts tags onto hooks.
+        "eden:collage_board",
+        "eden:collage_paper",
+        "test:pegs",
+        "test:sorter",
+        "test:tag",
     ]
     .iter()
     .enumerate()
@@ -2015,6 +2021,8 @@ mod mid_turn_copy;
 mod named_args;
 #[path = "acts/no_reach.rs"]
 mod no_reach;
+#[path = "acts/place_on_another.rs"]
+mod place_on_another;
 #[path = "acts/reopened.rs"]
 mod reopened;
 #[path = "acts/seat_held.rs"]
