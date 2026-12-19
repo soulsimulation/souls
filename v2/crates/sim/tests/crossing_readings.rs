@@ -347,8 +347,8 @@ fn sampled(line: &[Vec3], s: &Solid, reach: i64, spacing: f64) -> Sampled {
     out.carried_strict = !out.under_loose
         && least_gap(&over_at[0], &high_at[0]) < r - HAIR - 2.0 * line.len() as f64;
     // Loosely: a sample's travel and a hair further at each end, and nowhere plainly under it.
-    out.carried_loose = !out.under_strict
-        && least_gap(&over_at[1], &high_at[1]) < r + 2.0 * spacing + 2.0 * HAIR;
+    out.carried_loose =
+        !out.under_strict && least_gap(&over_at[1], &high_at[1]) < r + 2.0 * spacing + 2.0 * HAIR;
     out
 }
 
