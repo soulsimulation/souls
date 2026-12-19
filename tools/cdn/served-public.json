@@ -10,8 +10,8 @@
   "index.json": "d579e39d8a65b745381816b50f77c56f58d3f49347708256a3ccc8aa75a929ba",
   "littlemartians-two.index.json": "be5529c91d87827696b3d858a81dbacb0624f81ea2ee42d327df9a01b6e43618",
   "lods.index.json": "22d7af13ee831d058347aefc1c37ef91dc73d6827c6d8a7ce1981114de63415b",
-  "mars-fidelity.index.json": "6c5cb4b63c9db8368c76d36b641685aa820b7f0d92eb2f654aa1ee44578e2330",
-  "renditions.json": "28fa3bc219229dc7bad771edd909b6cc7cea80db79b944d35da3d7d2421f0c35"
+  "mars-fidelity.index.json": "d774cffe0dfa3e8b9597e0b746bd7e8d2bee1ccff5bdcb40a998eb9f62c661f6",
+  "renditions.json": "f22b0d8a1a084002160e7c533e0eb7f9a4c49251670d1a2b5a99b9c8e9fa39db"
  },
  "objects": [
   {
@@ -2861,6 +2861,15 @@
    "rights": "Mars College (Gene Kogan); campus CAD and the 2026 photographic recipe; private to this project",
    "renditionOf": [
     "de894bcccc55a021cf914c4ca1d6ec9b8bd2af477128bcf8879b5d0b917052f6"
+   ]
+  },
+  {
+   "sha256": "bc7598c3d0efd2edd6af9172ea42bc74bf0cc80c522d9861381337d369fa80a2",
+   "bytes": 765832,
+   "path": "worlds/core-assets/renditions/bc7598c3d0efd2edd6af9172ea42bc74bf0cc80c522d9861381337d369fa80a2.glb",
+   "rights": "Mars College (Gene Kogan); campus CAD and the 2026 photographic recipe; private to this project",
+   "renditionOf": [
+    "06f3c2538553c1262646a1707908d6f2c0ed0d9899bd47862e641a8771699558"
    ]
   },
   {

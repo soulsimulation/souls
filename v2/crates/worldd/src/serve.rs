@@ -3899,6 +3899,8 @@ struct SourceContext<'a> {
     parts_from: u64,
     checkpoint: Option<&'a [u8]>,
     text: Arc<sim::text::Store>,
+    /// The kinds whose contents the public history's event index says nothing of (#8801).
+    closed: replica::history::events::ClosedKinds,
 }
 
 /// Claims the world in the store `spec` names ([`supervisor::bucket::Bucket`]) and starts its shipper and archiver,
@@ -3916,6 +3918,7 @@ fn off_machine(
         parts_from,
         checkpoint,
         text,
+        closed: closed_kinds,
     } = source;
     let (first, end) = (log.first, log.end);
     let (world, generation) = placed(name, dir)?;
@@ -4075,8 +4078,13 @@ fn off_machine(
         let claimed = Arc::clone(&claimed);
         let open = move || {
             held(&claimed);
-            let mut a =
-                Archiver::open_based_with_redactions(again.clone(), "", &base, words.redactions())?;
+            let mut a = Archiver::open_based_with_redactions(
+                again.clone(),
+                "",
+                &base,
+                words.redactions(),
+                closed_kinds.clone(),
+            )?;
             archive_bridge(&store, &mut a, &header, first)?;
             if a.source_base() != base.record {
                 return Err(Refusal {
@@ -4119,7 +4127,8 @@ fn off_machine(
             held(&claimed);
             let opened = (|| -> Result<Archiver<Again>, Refusal> {
                 again.put("header", header.stored(), When::Absent)?;
-                let a = Archiver::open(again.clone(), "", &header, zone, kind.clone())?;
+                let a = Archiver::open(again.clone(), "", &header, zone, kind.clone())?
+                    .keeping(closed_kinds.clone());
                 again.restore_public()?;
                 Ok(a)
             })();
@@ -4860,6 +4869,7 @@ fn serve(args: &[String]) -> R<()> {
                     parts_from,
                     checkpoint: checkpoint.as_deref(),
                     text: Arc::clone(&text),
+                    closed: closed_kinds.names(),
                 },
             )?)
         }
