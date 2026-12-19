@@ -83,10 +83,12 @@ export function verdictMarkdown(list) {
     ...list.map((v) => `| ${v.kind} | ${v.areas.join(', ')} | ${v.found === null ? '-' : v.found ? 'yes' : 'no'} | ${v.used ? 'yes' : 'no'} | ${v.verdict} | ${esc(v.why)} |`)].join('\n') + '\n';
 }
 
-/** The plans that did not apply, as one reason (`folder: code`), or null when every one applied. */
+/** The plans that did not apply, as one reason (`folder: code`, else its ops' counts: `refused 2`), or null when
+ *  every one applied. */
 export function plansNotApplied(applied) {
   const missed = applied.filter((p) => !p.ok);
-  return missed.length ? `${missed.length} of ${applied.length} plans not applied: ${missed.map((p) => `${p.folder}: ${p.code ?? 'no code'}`).join(', ')}` : null;
+  const why = (p) => p.code ?? (p.counts ? Object.entries(p.counts).map(([k, n]) => `${k} ${n}`).join(', ') : 'no answer');
+  return missed.length ? `${missed.length} of ${applied.length} plans not applied: ${missed.map((p) => `${p.folder}: ${why(p)}`).join('; ')}` : null;
 }
 
 /** The creator applies every plan once the world is up. A sweep asked for with plans stops, with the plans that did
