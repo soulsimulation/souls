@@ -98,7 +98,11 @@ fn the_reading_with_room_offers_no_flight_the_reading_by_ends_refuses() {
         match ends.blocked {
             Some(why) => {
                 refused_by_ends += 1;
-                assert_eq!(room.blocked, Some(why), "{solids}: refused before, refused now");
+                assert_eq!(
+                    room.blocked,
+                    Some(why),
+                    "{solids}: refused before, refused now"
+                );
                 assert!(room.line.is_empty());
             }
             None => {
@@ -110,7 +114,10 @@ fn the_reading_with_room_offers_no_flight_the_reading_by_ends_refuses() {
         }
         assert_eq!(room.blocked.is_some(), refused, "{solids}");
     }
-    assert_eq!(refused_by_ends, 2, "the control: two cases the ends alone refuse");
+    assert_eq!(
+        refused_by_ends, 2,
+        "the control: two cases the ends alone refuse"
+    );
 }
 
 #[test]
@@ -236,7 +243,12 @@ fn case(rng: &mut Rng) -> (Vec<Vec3>, Solid, i64) {
     let corner = |u: i64, v: i64| [cx + (u * c - v * s) / m, cz + (u * s + v * c) / m];
     let y0 = rng.range(-500_000, 2_500_000);
     let solid = Solid {
-        ring: [corner(-hx, -hz), corner(hx, -hz), corner(hx, hz), corner(-hx, hz)],
+        ring: [
+            corner(-hx, -hz),
+            corner(hx, -hz),
+            corner(hx, hz),
+            corner(-hx, hz),
+        ],
         y0,
         y1: y0 + rng.range(1_000, 2_800_000),
         loose: false,
@@ -323,8 +335,7 @@ fn sampled(line: &[Vec3], s: &Solid, reach: i64, spacing: f64) -> Sampled {
         walked += plan;
     }
     // Strictly: within the reach less a hair and what the exact test rounds each stretch's length up by.
-    out.carried_strict =
-        least_gap(&over_at[0], &high_at[0]) < r - HAIR - 2.0 * line.len() as f64;
+    out.carried_strict = least_gap(&over_at[0], &high_at[0]) < r - HAIR - 2.0 * line.len() as f64;
     // Loosely: a sample's travel and a hair further at each end.
     out.carried_loose = least_gap(&over_at[1], &high_at[1]) < r + 2.0 * spacing + 2.0 * HAIR;
     out
@@ -378,7 +389,11 @@ fn differential(seed: u64, n: usize, spacing: f64) -> [usize; 3] {
             one[0]
         );
         let way = !in_the_way(&line, &one, reach).is_empty();
-        assert_eq!(way, exact && !lifted, "case {k}: in the way is met and not carried");
+        assert_eq!(
+            way,
+            exact && !lifted,
+            "case {k}: in the way is met and not carried"
+        );
         counts[0] += usize::from(exact);
         counts[1] += usize::from(exact && lifted);
         counts[2] += usize::from(found.deep);
@@ -390,7 +405,9 @@ fn differential(seed: u64, n: usize, spacing: f64) -> [usize; 3] {
 fn the_exact_test_passes_nothing_a_sampled_test_refuses() {
     let n = 10_000;
     let [met, carried, deep] = differential(0x8412_0001, n, 3_000.0);
-    println!("{n} cases: {met} met by the exact test, {carried} of them carried; {deep} deep by samples");
+    println!(
+        "{n} cases: {met} met by the exact test, {carried} of them carried; {deep} deep by samples"
+    );
     // The cases are worth having: plenty of each answer.
     assert!(met > n / 10 && met < n - n / 10, "{met} met");
     assert!(carried > 10, "{carried} carried");

@@ -422,7 +422,7 @@ mod tests {
         ];
         for line in [line.to_vec(), back(&line)] {
             assert!(!carries(&line, &wall, REACH));
-            assert_eq!(in_the_way(&line, &[wall.clone()], REACH).len(), 1);
+            assert_eq!(in_the_way(&line, std::slice::from_ref(&wall), REACH).len(), 1);
         }
         // A switchback: the lower run passes through a low wall, the upper run passes back beside it, 300 mm off,
         // with the feet over its top. Near on the plan, far along the line: in the way.
@@ -435,7 +435,7 @@ mod tests {
         ];
         for line in [turn.to_vec(), back(&turn)] {
             assert!(!carries(&line, &low, REACH));
-            assert_eq!(in_the_way(&line, &[low.clone()], REACH).len(), 1);
+            assert_eq!(in_the_way(&line, std::slice::from_ref(&low), REACH).len(), 1);
         }
     }
 

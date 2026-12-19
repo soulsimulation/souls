@@ -19,8 +19,8 @@ use replica::encode::{Value, encode};
 use replica::ids::Id;
 use replica::pose::Vec3;
 use replica::world_model::{Audience, plain};
-use sim::ground::exits::piece_of;
 use sim::ground::HUMAN_RADIUS;
+use sim::ground::exits::piece_of;
 use sim::host::Runner;
 use sim::links::{Building, Kind};
 use sim::walk::node_of;
@@ -188,7 +188,9 @@ fn go(
         }
         r.tick(t).map_err(|e| format!("{}: {}", e.name, e.detail))?;
     }
-    arrived(r, who).map(|_| ()).ok_or_else(|| "the walk did not arrive".to_string())
+    arrived(r, who)
+        .map(|_| ())
+        .ok_or_else(|| "the walk did not arrive".to_string())
 }
 
 #[test]
@@ -236,7 +238,12 @@ fn a_body_sent_up_a_flight_with_no_room_stays_on_its_floor_and_walks_about_it() 
 }
 
 /// A god's edit as it commits: one effect setting `node`'s solids to the one box `row`.
-fn set_solids(t: &sim::walk::town::Town, node: Id, row: [u64; 9], at: replica::time::Micros) -> Part {
+fn set_solids(
+    t: &sim::walk::town::Town,
+    node: Id,
+    row: [u64; 9],
+    at: replica::time::Micros,
+) -> Part {
     let e = Effect {
         envelope: Envelope {
             sequence: t.doors.next,

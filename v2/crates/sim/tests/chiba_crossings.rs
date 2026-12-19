@@ -270,11 +270,12 @@ fn chiba_crossings_against_chibas_solids() {
                         break;
                     }
                 };
-                assert!(
-                    !sim::links::WHOLE_BODY,
-                    "{name} {dir}: with the check on, no walk between the lower level and {goal_name} is planned \
-                     through what stands in every approach"
-                );
+                if sim::links::WHOLE_BODY {
+                    panic!(
+                        "{name} {dir}: with the check on, no walk between the lower level and {goal_name} is \
+                         planned through what stands in every approach"
+                    );
+                }
                 let crossed: Vec<String> = legs
                     .iter()
                     .filter_map(|l| l.link)
@@ -331,7 +332,9 @@ fn chiba_crossings_against_chibas_solids() {
             let on = stand(&t, id(who), node, um(from));
             let mut c = Runner::new(TICK);
             match walk(&mut c, &mut t, on, SPEED, f0, um(to)) {
-                Ok(_) => panic!("a walk down from {name} is planned through an approach with no room"),
+                Ok(_) => {
+                    panic!("a walk down from {name} is planned through an approach with no room")
+                }
                 Err(e) => println!(
                     "down from {name} {from:?} to the lower level {to:?}: refused {}: {}",
                     e.name, e.detail
@@ -370,7 +373,11 @@ fn sweep(t: &sim::walk::town::Town, what: &str) -> usize {
         for l in ends.links.iter().filter(|l| l.kind != Kind::Doorway) {
             let now = room.link(l.id).expect("the same links");
             if let Some(why) = l.blocked {
-                assert_eq!(now.blocked, Some(why), "refused by its ends, refused with room");
+                assert_eq!(
+                    now.blocked,
+                    Some(why),
+                    "refused by its ends, refused with room"
+                );
                 continue;
             }
             let e = by.entry(format!("{:?}", l.kind)).or_default();
