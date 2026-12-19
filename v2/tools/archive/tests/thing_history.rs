@@ -194,10 +194,7 @@ fn event(what: &str, fields: BTreeMap<u64, Value>) -> Event {
 
 /// A form's key on the effect it commits: a take's or a put's.
 fn key() -> Option<Event> {
-    Some(event(
-        "souls:effect",
-        BTreeMap::from([(1, Value::Uint(0))]),
-    ))
+    Some(event("souls:effect", BTreeMap::from([(1, Value::Uint(0))])))
 }
 
 /// The crew's word of who holds which grip of `load`, in the part that moves it.
@@ -233,8 +230,8 @@ fn indexed(log: &Log, closed: ClosedKinds) -> Vec<(i64, String, Id, Actor)> {
     }
     a.flush().expect("flushes");
     let fetched = fetch(&store, PREFIX).expect("fetched");
-    let again = rebuild_views_with_redactions(&fetched, Redactions::default(), closed)
-        .expect("made again");
+    let again =
+        rebuild_views_with_redactions(&fetched, Redactions::default(), closed).expect("made again");
     let mut rows = Vec::new();
     for (k, v) in &again {
         let stored = store.get(&format!("{PREFIX}{k}")).expect("get");
@@ -244,7 +241,14 @@ fn indexed(log: &Log, closed: ClosedKinds) -> Vec<(i64, String, Id, Actor)> {
         }
     }
     rows.into_iter()
-        .map(|r| (r.at / 1_000_000, r.kind.as_str().to_owned(), r.node, r.actor))
+        .map(|r| {
+            (
+                r.at / 1_000_000,
+                r.kind.as_str().to_owned(),
+                r.node,
+                r.actor,
+            )
+        })
         .collect()
 }
 
@@ -313,8 +317,8 @@ fn nothing_is_said_of_what_the_public_may_not_see_judged_as_the_world_stood() {
     let chest = l.make("souls:room", ground, everyone, Actor::World);
     let shelf = l.make("souls:cup", chest, everyone, Actor::World);
     let drawer = l.make("souls:cup", ground, private, Actor::World);
-    let [ring, note, secret] = [everyone, everyone, private]
-        .map(|who| l.make("souls:cup", ground, who, Actor::World));
+    let [ring, note, secret] =
+        [everyone, everyone, private].map(|who| l.make("souls:cup", ground, who, Actor::World));
 
     let mut shown = Vec::new();
     for (thing, inside) in [(ring, (chest, Some(1))), (note, (drawer, None))] {
