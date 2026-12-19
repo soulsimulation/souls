@@ -1,7 +1,7 @@
 // The gathering rehearsal's record keeping, on fixtures: no world, no client, no model.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CAST, INTENTION, STAGE, classify, factsOf, failed, jumps, outcomeOf, presence, stepsMarkdown, summarise, worldXZ } from './rehearse.mjs';
+import { CAST, INTENTION, STAGE, classify, factsOf, failed, jumps, outcomeOf, presence, stepsMarkdown, summarise, toldSince, worldXZ } from './rehearse.mjs';
 
 test('an answer is one word: done, refused with the world\'s reason, not sent, or sent', () => {
   assert.equal(outcomeOf({ ok: true, phase: 'done' }), 'done');
@@ -44,6 +44,13 @@ test('entry and exit are read from where the public stream had a body', () => {
   const samples = [at(0, 75, 8), at(5, 74, -2), at(6, 74, -3.5), at(30, 72.6, -4), at(31, 76, 2), at(60, 76.7, 2.1), at(61, 72.6, -4)];
   assert.deepEqual(presence(samples, 0), [[6, 31], [61, null]]);
   assert.deepEqual(presence([], 0), []);
+});
+
+test('what a Soul was told meanwhile is its events that were not there before', () => {
+  const a = { kind: 'turn', at: 1 }, b = { kind: 'heard', at: 2 };
+  assert.deepEqual(toldSince([a], [a, b]), [b]);
+  assert.deepEqual(toldSince(null, [a]), [a]);
+  assert.deepEqual(toldSince([a, b], [b]), []);
 });
 
 const row = (over) => ({ n: 1, phase: 'C entry', who: 'Hana', words: ['join', 'the card table'], outcome: 'done', takes: ['done', 'sent'], checks: [], ...over });

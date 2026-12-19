@@ -172,6 +172,12 @@ export function presence(samples, t0) {
   return out;
 }
 
+/** A Soul's own events that were not there `before`, oldest first: what its client told it meanwhile. */
+export function toldSince(before, after) {
+  const had = new Set((before ?? []).map((e) => JSON.stringify(e)));
+  return (after ?? []).filter((e) => !had.has(JSON.stringify(e)));
+}
+
 // ---- the rehearsal --------------------------------------------------------------------------------------------------
 
 /** Runs the script over five paired seats and a public-stream viewer. → {rows, room, observed} */
@@ -291,6 +297,9 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
   observed.inspectNamesLinks = Object.values(linked).flat().every((l) => l.name && l.name !== l.id);
   await step('C deal', hana, ['act', `deal:${ids.table}`, '--wait'], { moved: false, check: async () => { await settle(); const t = table(); return [{ name: 'round on', pass: t.phase === 'playing', detail: `phase ${t.phase}, turn ${t.links.find((l) => l.link === 'turn')?.who ?? 'nobody'}` }]; } });
 
+  const dealt = table();
+  observed.dealt = { phase: dealt.phase, cards: dealt.cards, players: dealt.links.filter((l) => l.link === 'player').map((l) => l.who), turn: dealt.links.find((l) => l.link === 'turn')?.who ?? null };
+
   let interrupted = null;
   async function play(n) {
     const who = await turn();
@@ -315,8 +324,14 @@ export async function perform({ seats, viewer, log = () => {}, record = () => {}
   if (interrupted) {
     const next = seats.find((s) => s !== interrupted && viewer.node(s.body)?.parent === pageKey(ids.table));
     await says('C interruption', interrupted, next, 'Sorry, I have to step out. Play on without me.');
+    // what each of the others is told by its own client when one leaves, and what it finds when it looks
+    const others = seats.filter((s) => s !== interrupted), own = async (s) => (await s.events()).events ?? [];
+    const was = await Promise.all(others.map(own));
     await step('C interruption', interrupted, ['leave', ids.table], { note: 'leaves while holding the turn',
       check: async () => { await settle(1200); const t = table(), now = t.links.find((l) => l.link === 'turn')?.who; return [{ name: 'turn passed', pass: !!now && now !== interrupted.name && !t.links.some((l) => l.link === 'player' && l.who === interrupted.name), detail: `turn ${now ?? 'nobody'}, players ${t.links.filter((l) => l.link === 'player').map((l) => l.who).join(', ')}` }, within('stood up by the table', interrupted.body, ids.table, 3)]; } });
+    const is = await Promise.all(others.map(own));
+    const finds = await Promise.all(others.map(async (s) => ((await s.cli('whatson')).souls ?? []).find((r) => r.placeId === ids.table)?.souls ?? null));
+    observed.told = Object.fromEntries(others.map((s, i) => [s.name, { events: JSON.parse(namedText(JSON.stringify(toldSince(was[i], is[i])), names)), whatson: finds[i] }]));
     await step('C late guest', lena, ['join', ids.table], { note: 'the freed seat', check: seated(lena) });
   }
   await play(3);
