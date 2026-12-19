@@ -1516,17 +1516,39 @@ mod tests {
             im.nodes["chair-held"],
         );
         let live = im.tree.frozen();
-        assert!(at_rest(&live, Some(ground), moved) && at_rest(&live, Some(ground), still));
-        assert!(!at_rest(&live, Some(ground), held), "in a slot: held");
+        // The thing whose slot holds the held chair moves what is in it, as a carry's frame does (its entry declares
+        // roles: an activity's node).
+        let entry =
+            json::parse(include_str!("../../../../content/kinds/seating/chair.json")).unwrap();
+        let mover = json::parse(r#"{"roles": {"crew": {"need": "required"}}}"#).unwrap();
+        let kinds = [
+            ("eden:chair".to_owned(), entry.clone()),
+            ("eden:table".to_owned(), mover),
+        ];
+        let entries = Json::Obj(kinds.to_vec());
+        let c = sim::controller::Controller::new();
+        {
+            let empty = Slots::new();
+            let holders = Holders {
+                controller: &c,
+                slots: &empty,
+                entries: &entries,
+            };
+            assert!(
+                at_rest(&live, Some(ground), &holders, moved)
+                    && at_rest(&live, Some(ground), &holders, still)
+            );
+            assert!(
+                !at_rest(&live, Some(ground), &holders, held),
+                "in a slot of a mover: held"
+            );
+        }
         let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
         let next = im.tree.to_state().next;
         let doors = sim::links::Doors::new(header, im.rules, next);
         let mut town = sim::walk::town::Town::new(im.tree, ground, doors).unwrap();
-        let entry =
-            json::parse(include_str!("../../../../content/kinds/seating/chair.json")).unwrap();
-        let kinds = [("eden:chair".to_owned(), entry.clone())];
         // What a start registers: each chair where it stands in the tree.
-        let (fresh, ..) = crate::places::register(&mut town, &kinds);
+        let (fresh, ..) = crate::places::register(&mut town, &kinds[..1]);
         let fresh = |thing: Id| {
             fresh
                 .iter()
@@ -1551,8 +1573,6 @@ mod tests {
         for p in [fresh(still), moved_was.clone(), held_was.clone()] {
             slots.add(p).expect("a place");
         }
-        let c = sim::controller::Controller::new();
-        let entries = Json::Obj(kinds.to_vec());
         let asked = BTreeSet::from([moved, held]);
         let again = follow(&mut slots, &mut town, &c, &live, &entries, &asked);
         assert_eq!(again, BTreeSet::from([moved]), "the one set down");
@@ -1561,6 +1581,10 @@ mod tests {
         assert_ne!(now.point, moved_was.point);
         assert_eq!(now, fresh(moved), "as a start registers it where it stands");
         assert_eq!(slots.place(held), Some(&held_was), "held: as it was");
+        assert!(
+            slots.withheld(held) && !slots.withheld(moved),
+            "#8726: a held thing's places are not offered"
+        );
         assert_eq!(slots.place(still), Some(&fresh(still)), "not moved");
         assert_eq!(slots.places(), 3);
         // Asked again, nothing changes: the places already follow the tree.
