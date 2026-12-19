@@ -1212,7 +1212,13 @@ fn an_edit_that_changed_nothing_is_undone_alone_and_never_blocks_the_undos_befor
     const ROWS: u64 = 90;
     let mut w = W::new(KEPT_MOST);
     let (_, cr, key, _) = w.furnish(None);
-    let row = |b: u8| Value::Array(vec![Value::Uint(0), Value::Uint(0), Value::Bytes(vec![b; 64])]);
+    let row = |b: u8| {
+        Value::Array(vec![
+            Value::Uint(0),
+            Value::Uint(0),
+            Value::Bytes(vec![b; 64]),
+        ])
+    };
     w.edit(
         vec![Op::Set {
             node: Ref::Node(cr),
@@ -1253,6 +1259,12 @@ fn an_edit_that_changed_nothing_is_undone_alone_and_never_blocks_the_undos_befor
     assert_eq!(r.part.effects.len(), 1);
     assert_ne!(w.state(), state);
     let tree = w.live.tree();
-    let held = tree.node(tree.handle(key).expect("the key")).expect("the key");
-    assert_eq!(held.fields().get(&FIELD), Some(&Value::Uint(0)), "the key's value before it");
+    let held = tree
+        .node(tree.handle(key).expect("the key"))
+        .expect("the key");
+    assert_eq!(
+        held.fields().get(&FIELD),
+        Some(&Value::Uint(0)),
+        "the key's value before it"
+    );
 }

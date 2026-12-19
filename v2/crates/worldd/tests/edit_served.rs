@@ -5641,7 +5641,9 @@ fn i8380_rows_that_change_nothing_are_answered_undone_alone_streamed_and_kept_ac
     let held = |thing: Id| {
         let (copy, _) = served_copy(&w);
         let t = copy.tree();
-        let n = t.node(t.handle(thing).expect("the wall")).expect("the wall");
+        let n = t
+            .node(t.handle(thing).expect("the wall"))
+            .expect("the wall");
         n.fields().get(&FIELD).cloned()
     };
     let streamed = |version: u64, what: &str| {
@@ -5706,7 +5708,11 @@ fn i8380_rows_that_change_nothing_are_answered_undone_alone_streamed_and_kept_ac
     assert_eq!(held(thing).as_ref(), Some(&two), "the edit before it stays");
     let (got, _) = go(&mut world, "undo of the row", Asked::Undo);
     assert_eq!((got.kind, got.entries.len()), (1, 1), "{got:?}");
-    assert_eq!(held(thing).as_ref(), Some(&one), "the next undo takes it back");
+    assert_eq!(
+        held(thing).as_ref(),
+        Some(&one),
+        "the next undo takes it back"
+    );
     let (got, _) = go(&mut world, "redo of the row", Asked::Redo);
     assert_eq!((got.kind, got.entries.len()), (1, 1), "{got:?}");
     assert_eq!(held(thing).as_ref(), Some(&two));
@@ -5729,7 +5735,11 @@ fn i8380_rows_that_change_nothing_are_answered_undone_alone_streamed_and_kept_ac
     streamed(got.version, "before the restart");
 
     // Killed with an edit of nothing as the last one: its answer was sent, so it is on the disk.
-    let (last, bytes) = go(&mut world, "the last before the kill", rows(vec![row(1, 1)]));
+    let (last, bytes) = go(
+        &mut world,
+        "the last before the kill",
+        rows(vec![row(1, 1)]),
+    );
     assert_eq!((last.kind, last.entries.len()), (1, 0), "{last:?}");
     drop(world);
     drop(s);
