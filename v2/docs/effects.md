@@ -46,6 +46,14 @@ the log (K4), the in-memory tree (K2), applying and querying at speed (R1) and v
       row that names none is `rows-not-in-field`. A land edit writes the terrain tiles it changes this way, never the
       whole field again; a row added is a set of the whole field.
 
+      A row is an array. A map in a row's place is a cells row (`replica/src/edit/cells.rs`): `{0: "souls:cells", 1: k0,
+      2: k1, 3: at, 4: cols, 5: x, 6: y, 7: w, 8: h, 9: bytes, 10: was}`, the amounts added to a box of cells of
+      the grid of 32-bit numbers that is value `at` of the row `k0`, `k1`. It is applied only to the bytes it was
+      made on (`was`, 8 bytes of their SHA-256), else `rows-basis-differs`; one out of its bounds is
+      `rows-cells-malformed`, a sum past 32 bits `rows-cells-range`. A list that holds one names each key once.
+      Every build reads them. A world writes them only when started with `SOULS_CELLS_ROWS=write`, and whole rows
+      otherwise: no page or client older than this reads one.
+
    A change number this build does not know is refused (`change-unknown`), never skipped: skipping would leave a
    different state. Rows came after the schema was fixed and left it as it was, so every world's header still reads:
    a build without them refuses a part that holds them by name, as it would any change it does not know, and a
