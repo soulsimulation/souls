@@ -602,6 +602,8 @@ fn a_walk_to_a_carried_thing_across_a_restart_ends_where_it_now_stands() {
     r.carry_to_second("cup");
     r.a.done("eden:walk", ground, ground_point(16_000, 22_000));
     r.b.done("eden:walk", ground, ground_point(-20_000, 22_000));
+    // Where the walk to the thing starts from: the last end written before it.
+    let from = last_end(&r.dir, &r.im.tree, r.other).at;
     r.b.send("eden:walk", Some(cup), BTreeMap::new());
     std::thread::sleep(Duration::from_secs(3));
     let Run {
@@ -629,9 +631,10 @@ fn a_walk_to_a_carried_thing_across_a_restart_ends_where_it_now_stands() {
     };
     let (_, at) = r.now(cup);
     let cut = last_end(&r.dir, &r.im.tree, r.other);
-    println!("the walk the restart cut: {cut:?}");
+    println!("the last end in the log after the restart: {cut:?}");
+    // The end of the walk before it, when the cut walk wrote none; an end of the cut walk is not `done` away from it.
     assert!(
-        !cut.how.starts_with("done") || flat(cut.at, at) < NEAR,
+        cut.at == from || !cut.how.starts_with("done") || flat(cut.at, at) < NEAR,
         "done away from the thing: {cut:?}"
     );
     r.b.done("eden:walk", cup, BTreeMap::new());
