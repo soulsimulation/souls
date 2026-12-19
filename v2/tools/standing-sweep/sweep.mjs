@@ -64,10 +64,11 @@ export function shortOf(world, sweep) {
 
 /** The report as Markdown: per world, the counts per class; then every place no class takes, then the rest, grouped. */
 export function markdown(results) {
-  const lines = ['| World | Standing places | ' + CLASSES.map((c) => `${c} refused`).join(' | ') + ' |', '|---|---:|' + CLASSES.map(() => '---:').join('|') + '|'];
+  // A class cannot use a place the rule lets it out of none of, no walk of it reaches, or it has no floor at (#8644).
+  const lines = ['| World | Standing places | ' + CLASSES.map((c) => `${c} cannot use`).join(' | ') + ' |', '|---|---:|' + CLASSES.map(() => '---:').join('|') + '|'];
   for (const r of results) {
     if (r.error) { lines.push(`| ${r.name} | not swept: ${r.error.split('\n')[0].slice(0, 120)} |`); continue; }
-    lines.push(`| ${r.name} | ${r.sweep.registered} | ` + CLASSES.map((c) => { const k = r.sweep.classes[c]; return k.none + (k.some ? ` (+${k.some} in part)` : ''); }).join(' | ') + ' |');
+    lines.push(`| ${r.name} | ${r.sweep.registered} | ` + CLASSES.map((c) => { const k = r.sweep.classes[c]; return k.none + (k.noWalk ?? 0) + (k.noFloor ?? 0) + (k.some ? ` (+${k.some} in part)` : ''); }).join(' | ') + ' |');
   }
   const none = results.flatMap((r) => r.short?.none ?? []), some = results.flatMap((r) => r.short?.some ?? []);
   lines.push('', `### No class can take (${none.length})`, '');

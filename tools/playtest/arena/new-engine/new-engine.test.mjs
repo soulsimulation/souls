@@ -220,3 +220,24 @@ test('#6932: the old page serves its agents the pinned release, so <world>/soul.
   assert.equal(src.match(/await pinnedClient\(client\b/g)?.length, 2);
   assert.doesNotMatch(src, /served\/build\.mjs/);
 });
+
+test('placeIn: the room lookup asks within the client\'s find limit and finds the building\'s room (#8722)', async () => {
+  const { placeIn } = await import('./director.mjs');
+  // as the client answers: `--limit` above 50 is refused `find.limit` (soul's findLimit), else the rows
+  const client = (rooms) => ({ asked: [], async cli(...w) {
+    this.asked.push(w.join(' '));
+    if (w[1] === 'room') {
+      const i = w.indexOf('--limit'), n = i >= 0 ? Number(w[i + 1]) : 8;
+      if (!(Number.isInteger(n) && n >= 1 && n <= 50)) return { ok: false, code: 'find.limit', detail: 'limit is 1 to 50' };
+      return { found: rooms.slice(0, n) };
+    }
+    return { found: [{ id: 'b-1', name: 'Tea House', kind: 'eden:house' }] };
+  } });
+  const rooms = [{ id: 'r-9', name: 'Hall', kind: 'eden:room', in: 'Town Hall' }, { id: 'r-2', name: 'Parlour', kind: 'eden:room', in: 'Tea House, Garden' }];
+  const v2 = client(rooms);
+  assert.equal((await placeIn(v2, 'tea house'))?.id, 'r-2', 'a walk to a building goes into its room');
+  assert.ok(v2.asked.some((a) => /^find room --limit (\d+)$/.test(a) && Number(/\d+$/.exec(a)[0]) <= 50), v2.asked.join('; '));
+  // a lookup the client refuses stops with its reason; it never reads as "no room"
+  const refusing = { async cli(...w) { return w[1] === 'room' ? { ok: false, code: 'find.limit', detail: 'limit is 1 to 50' } : { found: [{ id: 'b-1', name: 'Tea House', kind: 'eden:house' }] }; } };
+  await assert.rejects(placeIn(refusing, 'tea house'), /find\.limit/);
+});

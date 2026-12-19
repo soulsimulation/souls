@@ -23,7 +23,7 @@
       "who": "holder",
       "starts": "act",
       "takes": {
-        "into": { "type": "thing", "select": { "of": "things", "has": "water", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } },
+        "into": { "type": "thing", "select": { "of": "things", "has": "water", "kind": ["eden:pitcher", "eden:cup", "eden:kettle", "eden:watering_can", "eden:rain_collector", "eden:washbasin", "eden:sink", "eden:bathtub", "eden:trough", "eden:birdbath", "eden:camp_soup_pot", "eden:planter", "eden:potted_plant"], "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } },
         "amount": { "type": "count" }
       },
       "needs": [

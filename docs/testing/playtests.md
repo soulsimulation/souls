@@ -158,6 +158,10 @@ plan's `views` (`[{"name", "from": [x, y, z], "at": [x, y, z], "fov"?}]`, metres
 folder's `shots/`. It prints `ready <page>` and stays up until Ctrl-C (`--exit`: it ends at once), then stops what it
 started. Fake minds only; the record is the run folder's `showcase.json`.
 
+`tools/playtest/eden-showcase/use-check.mjs --dir .local/<fresh> [--only <area>]` sweeps every act of the kinds the plans
+place, with the plans applied first; when any plan does not apply it stops with each plan's code and never goes on as
+a sweep without them (#8722).
+
 ### A gathering rehearsed in a borrowed room
 
 `tools/playtest/gathering/rehearse.mjs` (#8646) plays one card gathering from one host intention in the district
