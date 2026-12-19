@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { readWorlds } from '../health/read.mjs';
 import { PRICES, money, unitPrices, utcDay } from '../cost/cost.mjs';
 import { DAY_MS, KEPT_LINES, daily, look, report, serve, services } from './look.mjs';
-import { ISSUE_TITLE, TEST_LINE, dailyMarkdown, facts, factsMarkdown, publicNames, publicText, reportSince, room, run, scrubAddresses, sinceMarkdown, sink, tickShare, worldList } from './watch.mjs';
+import { ISSUE_TITLE, TEST_LINE, dailyMarkdown, facts, factsMarkdown, lateParts, lookAt, publicNames, publicText, reportSince, room, run, scrubAddresses, sinceMarkdown, sink, tickShare, worldList } from './watch.mjs';
 
 const W = (n) => `00aa${n}-01-0`;
 
@@ -29,6 +29,7 @@ function machine() {
       queues: { arrivals: { items: s.oldestUs ? 1 : 0, oldest_us: s.oldestUs ?? 0 } },
       ...(s.memory ? { memory: s.memory } : {}),
       ...(s.stream ? { stream: s.stream } : {}),
+      ...(s.parts ? { stream_named: s.parts } : {}),
     }));
   };
   return {
@@ -952,7 +953,7 @@ test('#6527 A2 two runs after 07:00 UTC on one day send one daily message; one n
   assert.match(lines[1], /^a: services down: none; disk 50\.0 GB free of 100\.0 GB, days to full not known yet; room (not known \(no cap\)|for \d+ more worlds?)$/);
   assert.match(lines[2], /; ticks on time 99\.17 %; memory -; asleep 0 %; dollars not metered$/);
   assert.match(lines[2], /^- eden: up 99\.\d\d %; unplanned 1 \(tick-stalled \(exited 86\) x1\); planned 0;/);
-  assert.deepEqual(lines.slice(3, 4), ['The last 1 day posted:']);
+  assert.deepEqual(lines.slice(3, 5), ['  parts on time: -', 'The last 1 day posted:'], '#8091: a world that does not count its parts');
   assert.deepEqual(await it.tick({ ...daily7, now: at('2026-12-08T07:09:00Z') }), [], 'the second run that day: none');
   // The next day the send fails: tried again on the next run, and sent once.
   it.m.disk(40, 100 * GiB);
@@ -996,7 +997,7 @@ test('#6527 the seven-day sums keep seven days; over Discord\'s cut the message 
   assert.equal(sent.length, 1);
   assert.ok(sent[0].length <= 1900, `${sent[0].length} characters`);
   assert.match(sent[0], /\n- 00aa10-01-0: up 99\.99 %; unplanned 1 \(signal \(dumped SEGV\) x1\);/);
-  assert.match(sent[0], /\nand 59 worlds at 100 %\n/);
+  assert.match(sent[0], /\nand 59 worlds at 100 %\n  parts on time: -\n/);
 });
 
 test('#6527 --daily prints the day\'s table by public name, ticks on time since start, memory against the cap; no id', async () => {
@@ -1015,6 +1016,78 @@ test('#6527 --daily prints the day\'s table by public name, ticks on time since 
   assert.match(text, /\| eden \| 99\.99 % \| 0 \| - \| 1 \| 2 \| 99\.50 % \| 512 MB of 2048 MB \(25 %\) \| 0 % \| not metered \| complete \|/);
   assert.match(text, /\| unlisted-1 \| no record \| - \| - \| - \| - \| 100\.00 % \| - \| - \| not metered \| cut: at least \|/);
   for (const n of [1, 2]) assert.ok(!text.includes(W(n)), 'no world id in the public text');
+});
+
+// #8091: the public stream's parts by how late each was named.
+/** `stream_named` as the world writes it. */
+const named = (count, over, worst_ms) => ({ count, mean_us: 20_000, p50_us: 18_000, p99_us: 60_000, max_us: worst_ms * 1000, over_250_ms: over, over_500_ms: 0 });
+
+test('#8091 a look carries the parts counters and judges nothing from them: the same verdict with them good, bad, malformed and absent', async (t) => {
+  const kinds = { good: named(14_400, 0, 90), bad: named(14_400, 14_400, 90_000), malformed: { count: 'x' }, absent: undefined };
+  const want = { good: { count: 14_400, over_250: 0, max_us: 90_000 }, bad: { count: 14_400, over_250: 14_400, max_us: 90_000_000 }, malformed: null, absent: null };
+  const now = Date.now(), seen = {};
+  for (const [kind, parts] of Object.entries(kinds)) {
+    const m = machine();
+    m.set(W(1), { state: 'running', parts });
+    m.set(W(2), { state: 'running', stalled: true, parts });
+    m.set(W(3), { state: 'running', oldestUs: 9_000_000, parts });
+    m.set(W(4), { state: 'running', stream: { state: 'stopped', fault: 'x' }, parts });
+    m.set(W(5), { state: 'asleep', frozen: true, ageMs: 600_000, parts });
+    const A = await instance('a', m);
+    t.after(() => { A.server.close(); A.server.closeAllConnections(); });
+    const body = await look(m.root, { ...fresh(m), now: () => now });
+    assert.deepEqual(body.worlds.map((w) => w.parts), [...Array(4).fill(want[kind]), null], `${kind}; asleep: none`);
+    const { checks } = await lookAt(A.inst, { env });   // 200, and the watcher's checks of it
+    seen[kind] = { rows: body.worlds.map(({ parts: _, ...rest }) => rest), checks };
+  }
+  assert.deepEqual(seen.absent.rows.map((w) => w.trouble), [null, 'stalled', 'lag', 'stream', null]);
+  for (const kind of ['good', 'bad', 'malformed']) assert.deepEqual(seen[kind], seen.absent, kind);
+});
+
+test('#8091 A3 the daily message says each world\'s parts on time since the last one; a still world and an old one are never on time', async (t) => {
+  const m = machine(), sent = [], set = (parts) => m.set(W(1), { parts });
+  m.set(W(1), { state: 'running', parts: named(1000, 5, 800) });
+  m.set(W(2), { state: 'running', parts: named(0, 0, 0) });      // still since it started
+  m.set(W(3), { state: 'running' });                             // an old health.json
+  for (const n of [1, 2, 3]) write(m, W(n), Date.now() - 30 * H, ['start', 'ready']);
+  const A = await instance('a', m);
+  t.after(() => { A.server.close(); A.server.closeAllConnections(); });
+  let state = {};
+  const tick = async (now) => { state = await run([A.inst], state, async (x) => (sent.push(x), true), { sleep: async () => {}, env, dailyHour: 7, now: at(now) }); return sent.splice(0); };
+  const line = (text, n) => text.split('\n')[text.split('\n').findIndex((l) => l.startsWith(`- ${W(n)}: `)) + 1];
+  const first = (await tick('2026-12-08T07:00:00Z')).at(-1);
+  assert.equal(line(first, 1), '  parts on time: -', 'the first run only learns the counters');
+  set(named(8200, 10, 800)); assert.deepEqual(await tick('2026-12-08T07:05:00Z'), []);
+  set(named(15_400, 17, 800));
+  const second = (await tick('2026-12-09T07:00:00Z')).at(-1);
+  assert.equal(line(second, 1), '  parts on time: 99.9 % (12 of 14,400 over 250 ms; worst since start 0.8 s)', 'no part of this day was later than the old worst');
+  assert.equal(line(second, 2), '  parts on time: - (no parts: still)');
+  assert.equal(line(second, 3), '  parts on time: -');
+  // A worst that rose is the day's; a restart's counters begin again, and its late parts are counted.
+  set(named(16_400, 18, 1200)); assert.deepEqual(await tick('2026-12-09T07:05:00Z'), []);
+  set(named(100, 2, 400));
+  const third = (await tick('2026-12-10T07:00:00Z')).at(-1);
+  assert.equal(line(third, 1), '  parts on time: 99.7 % (3 of 1,100 over 250 ms; worst 1.2 s)');
+  // --daily: one look, so since each world's start.
+  const body = await look(m.root, fresh(m)), text = dailyMarkdown('a', body, publicNames(body, null));
+  assert.match(text, /\| held \| parts on time \(since start\) \|/);
+  assert.match(text, /\| world-1 \|.*\| 98\.0 % \(2 of 100 over 250 ms; worst 0\.4 s\) \|/);
+  assert.match(text, /\| world-2 \|.*\| - \(no parts: still\) \|/);
+  assert.match(text, /\| world-3 \|.*\| - \|$/m);
+});
+
+test('#8091 parts between two runs: none without a last run, an asleep world\'s kept, all of a restarted world\'s; one late part is never 100 %', async (t) => {
+  const row = (count, over_250, max_us) => ({ worlds: [{ world: W(1), parts: count == null ? null : { count, over_250, max_us } }] });
+  const was = { [W(1)]: { count: 100, over_250: 3, max_us: 900 } };
+  assert.deepEqual(lateParts(undefined, row(100, 3, 900)), {});
+  assert.deepEqual(lateParts(was, row(100, 3, 900)), { [W(1)]: { count: 0, over: 0, worst_us: null } }, 'still: 0, not on time');
+  assert.deepEqual(lateParts(was, row(null), { [W(1)]: { count: 7, over: 1, worst_us: 5 } }), { [W(1)]: { count: 7, over: 1, worst_us: 5 } });
+  assert.deepEqual(lateParts(was, row(40, 2, 700)), { [W(1)]: { count: 40, over: 2, worst_us: 700 } });
+  const it = await watched(t);
+  it.m.set(W(1), { parts: named(1, 0, 10) });
+  await it.tick({ now: at('2026-12-08T06:50:00Z') });
+  it.m.set(W(1), { parts: named(100_001, 1, 260) });
+  assert.match((await it.tick({ dailyHour: 7, now: at('2026-12-08T07:01:00Z') })).join(), /\n  parts on time: 99\.9 % \(1 of 100,000 over 250 ms; worst 0\.3 s\)\n/);
 });
 
 /** A restart record of a world killed for memory three times and held, as the supervisor writes it (#8105). */

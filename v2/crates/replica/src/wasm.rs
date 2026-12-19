@@ -226,7 +226,8 @@ pub fn wire_subscribe(scope: &[u8], counter: u64, budget: u64) -> Result<Vec<u8>
 }
 
 /// An utterance in a view item frame (`{31: item}`) as a line, `heard <sequence> <world µs> <speaker id> <audience id
-/// or -> <words hex or ->`, the audience `-` for the public; empty when the item is not an utterance.
+/// or -> <words hex or ->`, the audience `-` for the public; empty when the item is not an utterance. The speaker's own
+/// copy of a line said to a named Soul ends with one more field, `1` when that Soul heard it and `0` when not (#8719).
 #[wasm_bindgen(js_name = wireHeard)]
 pub fn wire_heard(frame: &[u8]) -> Result<String, JsError> {
     let Value::Map(mut m) = decode(frame).map_err(js)?.value else {
@@ -238,17 +239,7 @@ pub fn wire_heard(frame: &[u8]) -> Result<String, JsError> {
     let Some(h) = crate::speech::heard(&item).map_err(js)? else {
         return Ok(String::new());
     };
-    let audience = match h.said.audience {
-        crate::world_model::Audience::Everyone => "-".to_owned(),
-        crate::world_model::Audience::Of(a) => id_text(a),
-    };
-    let words = h.words.as_deref().map_or_else(|| "-".to_owned(), to_hex);
-    Ok(format!(
-        "heard {} {} {} {audience} {words}",
-        h.sequence,
-        h.at,
-        id_text(h.speaker)
-    ))
+    Ok(h.line())
 }
 
 /// The largest integer a JavaScript number holds exactly.

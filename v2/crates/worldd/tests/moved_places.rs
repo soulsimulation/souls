@@ -24,8 +24,9 @@
 //!   joins the table and leaves.
 //!
 //! **The check** ([`jumps`]): every row the world's log holds of each body, in order, each laid in the world's frame
-//! (a body in a thing's place is at that thing). Two rows of one body more than [`FAR`] apart, at more than [`FAST`],
-//! are a place changed without the way between. None is allowed, for either body, over the whole log.
+//! (a body in a thing's place is at that thing). Two rows of one body in a row more than [`STEP`] apart are a place
+//! changed without the way between (#8726: however many ticks apart, as a body's rows are written only when it moves).
+//! None is allowed, for either body, over the whole log.
 //!
 //! `cargo test -p worldd --test moved_places -- --nocapture` from `v2/` (one world, about four minutes).
 
@@ -36,24 +37,18 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use replica::effects::{Actor, Body, Change, Part, TransferRec};
+use replica::effects::{Actor, Body, Change, TransferRec};
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::{Id, Scope, Version};
 use replica::intents::{Intent, Target};
-use replica::pose::{Pose, Vec3};
+use replica::pose::Vec3;
 use replica::rules::json::{self, Value as Json};
-use replica::tree::Tree;
 use worldd::answers::{self, JOIN};
 
+mod body_steps;
+use body_steps::{Row, STEP, flat, in_world, jumps, parts, rows};
 mod world_child;
 use world_child::SpawnWorld;
-
-/// Two rows of one body farther apart than this, µm, are looked at: a seat's own offset inside its thing, a step
-/// onto it and a step off it are all under it (the card table's places are 0.62 m from its middle, their stand points
-/// 0.81 m).
-const FAR: i64 = 1_500_000;
-/// And faster than this, µm a tick (8 m/s at 20 ticks a second), are a jump: a walk is 1.4 m/s.
-const FAST: i64 = 400_000;
 
 /// The world's end of the gateway's socket, as one Soul: its socket, id, last sequence and the world's lineage.
 struct Client(UnixStream, Id, u64, Scope);
@@ -234,7 +229,7 @@ fn world() -> String {
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
             ("kinds", Json::Arr(a)) => {
-                for name in ["chair", "card_table", "bench"] {
+                for name in ["chair", "card_table", "bench", "bicycle", "bike_rack"] {
                     a.push(kind(name));
                 }
             }
@@ -259,6 +254,8 @@ fn world() -> String {
                     "[[-720,0,20,235,0,15,425,0,0],[720,0,20,235,0,15,425,0,0],[-720,-218,30,52,0,369,625,0,0],\
                      [-720,-262,30,52,0,615,871,0,0],[720,-218,30,52,0,369,625,0,0],[720,-262,30,52,0,615,871,0,0]]",
                 ));
+                a.push(on_ground("bicycle", "bicycle", (20_000, 22_000), "[]"));
+                a.push(on_ground("rack", "bike_rack", (20_000, 31_000), "[]"));
                 a.push(marker("mark-chair", (6_000, -15_000)));
                 a.push(marker("mark-table", (-6_000, -14_000)));
             }
@@ -266,17 +263,6 @@ fn world() -> String {
         }
     }
     f.to_json()
-}
-
-/// Every part of the world's log in `dir`, in order.
-fn parts(dir: &Path) -> Vec<Part> {
-    sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
-        .unwrap()
-        .records
-        .iter()
-        .filter(|r| !sim::recorder::is_input(r))
-        .map(|r| Part::read(r).unwrap())
-        .collect()
 }
 
 /// What the world's log says of `node` now: its parent and its place in its parent's frame, µm, from its create
@@ -328,98 +314,25 @@ fn bodies(dir: &Path) -> Vec<Id> {
     out
 }
 
-/// Point `at` of `node`'s frame in the world's frame, µm, by the seeded tree (floors, rooms and the things nobody
-/// moves keep their places); none for a node the seeded tree does not hold.
-fn in_world(tree: &Tree, mut node: Id, mut at: Vec3) -> Option<Vec3> {
-    for _ in 0..64 {
-        let n = tree.node(tree.handle(node)?)?;
-        let (Some(p), Some(parent)) = (n.place(), n.parent()) else {
-            return Some(at);
-        };
-        at = p.position.plus(p.orientation.rotate(at).ok()?).ok()?;
-        node = parent;
-    }
-    None
-}
-
-/// One row of a body: its tick and where it is in the world's frame, µm; `seat` when it is in a thing's place.
-struct Row {
-    tick: u64,
-    at: Vec3,
-    seat: Option<Id>,
-}
-
-/// Every row the log holds of `body`, in order, each in the world's frame: on a floor, its own point; in a place of
-/// one of `things` (each with where it stands now), that thing's point. A row in any other frame fails the test.
-fn rows(dir: &Path, tree: &Tree, things: &BTreeMap<Id, Vec3>, body: Id) -> Vec<Row> {
-    let mut out = Vec::new();
-    for p in parts(dir) {
-        let Some(Value::Uint(tick)) = p.rest.get(&answers::TICK) else {
-            continue;
-        };
-        let Some(Value::Array(list)) = p.rest.get(&answers::BODIES) else {
-            continue;
-        };
-        for v in list {
-            let (id, pose, _): (Id, Pose, _) =
-                worldd::bodies::read_row(v).expect("a body's row reads");
-            if id != body {
-                continue;
-            }
-            let (at, seat) = match things.get(&pose.frame.node) {
-                Some(at) => (*at, Some(pose.frame.node)),
-                None => (
-                    in_world(tree, pose.frame.node, pose.position).unwrap_or_else(|| {
-                        panic!("tick {tick}: a row in a frame the test does not know")
-                    }),
-                    None,
-                ),
-            };
-            out.push(Row {
-                tick: *tick,
-                at,
-                seat,
-            });
-        }
-    }
-    out
-}
-
-fn flat(a: Vec3, b: Vec3) -> i64 {
-    let (x, z) = (i128::from(a.x - b.x), i128::from(a.z - b.z));
-    (x * x + z * z).isqrt() as i64
-}
-
-/// The jumps in `rows`: each pair of rows one after the other more than [`FAR`] apart at more than [`FAST`] a tick,
-/// in words; and the longest step between two rows a tick apart, µm.
-fn jumps(rows: &[Row]) -> (Vec<String>, i64) {
-    let (mut out, mut longest) = (Vec::new(), 0);
-    let m = |v: Vec3| format!("({:.2}, {:.2})", v.x as f64 / 1e6, v.z as f64 / 1e6);
-    for w in rows.windows(2) {
-        let (a, b) = (&w[0], &w[1]);
-        let d = flat(a.at, b.at);
-        // A restart numbers its ticks on; rows of one tick, or out of order, count as a tick apart.
-        let ticks = i64::try_from(b.tick.saturating_sub(a.tick).max(1)).unwrap_or(i64::MAX);
-        if ticks == 1 {
-            longest = longest.max(d);
-        }
-        if d > FAR && d / ticks > FAST {
-            out.push(format!(
-                "tick {} to {}: {:.2} m at once, from {} to {}{}",
-                a.tick,
-                b.tick,
-                d as f64 / 1e6,
-                m(a.at),
-                m(b.at),
-                match (a.seat, b.seat) {
-                    (None, Some(_)) => " (handed into a place)",
-                    (Some(_), None) => " (handed out of a place)",
-                    _ => "",
-                }
-            ));
-        }
-    }
-    (out, longest)
+/// #8726: the check finds a body handed 5 m at once after it stood still for 100 ticks (its rows 100 ticks apart),
+/// and passes a walk of 0.07 m a tick and a step of 0.62 m onto a place. The check before judged distance over ticks
+/// and passed the first.
+#[test]
+fn the_check_finds_a_jump_after_a_body_stood_still() {
+    let row = |tick: u64, x: i64| Row {
+        tick,
+        at: Vec3::new(x, 0, 0),
+        seat: None,
+    };
+    let walk: Vec<Row> = (0..20).map(|t| row(t, 70_000 * t as i64)).collect();
+    let (found, longest) = jumps(&walk);
+    assert!(found.is_empty() && longest == 70_000, "{found:?} {longest}");
+    let onto = [row(0, 0), row(1, 620_000)];
+    assert!(jumps(&onto).0.is_empty(), "a step onto a place");
+    let still_then_handed = [row(0, 0), row(1, 0), row(101, 5_000_000)];
+    let (found, longest) = jumps(&still_then_handed);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(longest, 5_000_000);
 }
 
 /// How many of `rows` are in a place of `thing`.
@@ -567,15 +480,9 @@ fn a_carried_chair_and_a_pushed_table_are_sat_on_and_left_where_they_now_stand()
         drop(served);
     }));
 
-    // The check: every row of both bodies, in the world's frame. A thing still in a body's hands has no place here.
+    // The check: every row of both bodies, in the world's frame.
     let (me, other) = souls.get().expect("both Souls were born");
-    let mut things = BTreeMap::from([(bench, start(bench))]);
-    for thing in [chair, table] {
-        let (parent, at) = placed(&dir, thing);
-        if let Some(at) = in_world(&im.tree, parent, at) {
-            things.insert(thing, at);
-        }
-    }
+    let things = [chair, table, bench];
     let mut all = Vec::new();
     let mut seated = Vec::new();
     for (who, body) in [("the first Soul", me), ("the second Soul", other)] {
@@ -583,7 +490,7 @@ fn a_carried_chair_and_a_pushed_table_are_sat_on_and_left_where_they_now_stand()
         let (found, longest) = jumps(&rows);
         let sat = [chair, table, bench].map(|t| seated_rows(&rows, t));
         println!(
-            "{who}: {} rows; in the chair {}, at the table {}, on the bench {}; longest step in one tick {:.3} m; \
+            "{who}: {} rows; in the chair {}, at the table {}, on the bench {}; longest step {:.3} m; \
              jumps {}",
             rows.len(),
             sat[0],
@@ -612,4 +519,285 @@ fn a_carried_chair_and_a_pushed_table_are_sat_on_and_left_where_they_now_stand()
         "rows in each place: {seated:?}"
     );
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// One served world of [`world`] for a scenario of #8725 or #8726: seeded in its own folder, its two Souls joined, the
+/// scenario played to its end or its first unexpected answer, then judged by [`jumps`] over every row of both bodies.
+fn scenario(
+    name: &str,
+    play: impl FnOnce(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path),
+) {
+    reopened(
+        name,
+        play,
+        None::<fn(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path)>,
+    );
+}
+
+/// [`scenario`], the world killed after `play` and, with `again`, served again from its log for it.
+fn reopened(
+    name: &str,
+    play: impl FnOnce(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path),
+    again: Option<impl FnOnce(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path)>,
+) {
+    let text = world();
+    let im = import_eden::load(&text).expect("the world loads");
+    let lineage = im.nodes["world"].scope();
+    let base = std::env::var_os("MOVED_PLACES_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
+    let tmp = base.join(format!("moved-places-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let facts = tmp.join("facts.json");
+    std::fs::write(&facts, &text).unwrap();
+    let dir = tmp.join("w");
+    let seeded = Command::new(env!("CARGO_BIN_EXE_worldd"))
+        .args(["seed", "--facts"])
+        .arg(&facts)
+        .arg("--dir")
+        .arg(&dir)
+        .arg("--entries")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds"))
+        .args(["--souls", "0", "--at", "0,26"])
+        .output()
+        .unwrap();
+    assert!(
+        seeded.status.success(),
+        "seed: {}",
+        String::from_utf8_lossy(&seeded.stderr)
+    );
+    let souls = std::cell::Cell::new(None);
+    let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let served = serve(&dir);
+        let mut a = connect(&dir, 1, 0, lineage);
+        a.act(JOIN, None, BTreeMap::new())
+            .expect("born by the entry");
+        let mut b = connect(&dir, 2, 0, lineage);
+        b.act(JOIN, None, BTreeMap::new())
+            .expect("born by the entry");
+        let born = bodies(&dir);
+        assert_eq!(born.len(), 2, "two bodies");
+        souls.set(Some((born[0], born[1])));
+        play(&mut a, &mut b, born[0], born[1], &im, &dir);
+        let (first, second) = (a.2, b.2);
+        drop(a);
+        drop(b);
+        drop(served);
+        if let Some(again) = again {
+            let served = serve(&dir);
+            let mut a = connect(&dir, 1, first, lineage);
+            let mut b = connect(&dir, 2, second, lineage);
+            again(&mut a, &mut b, born[0], born[1], &im, &dir);
+            drop(a);
+            drop(b);
+            drop(served);
+        }
+    }));
+    let (me, other) = souls.get().expect("both Souls were born");
+    let things = ["chair", "table", "bench", "bicycle"].map(|n| im.nodes[n]);
+    let mut all = Vec::new();
+    for (who, body) in [("the first Soul", me), ("the second Soul", other)] {
+        let rows = rows(&dir, &im.tree, &things, body);
+        let (found, longest) = jumps(&rows);
+        println!(
+            "{name}: {who}: {} rows; longest step {:.3} m (bound {:.1} m); jumps {}",
+            rows.len(),
+            longest as f64 / 1e6,
+            STEP as f64 / 1e6,
+            found.len()
+        );
+        for j in &found {
+            println!("  {who}: {j}");
+        }
+        all.extend(found.into_iter().map(|j| format!("{who}: {j}")));
+    }
+    assert!(
+        all.is_empty(),
+        "{name}: bodies changed place without the way between:\n{}",
+        all.join("\n")
+    );
+    if let Err(stopped) = played {
+        std::panic::resume_unwind(stopped);
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// A point on the open ground, the world's frame, mm, as a walk's argument.
+fn ground_point(x: i64, z: i64) -> BTreeMap<u64, Value> {
+    let int =
+        |v: i64| u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint);
+    BTreeMap::from([(
+        1,
+        Value::Array(vec![int(x * 1_000), int(0), int(z * 1_000)]),
+    )])
+}
+
+/// `refused` is the world's `thing-in-use`, naming the way out.
+fn in_use(what: &str, refused: &Result<Vec<u64>, String>) {
+    let why = refused.as_ref().expect_err(what);
+    assert!(
+        why.starts_with("thing-in-use") && why.contains("next: ask") && why.contains("to leave it"),
+        "{what}: {why}"
+    );
+}
+
+/// #8725 (and #8726 case 1): a chair a Soul sits in is not picked up from under it. The second Soul's `pick_up` is
+/// refused `thing-in-use`, naming the sitter and the way out; once the sitter has stood, the pick-up is done, the chair
+/// is carried 9 m and set down, and the first Soul sits on it there and stands. Every step of both bodies stays under
+/// [`STEP`].
+///
+/// Main before this: the pick-up is done with the sitter in the chair; the chair is carried and set down; the sitter's
+/// rise stands it at the stand point the chair had before it was moved, metres away in one step.
+#[test]
+fn a_seat_in_use_is_not_picked_up_from_under_its_sitter() {
+    scenario("seat-in-use", |a, b, me, other, im, dir| {
+        let (chair, ground) = (im.nodes["chair"], im.nodes["ground"]);
+        a.walk(chair);
+        a.form("sit", chair);
+        b.walk(chair);
+        let taken = b.act("eden:pick_up", Some(other), thing_arg(chair));
+        if taken.is_ok() {
+            // As main does: carried away with its sitter, set down, and the sitter stands. Each answer is printed and
+            // the scenario goes on, so the check below reads what the world did.
+            let _ = b.act("eden:walk", Some(ground), ground_point(4_000, 22_000));
+            let _ = b.act("hands:set-down", Some(chair), word("here"));
+            let _ = a.act("eden:stand", Some(me), BTreeMap::new());
+        }
+        in_use("a pick-up from under a sitter", &taken);
+        assert_eq!(placed(dir, chair).0, ground, "the chair stays where it is");
+        a.form("stand", me);
+        b.done("eden:pick_up", other, thing_arg(chair));
+        b.done("eden:walk", ground, ground_point(4_000, 22_000));
+        b.done("hands:set-down", chair, word("here"));
+        b.done("eden:walk", ground, ground_point(-4_000, 18_000));
+        a.form("sit", chair);
+        a.form("stand", me);
+    });
+}
+
+/// #8725 on a thing that is not a seat: a card table a Soul is joined at (`sit_in`) is not pushed from under it. The
+/// second Soul's `push` is refused `thing-in-use` with the way out; once the first has left, the push is done, the
+/// table moved 9 m and set down, and the first Soul joins it there and leaves. Every step stays under [`STEP`].
+#[test]
+fn a_join_point_in_use_is_not_pushed_from_under_its_member() {
+    scenario("join-in-use", |a, b, _, other, im, dir| {
+        let (table, ground) = (im.nodes["table"], im.nodes["ground"]);
+        a.walk(table);
+        a.form("sit_in", table);
+        b.walk(table);
+        let taken = b.act("eden:push", Some(other), thing_arg(table));
+        if taken.is_ok() {
+            let _ = b.act("eden:walk", Some(ground), ground_point(-6_000, 22_000));
+            let _ = b.act("hands:set-down", Some(table), word("here"));
+            let _ = a.act("eden:leave", Some(table), BTreeMap::new());
+        }
+        in_use("a push from under a member", &taken);
+        assert_eq!(placed(dir, table).0, ground, "the table stays where it is");
+        a.form("leave", table);
+        b.done("eden:push", other, thing_arg(table));
+        b.done("eden:walk", ground, ground_point(-6_000, 22_000));
+        b.done("hands:set-down", table, word("here"));
+        b.done("eden:walk", ground, ground_point(-14_000, 18_000));
+        a.form("sit_in", table);
+        a.form("leave", table);
+    });
+}
+
+/// #8726 case 2: a chair held in a Soul's hands offers no place. The second Soul's sit on it is refused
+/// `thing-not-at-rest` with the way out; once it is carried 9 m and set down, the second Soul sits on it there and
+/// stands. Every step stays under [`STEP`].
+///
+/// Main before this: the sit reads the place the chair had where it was picked up, and hands the body into the chair
+/// in the other Soul's hands.
+#[test]
+fn a_held_seat_offers_no_place_until_it_is_set_down() {
+    scenario("held-seat", |a, b, me, other, im, _| {
+        let (chair, ground) = (im.nodes["chair"], im.nodes["ground"]);
+        a.walk(chair);
+        a.done("eden:pick_up", me, thing_arg(chair));
+        let sat = b.act("eden:sit", Some(chair), BTreeMap::new());
+        if sat.is_ok() {
+            // As main does: the sitter is in the held chair; it is carried, set down, and the sitter stands.
+            let _ = a.act("eden:walk", Some(ground), ground_point(4_000, 22_000));
+            let _ = a.act("hands:set-down", Some(chair), word("here"));
+            let _ = b.act("eden:stand", Some(other), BTreeMap::new());
+        }
+        let why = sat.as_ref().expect_err("a sit on a held chair");
+        assert!(
+            why.starts_with("thing-not-at-rest")
+                && why.contains("next: ask again once it is set down"),
+            "{why}"
+        );
+        a.done("eden:walk", ground, ground_point(4_000, 22_000));
+        a.done("hands:set-down", chair, word("here"));
+        a.done("eden:walk", ground, ground_point(-4_000, 18_000));
+        b.form("sit", chair);
+        b.form("stand", other);
+    });
+}
+
+/// #8726 case 4: a bicycle pushed 9 m and parked in a slot of a rack (a thing at rest, its slot at a point) is mounted
+/// where it is parked. Every step stays under [`STEP`].
+///
+/// Main before this: a thing in any slot counted as held, so its saddle stayed registered where the bicycle had stood,
+/// and the rider was handed from there into the rack.
+#[test]
+fn a_thing_parked_in_a_resting_slot_is_used_where_it_is_parked() {
+    scenario("parked", |a, b, me, other, im, dir| {
+        let (bicycle, rack) = (im.nodes["bicycle"], im.nodes["rack"]);
+        a.walk(bicycle);
+        a.done("eden:push", me, thing_arg(bicycle));
+        a.walk(rack);
+        a.form("park", rack);
+        assert_eq!(placed(dir, bicycle).0, rack, "in the rack");
+        a.done(
+            "eden:walk",
+            im.nodes["ground"],
+            ground_point(10_000, 18_000),
+        );
+        b.form("ride", bicycle);
+        b.form("stand", other);
+    });
+}
+
+/// #8725, #8726 over a restart: a world killed with a chair in one Soul's hands and the other joined at a card table
+/// opens with the same of it. The chair offers no place and the table is in use, each said in the same words as before;
+/// both things are where they were. Then the chair is set down and sat on, the table is still not pushed from under
+/// its member, and the member leaves it. Every step stays under [`STEP`].
+#[test]
+fn a_thing_held_and_a_body_seated_are_the_same_when_the_world_is_opened_again() {
+    let before = std::cell::RefCell::new(None);
+    let asked = |a: &mut Client, me: Id, im: &import_eden::Import, dir: &Path| {
+        let (chair, table) = (im.nodes["chair"], im.nodes["table"]);
+        let sat = a.act("eden:sit", Some(chair), BTreeMap::new());
+        let pushed = a.act("eden:push", Some(me), thing_arg(table));
+        let why = sat.as_ref().expect_err("a sit on the held chair");
+        assert!(why.starts_with("thing-not-at-rest"), "{why}");
+        assert!(pushed.is_err(), "a push from under the member");
+        assert_eq!(placed(dir, chair).0, me, "in the first Soul's hands");
+        (sat, pushed, placed(dir, chair), placed(dir, table))
+    };
+    reopened(
+        "opened-again",
+        |a, b, me, _, im, dir| {
+            a.walk(im.nodes["chair"]);
+            a.done("eden:pick_up", me, thing_arg(im.nodes["chair"]));
+            b.walk(im.nodes["table"]);
+            b.form("sit_in", im.nodes["table"]);
+            *before.borrow_mut() = Some(asked(a, me, im, dir));
+        },
+        Some(
+            |a: &mut Client, b: &mut Client, me, _, im: &import_eden::Import, dir: &Path| {
+                let (chair, table) = (im.nodes["chair"], im.nodes["table"]);
+                let now = asked(a, me, im, dir);
+                assert_eq!(Some(now), before.take(), "the same after the restart");
+                a.done("hands:set-down", chair, word("here"));
+                a.form("sit", chair);
+                a.form("stand", me);
+                a.walk(table);
+                let pushed = a.act("eden:push", Some(me), thing_arg(table));
+                in_use("a push from under a member", &pushed);
+                b.form("leave", table);
+            },
+        ),
+    );
 }
