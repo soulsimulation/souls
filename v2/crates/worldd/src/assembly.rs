@@ -395,8 +395,8 @@ pub struct Assembly {
     pub(crate) approaches: BTreeMap<Id, Admitted>,
     /// What each crew's last refused put was tested against, with that refusal (#8717, [`Assembly::state`]).
     stated: BTreeMap<Id, Stated>,
-    /// Each crew sent to where its part would be admitted from, and how that went (#8717, [`Assembly::sent_to`]).
-    sent: BTreeMap<Id, Sent>,
+    /// Each crew whose carriers have not all come to their places by its part (#8717, [`Assembly::settling`]).
+    sent: BTreeMap<Id, Settling>,
     setting: BTreeMap<Id, Setting>,
     /// Seatings written at their track's end and waiting for their commit.
     committing: BTreeMap<Id, Setting>,
@@ -1045,19 +1045,12 @@ pub struct Stated {
     pub tested: Option<Tested>,
 }
 
-/// A crew sent to where its part would be admitted from (#8717): that point, the nearest its leader stood to it as it
-/// was sent (µm), whether a walk there has run since, how many such walks ended without bringing it
-/// [`SENT_NEARER`] nearer, and what the build says of that once it says it.
-struct Sent {
-    to: Vec3,
-    gap: i64,
-    ran: bool,
-    short: u32,
+/// A crew that holds its part and has a carrier still on its way to its place by it (#8717): since when, and what the
+/// build says of that once it says it.
+struct Settling {
+    since: Micros,
     said: Option<Stated>,
 }
-
-/// How much nearer a walk must bring a crew's leader to where it was sent for the walk to count as progress, µm.
-pub(crate) const SENT_NEARER: i64 = 250_000;
 
 /// The one place a way that is not clear is refused ([`WAY_BLOCKED`], #8717), with what it was tested against
 /// (`tested`: None where the check cannot say). `words` name a body only where a body is the cause.
@@ -1073,13 +1066,7 @@ pub fn way_blocked(tested: Option<Tested>, words: impl Into<String>) -> Stated {
 /// ground's own scene reads it ([`sim::ground::scene::Scene::of_child`], a box over the ground under it as
 /// [`Fixed::of`] has it), the one with the lowest id. None where no one child's boxes stop the walk (the ground
 /// itself, a building's floor, a part seated in a slot): the refusal then names no thing. It names; it admits nothing.
-pub(crate) fn met_at_rest(
-    tree: &Tree,
-    ground: Id,
-    a: Vec3,
-    b: Vec3,
-    radius: i64,
-) -> Option<(Id, bool)> {
+fn met_at_rest(tree: &Tree, ground: Id, a: Vec3, b: Vec3, radius: i64) -> Option<(Id, bool)> {
     use sim::ground::scene::{Scene, Terrain, carried};
     let gh = tree.handle(ground)?;
     let terrain = Terrain::of(tree, ground).ok()?;
@@ -4584,38 +4571,16 @@ impl Assembly {
         self.stated.remove(&activity);
     }
 
-    /// Crew `activity` is sent to `to`, its leader `gap` µm from it (#8717): how many walks there have run and ended
-    /// since it was first sent there, or last came [`SENT_NEARER`] nearer, without bringing it that much nearer.
-    /// Another point, or coming nearer, starts the count again and takes back what was said.
-    pub(crate) fn sent_to(&mut self, activity: Id, to: Vec3, gap: i64) -> u32 {
-        let fresh = Sent {
-            to,
-            gap,
-            ran: false,
-            short: 0,
+    /// Crew `activity` holds its part and a carrier of it is not yet at its place by it (#8717): for how long now.
+    pub(crate) fn settling(&mut self, activity: Id, now: Micros) -> Micros {
+        let s = self.sent.entry(activity).or_insert(Settling {
+            since: now,
             said: None,
-        };
-        match self.sent.get_mut(&activity) {
-            Some(s) if s.to == to && gap.saturating_add(SENT_NEARER) > s.gap => {
-                s.short += u32::from(s.ran);
-                s.ran = false;
-                s.short
-            }
-            _ => {
-                self.sent.insert(activity, fresh);
-                0
-            }
-        }
+        });
+        now - s.since
     }
 
-    /// A walk of crew `activity` to where it was sent is under way.
-    pub(crate) fn sent_walks(&mut self, activity: Id) {
-        if let Some(s) = self.sent.get_mut(&activity) {
-            s.ran = true;
-        }
-    }
-
-    /// What the build says while crew `activity` does not come nearer where it was sent.
+    /// What the build says while crew `activity` has not settled.
     pub(crate) fn say_short(&mut self, activity: Id, said: Stated) {
         if let Some(s) = self.sent.get_mut(&activity) {
             s.said = Some(said);
@@ -4626,8 +4591,8 @@ impl Assembly {
         self.sent.get(&activity).and_then(|s| s.said.as_ref())
     }
 
-    /// Crew `activity` is sent nowhere: its put was taken.
-    pub(crate) fn unsent(&mut self, activity: Id) {
+    /// Crew `activity`'s carriers all stand: nothing is said of their settling any more.
+    pub(crate) fn settled(&mut self, activity: Id) {
         self.sent.remove(&activity);
     }
 

@@ -2,9 +2,11 @@
 //! a member's join remains the cause of each world-authored move until that member leaves.
 use super::*;
 
-/// How many walks of a crew to where its part would be admitted from end without bringing it nearer before its build
-/// says so (#8717): it goes on walking there, and says why it waits.
-const SENT_SHORT: u32 = 2;
+/// How long a crew that holds its part may have a carrier still on its way to its place by it before its build says
+/// so, µs of world time (#8717): the carrier goes on, and the build says why it waits.
+const SETTLING_SAID: Micros = 5_000_000;
+/// How near a body that is no carrier of the crew must stand to that carrier to be named with it, µm.
+const SETTLING_NEAR: i64 = 1_000_000;
 
 fn off_place(body: Id, node: Id, at: Vec3) -> Refusal {
     refusal(
@@ -470,7 +472,7 @@ impl Engine {
                 );
                 continue;
             }
-            // #8717: a crew that walks to where its part goes in from and comes no nearer says so while it goes on.
+            // #8717: a crew with a carrier still on its way to its place by the part says so while it goes on.
             let short = child
                 .and_then(|a| self.asm.as_ref()?.short(a))
                 .map(|s| BuildWait::Refused(s.refusal.clone(), s.tested));
@@ -3136,9 +3138,6 @@ impl Engine {
             for h in hands.iter().skip(1) {
                 b.release_pickup(parent, h.body, h.intent);
             }
-            if let Some(asm) = self.asm.as_mut() {
-                asm.sent_walks(crew);
-            }
             return Ok(Some(ApproachWalk::Lead(m, ground, goal, face)));
         }
         if hands.iter().any(|h| {
@@ -3148,7 +3147,50 @@ impl Engine {
                 || c.body(h.body).is_none_or(|p| p.linear != Vec3::ZERO)
                 || c.input(h.body).is_none_or(|v| v.velocity != Vec3::ZERO)
         }) {
+            // #8717: the crew holds its part, its leader's walk is over, and a carrier is still on its way to its
+            // place by the part. Past [`SETTLING_SAID`] the build says so, with the body that stands near that
+            // carrier where one does. The carrier goes on all the same: saying is not giving up.
+            let still = |id: Id| c.body(id).filter(|p| p.linear != Vec3::ZERO);
+            if carry.is_some()
+                && !walking.contains(&(crew, m.body))
+                && let Some(mover) = hands.iter().find_map(|h| still(h.body))
+                && let Some(asm) = self.asm.as_mut()
+            {
+                let waited = asm.settling(crew, now);
+                if waited >= SETTLING_SAID && asm.short(crew).is_none() {
+                    let at = mover.pose.position;
+                    let near = c
+                        .bodies()
+                        .filter(|o| {
+                            o.pose.frame.node == ground
+                                && o.pose.frame.slot.is_none()
+                                && !hands.iter().any(|h| h.body == o.id)
+                        })
+                        .map(|o| (apart(at, o.pose.position), o.id))
+                        .filter(|(d, _)| *d <= SETTLING_NEAR)
+                        .min();
+                    let (tested, what) = match near {
+                        Some((d, body)) => (
+                            Some(sim::activity::Tested::Body(body)),
+                            format!(": {} stands {} mm from it", show(body), d / 1000),
+                        ),
+                        None => (None, String::new()),
+                    };
+                    let refusal = refusal(
+                        "member.crew-settling",
+                        format!(
+                            "{} holds its crew's part and has not come to its place by it for {} s{what}",
+                            show(mover.id),
+                            waited / 1_000_000
+                        ),
+                    );
+                    asm.say_short(crew, crate::assembly::Stated { refusal, tested });
+                }
+            }
             return Ok(None);
+        }
+        if let Some(asm) = self.asm.as_mut() {
+            asm.settled(crew);
         }
         let back = stands(&b.runner.controller, hands.get(1).ok_or_else(stale)?.body)?.1;
         let c = &mut b.runner.controller;
@@ -3223,9 +3265,6 @@ impl Engine {
             asm.unstate(crew);
             let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
             let Err(r) = act(self, Verb::Put, put) else {
-                if let Some(asm) = self.asm.as_mut() {
-                    asm.unsent(crew);
-                }
                 return Ok(None);
             };
             let Some(hint) = self
@@ -3268,64 +3307,6 @@ impl Engine {
         let params = BTreeMap::from([(CREW_WALK, crew.to_value())]);
         if let Some(r) = self.bound(tree, m.body, "carry:walk", Some(ground), &params) {
             return Err(r);
-        }
-        // #8717: walks there that end without bringing the crew nearer are said, with what stands or rests on the
-        // straight way there where something does. It is sent again all the same: saying is not giving up.
-        let gap = apart(front, point);
-        let c = &b.runner.controller;
-        let crewed: Vec<Id> = self
-            .activities
-            .members(crew)
-            .map(|ms| ms.iter().map(|h| h.body).collect())
-            .unwrap_or_default();
-        let asm = self.asm.as_mut().ok_or_else(stale)?;
-        let short = asm.sent_to(crew, point, gap);
-        if short >= SENT_SHORT && asm.short(crew).is_none() {
-            use crate::assembly::{Stated, met_at_rest, pass_clear, passing_room};
-            let mine = class_radius(c, m.body);
-            let stands = c
-                .bodies()
-                .filter(|o| {
-                    o.pose.frame.node == ground
-                        && o.pose.frame.slot.is_none()
-                        && !crewed.contains(&o.id)
-                        && !pass_clear(
-                            front,
-                            point,
-                            o.pose.position,
-                            passing_room(mine, class_radius(c, o.id)),
-                        )
-                })
-                .map(|o| o.id)
-                .min();
-            let rests = || met_at_rest(tree, ground, front, point, mine + sim::ground::CUT_ROOM);
-            let (tested, what) = match (stands, stands.is_none().then(rests).flatten()) {
-                (Some(body), _) => (
-                    Some(sim::activity::Tested::Body(body)),
-                    format!(": {} stands on the straight way there", show(body)),
-                ),
-                (None, Some((thing, loose))) => (
-                    Some(sim::activity::Tested::AtRest {
-                        thing: Some(thing),
-                        loose,
-                    }),
-                    format!(": {} rests on the straight way there, no body", show(thing)),
-                ),
-                (None, None) => (None, String::new()),
-            };
-            let refusal = refusal(
-                "member.approach-short",
-                format!(
-                    "{} with its crew's part is {} mm from ({}, {}) mm on {}, where the part goes in from, and {short} \
-                     walks there brought it no nearer{what}",
-                    show(m.body),
-                    gap / 1000,
-                    point.x / 1000,
-                    point.z / 1000,
-                    show(ground)
-                ),
-            );
-            asm.say_short(crew, Stated { refusal, tested });
         }
         Ok(Some(ApproachWalk::Lead(m, ground, point, face)))
     }

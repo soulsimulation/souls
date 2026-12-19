@@ -30,10 +30,10 @@ fn a_put_stopped_by_a_body_says_that_body_and_the_wait_ends_when_it_goes() {
     waits("member-wait-body", Some((Blocker::Body, clear)));
 }
 
-/// A body that is no member stands where the crew would carry the lifted part on its way to its place. The crew's
-/// walks there bring it no nearer; the build says so within 30 s of world time of the lift, on its own node as any
-/// other wait, with the body that stands on the straight way there, and goes on walking. When the body walks off the
-/// wait is emptied and the part is seated.
+/// A body that is no member stands where a carrier of the lifted part would come to stand as its crew brings the part
+/// to where it goes in from. That carrier never gets to its place and the put is never asked; the build says so within
+/// 30 s of world time of the lift, on its own node as any other wait, with the body that stands near the carrier, and
+/// the carrier goes on. When the body walks off the wait is emptied and the part is seated.
 #[test]
 fn a_build_stopped_on_its_approach_says_why() {
     let nowhere = Way {
@@ -251,7 +251,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let mut stranger_hand = Hand::new(&socket, &w, w.souls[5]);
     let stranger_at = match (blocker, beside) {
         (Some(Blocker::Body), Some(at)) => at,
-        // Where the crew's leading carrier passes with the part lifted.
+        // Where the crew's second carrier would come to stand with the part lifted.
         (Some(Blocker::Approach), _) => point(1_020_000, -850_000),
         _ => point(-10_000_000, -2_000_000),
     };
@@ -317,23 +317,9 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     let f = &event.fields;
                     if lifted_at.is_some() {
                         let on = e.envelope.node == parent;
-                        let n = seen
+                        *seen
                             .entry((event.name.as_str().to_owned(), on))
-                            .or_default();
-                        *n += 1;
-                        if blocker == Some(Blocker::Approach)
-                            && *n <= 4
-                            && event.name.as_str() != "souls:order-input"
-                        {
-                            eprintln!(
-                                "{tag}: DIAG {} at {} node {:?} cause {:?}: {f:?} feet {:?}",
-                                event.name.as_str(),
-                                e.envelope.at,
-                                e.envelope.node,
-                                e.envelope.cause,
-                                feet
-                            );
-                        }
+                            .or_default() += 1;
                     }
                     match event.name.as_str() {
                         "souls:member-waiting" if e.envelope.node != parent => {
@@ -486,7 +472,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             }
             Blocker::Approach => {
                 assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
-                assert_eq!(wait.name, "member.approach-short", "{wait:?}");
+                assert_eq!(wait.name, "member.crew-settling", "{wait:?}");
                 assert_eq!(wait.tested, Some(1), "tested against a body: {wait:?}");
                 assert_eq!((wait.body, wait.thing), (Some(stranger), None), "{wait:?}");
                 // The crew still holds its part and goes on walking there; the body walks off by its own command.
