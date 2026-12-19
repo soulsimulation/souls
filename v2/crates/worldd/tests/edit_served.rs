@@ -88,8 +88,6 @@ struct TestClock {
     sent: u64,
     /// The intents answered, final (a receipt or a refusal): (the actor's id, encoded; its sequence).
     answered: std::collections::BTreeSet<(Vec<u8>, u64)>,
-    /// The world's state hash as it last said it, with its tick (#8717: what a replay of its log is compared with).
-    state: [u8; 32],
 }
 
 /// The sockets of the worlds served on the test clock ([`serve_clocked`]): a gateway linked to one keeps no wall-clock
@@ -165,7 +163,6 @@ impl TestClock {
         let mut state = [0u8; 32];
         s.read_exact(&mut state)
             .expect("the test clock's state hash");
-        self.state = state;
         if std::env::var_os("SERVED_CLOCK_TRACE").is_some() {
             let hex: String = state[..6].iter().map(|b| format!("{b:02x}")).collect();
             eprintln!("clock tick {} sent {} state {hex}", self.tick, self.sent);
@@ -241,7 +238,6 @@ fn serve_clocked_env(w: &Seeded, socket: &Path, envs: &[(&str, &str)]) -> Served
             tick: 0,
             sent: 0,
             answered: Default::default(),
-            state: [0; 32],
         })),
     );
     s

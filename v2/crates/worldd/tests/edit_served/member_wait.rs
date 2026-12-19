@@ -39,7 +39,8 @@ struct Way {
 }
 
 impl Way {
-    /// The point `off` µm to the side of the way's end, on the side farther from the other carrier.
+    /// The point `off` µm to the side of the way's middle, on the side farther from the other carrier: clear of
+    /// where the crew comes from and of where the part goes.
     fn beside(&self, off: i64) -> Vec3 {
         let (dx, dz) = (self.to.x - self.from.x, self.to.z - self.from.z);
         let len = ((dx as f64).hypot(dz as f64)).max(1.0);
@@ -49,7 +50,11 @@ impl Way {
         let at = |sign: i64| {
             let px = (-(dz as f64) / len * (off * sign) as f64).round() as i64;
             let pz = ((dx as f64) / len * (off * sign) as f64).round() as i64;
-            Vec3::new(self.to.x + px, 0, self.to.z + pz)
+            Vec3::new(
+                (self.from.x + self.to.x) / 2 + px,
+                0,
+                (self.from.z + self.to.z) / 2 + pz,
+            )
         };
         match side {
             Some(sign) => at(sign.signum()),
@@ -184,7 +189,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let beside = blocked_by.map(|(b, way)| {
         way.beside(match b {
             Blocker::Thing => 1000 * mm_env("MEMBER_WAIT_THING_OFF", 750),
-            Blocker::Body => 1000 * mm_env("MEMBER_WAIT_BODY_OFF", 330),
+            Blocker::Body => 1000 * mm_env("MEMBER_WAIT_BODY_OFF", 520),
         })
     });
     eprintln!("{tag}: {blocked_by:?} beside {beside:?}");
@@ -421,16 +426,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         }
     }
     assert!(walked >= 2, "the unrelated actor kept walking: {walked} walks");
-    // A replay of the log stands where the world does: the same state hash, the wait's field in it.
-    pass(&w, Duration::from_millis(50));
-    let clock = clock_of(&w.dir).expect("a world on the test clock");
-    let world = clock.lock().unwrap().state;
     let live = served_copy(&w).0;
-    let replayed = replica::hash::state_hash(live.tree()).unwrap().to_bytes();
-    assert!(
-        replayed.ends_with(&world),
-        "the replay's state {replayed:02x?} is the world's {world:02x?}"
-    );
     let Some(blocker) = blocker else {
         // Nothing in the way: the build never waits for its way, and the part is seated.
         assert!(fitted, "{tag}: the part is seated with nothing in the way: {said:?}");
@@ -445,6 +441,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         };
         eprintln!("{tag}: carrier {walker} walked {way:?}");
         assert!(flat(way.from, way.to) >= 500_000, "a walk beside the part: {way:?}");
+        replayed_state(&w, &live);
         return way;
     };
     let blocked =
@@ -466,5 +463,37 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             assert_eq!(in_slot(live.tree(), site, target), Some(stock));
         }
     }
+    replayed_state(&w, &live);
     blocked_by.expect("a blocked build").1
+}
+
+/// A replay of the log stands where the world does (K18): the zone's state hash worked out from the replayed tree,
+/// the wait's field in it, and the bodies as the log's ticks last had them, is the one the world wrote with its last
+/// tick.
+fn replayed_state(w: &Seeded, live: &replica::apply::Replica) {
+    let rows = logged_all(w);
+    let mut poses = BTreeMap::new();
+    let mut said = None;
+    for part in &rows {
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (id, p, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                poses.insert(id, p);
+            }
+        }
+        if let Some(Value::Bytes(state)) = part.rest.get(&answers::STATE) {
+            said = Some(state.clone());
+        }
+    }
+    let poses: Vec<_> = poses.into_iter().collect();
+    let tree = live
+        .tree()
+        .state_hashes_whole()
+        .expect("the replayed tree's hashes");
+    let replayed = answers::state_hash(&tree, &poses);
+    assert_eq!(
+        Some(replayed.to_vec()),
+        said,
+        "the replay's state is the world's: {} bodies",
+        poses.len()
+    );
 }
