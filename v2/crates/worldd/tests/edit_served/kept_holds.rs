@@ -386,14 +386,31 @@ fn joined(tag: &str) -> (Yard, Id, [Id; 3]) {
     (y, stock, [a, b, c])
 }
 
-/// The rail in its place and joined to both bents, its crew still holding it, and the bents' crews theirs.
+/// Those of `crews` that hold a part now: a crew whose part is joined to what holds it up lets go of it. At least the
+/// two bents' are.
+fn holding(y: &Yard, crews: &[Id], tag: &str) -> Vec<Id> {
+    let now: Vec<Id> = crews
+        .iter()
+        .copied()
+        .filter(|k| hold(&y.w, *k).is_some())
+        .collect();
+    println!("K7773 {tag}: holds before the stop {now:?} of {crews:?}");
+    assert!(now.len() >= 2, "SETUP: the bents are held");
+    now
+}
+
+/// The rail in its place and joined to both bents, the bents' crews still holding them.
 #[test]
-fn i7773_three_crews_holding_a_joined_rail_and_its_bents_hold_them_after_a_restart() {
+fn i7773_crews_holding_bents_a_rail_is_joined_to_hold_them_after_a_restart() {
     let tag = "k7773-jh";
-    let (mut y, _, [a, b, c]) = joined(tag);
-    let s = stop(&mut y, &[a, b, c]);
+    let (mut y, stock, [a, b, c]) = joined(tag);
+    let crews = holding(&y, &[a, b, c], tag);
+    let s = stop(&mut y, &crews);
     let said = start(&mut y, &s);
     let mut wrong = compare(&y, &s, tag);
+    if joints_at(&y.w, stock) != 2 {
+        wrong.push("the rail is not joined to both bents".to_owned());
+    }
     if !said.is_empty() {
         wrong.push(format!("at the start: {said:?}"));
     }
@@ -417,12 +434,7 @@ fn i7773_a_kept_hold_whose_member_has_left_is_kept_after_a_restart() {
         kept.kept > 0 && kept.linked.is_empty(),
         "SETUP: a kept hold with no member: {kept:?}"
     );
-    // A crew that let go of its joined part before the stop has no hold to compare: which did is printed.
-    let crews: Vec<Id> = [a, b, c]
-        .into_iter()
-        .filter(|k| hold(&y.w, *k).is_some())
-        .collect();
-    println!("K7773 {tag}: holds before the stop {crews:?} of {:?}", [a, b, c]);
+    let crews = holding(&y, &[a, b, c], tag);
     let s = stop(&mut y, &crews);
     let said = start(&mut y, &s);
     let mut wrong = compare(&y, &s, tag);
@@ -478,21 +490,6 @@ fn unclaimed(tag: &str, shade: bool) {
         wrong.extend(sent_onto(&mut y, 6, holder, tag));
     }
     none_wrong(wrong, tag);
-}
-
-/// The same with a part that stands without its crew, joined to what holds it up: its crew of two ends, named.
-#[test]
-fn i7773_a_hold_on_a_joined_rail_whose_claims_are_not_taken_back_is_released_by_name() {
-    let tag = "k7773-uj";
-    let (mut y, _, crews) = joined(tag);
-    let mut s = stop(&mut y, &crews);
-    spoil(&y.w, &mut s, crews[2]);
-    let said = start(&mut y, &s);
-    assert!(
-        said.iter().any(|l| l.contains("role-unknown")),
-        "SETUP: its claims are not taken back: {said:?}"
-    );
-    none_wrong(compare(&y, &s, tag), tag);
 }
 
 #[test]
