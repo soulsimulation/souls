@@ -115,6 +115,11 @@ impl Closed {
         !self.kinds.is_empty() && self.container_of(tree, id).is_some()
     }
 
+    /// Whether what is in `parent` is in a closed container: `parent` is one, or is in one at any depth (#8862).
+    pub fn holds(&self, tree: &Tree, parent: Id) -> bool {
+        !self.kinds.is_empty() && (self.rule(tree, parent).is_some() || self.hides(tree, parent))
+    }
+
     /// Whether the places of `thing` are inside a closed container, itself one or in one at any depth, whose rule's
     /// audience leaves out `soul` (#8745). The hider and the world's creator, whom only the sync thread knows
     /// ([`Withhold`]), are left out too: closed, never open, on a doubt.

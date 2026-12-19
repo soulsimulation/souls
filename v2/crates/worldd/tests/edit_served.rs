@@ -1738,6 +1738,175 @@ async fn row14_what_is_put_in_a_closed_chest_stays_out_of_the_public_event_index
     );
 }
 
+/// #8862: the creator is told of an edit in a closed chest, on its own signed-in connection, while the world keeps it
+/// for undo, with what the undo took back; another creator and a Soul are refused, a connection that signs in as nobody
+/// is given no answer, and the question leaves nothing behind: the world's version, the public index and the whole
+/// public history stay as they were without it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hidden_edit_is_told_to_its_creator_alone() {
+    use replica::edit::kept::{Did, Edit, State};
+    let d = scratch("own-edits");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    for (folder, file) in [("storage", "chest.json"), ("food", "coffee_mug.json")] {
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../content/kinds")
+                .join(folder)
+                .join(file),
+            entries.join(file),
+        )
+        .unwrap();
+    }
+    let facts = testworld::generate(1, 0).unwrap().text;
+    let w = seed_entries(&d, &facts, 1, (-40, 30), Some(&entries));
+    let bucket = d.join("bucket");
+    let ((c, creator), (_, other)) = (creator(0xc8), creator(0xc9));
+    record(&bucket, &w, c);
+    let socket = d.join("s");
+    let s = serve(&w, &socket, &bucket);
+    s.line("listening ", 60);
+    let (_, rules) = served_copy(&w);
+    let pinned = |plain: &str| {
+        let full = |k: &&String| replica::world_model::plain(k) == plain;
+        Name::new(rules.kinds.keys().find(full).expect("pinned")).unwrap()
+    };
+    let (chest, mug) = (pinned("eden:chest"), pinned("eden:coffee_mug"));
+    let inside = *rules.kinds[chest.as_str()].slots.keys().next().expect("its slot");
+    let soul = Actor::Soul(w.souls[0]);
+    let (url, tokens) = gateway(&socket, &[creator, other, soul]).await;
+    let mut ws = sign_in(&url, &tokens[0]).await;
+    let op = |kind: &Name, parent: Id, at: Spot| Op::Place {
+        name: 1,
+        kind: kind.clone(),
+        parent: Ref::Node(parent),
+        at,
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let on_the_ground = Spot {
+        slot: None,
+        position: Vec3::new(-30 * M, 0, 30 * M),
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: w.ground,
+            height: 0,
+        },
+    };
+    let in_the_slot = Spot {
+        slot: Some(inside),
+        position: Vec3::ZERO,
+        orientation: Quat::IDENTITY,
+        support: Support::Slot,
+    };
+    let placed = op(&chest, w.ground, on_the_ground);
+    let (got, _) = send(&mut ws, edit_intent(&w, creator, 1, 0, placed)).await;
+    assert_eq!(got.kind, 1, "a chest on the ground: {got:?}");
+    let chest = got.names[&1];
+    let placed = op(&mug, chest, in_the_slot);
+    let (got, _) = send(&mut ws, edit_intent(&w, creator, 2, got.version, placed)).await;
+    assert_eq!(got.kind, 1, "a mug in the chest: {got:?}");
+    let hidden = got.names[&1];
+
+    let ask = |actor: Actor, sequence: u64| {
+        asked_intent(&w, actor, sequence, got.version, &Asked::Kept(0))
+    };
+    let told = |v: &Value| -> (Vec<Edit>, Got) {
+        let Value::Map(f) = v else { panic!("a frame") };
+        let Some(Value::Map(a)) = f.get(&2) else {
+            panic!("an answer")
+        };
+        let Some(Value::Array(edits)) = a.get(&4) else {
+            panic!("the kept edits, not {a:?}")
+        };
+        assert_eq!(a.get(&5), Some(&Value::Uint(0)), "none older");
+        let edits = edits.iter().map(|e| Edit::read(e).expect("an edit"));
+        (edits.collect(), read_answer(v))
+    };
+    put(&mut ws, ask(creator, 3)).await;
+    let (edits, answer) = told(&next(&mut ws).await);
+    assert_eq!((answer.kind, edits.len()), (6, 2));
+    let thing = &edits[0].things[0];
+    assert_eq!((thing.did, thing.node, thing.closed), (Did::Placed, hidden, true));
+    assert_eq!(thing.kind.as_str(), "eden:coffee_mug");
+    assert_eq!(thing.parent.as_ref().expect("in the chest").0, chest);
+    let open = &edits[1].things[0];
+    assert_eq!((open.node, open.closed), (chest, false));
+
+    // Nobody else is told: not another creator, not a Soul, and not one who signs in as nobody.
+    for (actor, token) in [(other, &tokens[1]), (soul, &tokens[2])] {
+        let mut theirs = sign_in(&url, token).await;
+        for sequence in [1, 2] {
+            let (got, _) = send(&mut theirs, ask(actor, sequence)).await;
+            assert_eq!(
+                (got.kind, got.reason.as_str()),
+                (2, "edit.not-the-creator"),
+                "{actor:?}"
+            );
+        }
+        // Nor under the creator's name on its own connection.
+        let (got, _) = send(&mut theirs, ask(creator, 9)).await;
+        assert_eq!((got.kind, got.reason.as_str()), (2, "intent-not-granted"));
+    }
+    let (mut nobody, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    let hello = Hello {
+        protocol: PROTOCOL,
+        build: BUILD.to_vec(),
+        refused: None,
+        other: None,
+    };
+    put(&mut nobody, hello.to_bytes().unwrap()).await;
+    next(&mut nobody).await;
+    let empty = encode(&Value::Map(BTreeMap::new())).unwrap();
+    put(&mut nobody, empty).await;
+    let _ = nobody.send(Message::Binary(ask(creator, 10).into())).await;
+    while let Ok(Some(Ok(m))) = tokio::time::timeout(Duration::from_secs(5), nobody.next()).await {
+        if let Message::Binary(b) = m {
+            let Value::Map(f) = decode(&b).unwrap().value else {
+                panic!("a frame")
+            };
+            assert!(!f.contains_key(&2), "nobody is answered: {f:?}");
+        }
+    }
+
+    // The undo, and what it took back.
+    let undo = asked_intent(&w, creator, 11, got.version, &Asked::Undo);
+    let (undone, _) = send(&mut ws, undo).await;
+    assert_eq!(undone.kind, 1, "undone: {undone:?}");
+    put(&mut ws, ask(creator, 12)).await;
+    let (now, answer) = told(&next(&mut ws).await);
+    assert_eq!((now[0].state, &now[0].things), (State::Undone, &edits[0].things));
+    assert!(now[0].first < undone.version, "before the undo's receipt");
+    assert_eq!(answer.version, undone.version, "a question writes nothing");
+
+    // The public history, once the last edit's row is there: no word of the mug in any file it serves.
+    let gone = Op::Remove {
+        node: Ref::Node(chest),
+    };
+    let (got, _) = send(&mut ws, edit_intent(&w, creator, 13, undone.version, gone)).await;
+    assert_eq!(got.kind, 1, "the chest is removed: {got:?}");
+    let end = Instant::now() + Duration::from_secs(60);
+    let rows = loop {
+        let mut rows = public_rows(&w);
+        rows.retain(|r| r.actor == creator);
+        rows.sort_by_key(|r| r.at);
+        if rows.iter().any(|r| r.kind.as_str() == "souls:removed") || Instant::now() > end {
+            break rows;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+    let public: Vec<(&str, Id)> = rows.iter().map(|r| (r.kind.as_str(), r.node)).collect();
+    assert_eq!(
+        public,
+        [
+            ("souls:placed", w.ground),
+            ("souls:made", chest),
+            ("souls:removed", chest),
+        ],
+        "the public history learns nothing of the mug {hidden:?}, its undo or the questions"
+    );
+}
+
 /// #3923: BUILDSAFE on a served world, in CI (N2's test world, no Eden facts): a wall where a Soul stands, once its
 /// first act has born it, is refused `edit.would-bury` by the record's creator, and the same wall beside it commits.
 #[tokio::test(flavor = "multi_thread")]

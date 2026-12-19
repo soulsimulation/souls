@@ -275,7 +275,14 @@ where it stepped off.
     creator (`edit.not-the-creator`), checks the rest off the clock thread and answers each batch once (rule 8): a
     receipt mapping each name to the id the world minted, or the refusal's name and the operation that failed (a
     thing whose solid would stand through another's: `edit.overlaps-thing`, #8001). Code:
-    `replica::edit::wire`. This adds a kind and two optional answer fields and changes no other kind's bytes
+    `replica::edit::wire`. With `8: first` and nothing else it is no edit but a question (#8862): which edits the
+    world still keeps for undo, the newest with 0, else those before the edit of that `first`. It is answered at once
+    to its asker alone, `{1: actor, 2: sequence, 3: 6, 4: [edit, ...], 5: older}` (`replica::edit::kept`: when, what,
+    which thing, in what, whether that is a closed container, and whether it was undone or redone since; at most 64,
+    the older ones counted), or refused `edit.not-the-creator`: only the world's creator is told, since the public
+    event index keeps silent on a closed container. Nothing is written: no part, no log row, no kept answer. The
+    history is in memory, so a start has none. A world before it refuses the question `edit-not-a-batch`, unread.
+    This adds a kind and two optional answer fields and changes no other kind's bytes
     (`goldens.txt`): additive, as the coordinator decided on #3362, so the protocol stays version 1.
 16. **A set-down is a form verb, `hands:set-down`** (E4's caller, #3604): its target is the thing the actor's body
     holds, parameter 1 the placement word by its placements name under `place:` (`place:next_to`; here when
