@@ -6125,6 +6125,75 @@ fn a_join_under_a_wide_roof_is_born_on_its_floor() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// #8855: a rise from a ride is in the public stream as the world has it: the Soul's motion passes out of the ride's
+/// place onto the ground, where the world stood it. A hot-air balloon (it flies its own course) and a carousel (its
+/// seats move inside it), each boarded and left at its stop, on an open square of their own: no Eden facts needed.
+#[test]
+fn a_rise_from_a_ride_is_in_the_public_stream_where_the_world_stands_the_body() {
+    use replica::pose::Owner;
+    let facts = r#"{
+  "format": "souls/import-eden/1",
+  "kinds": [{"ref": "core-balloon@1", "hash": "aa", "name": "core:balloon", "form": "point"},
+            {"ref": "core-carousel@1", "hash": "ab", "name": "core:carousel", "form": "point"}],
+  "things": [
+    {"id": "e_balloon", "def": "core-balloon@1", "ref": "core-balloon@1", "parent": null, "pose": [0, 0, 0, 0],
+     "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "balloon", "entry": "eden:balloon",
+     "solids": [[0, 0, 630, 630, 0, 20, 980, 0, 0]]},
+    {"id": "e_carousel", "def": "core-carousel@1", "ref": "core-carousel@1", "parent": null,
+     "pose": [0, 0, -14000, 0], "world": [0, 0, -14000, 0], "scale_ppm": 1000000, "name": "carousel",
+     "entry": "eden:carousel", "solids": [[0, 0, 4200, 4200, 0, 0, 300, 0, 0]]}
+  ],
+  "doors": [],
+  "places": [{"id": "square.area", "of": "area", "kind": "square", "name": "the square",
+              "polygon": [[-30000, -30000], [30000, -30000], [30000, 30000], [-30000, 30000]]}],
+  "bake": {"things": 2},
+  "byRef": {"core-balloon@1": 1, "core-carousel@1": 1}
+}"#;
+    let path = std::env::temp_dir().join(format!("rides-{}.facts.json", std::process::id()));
+    std::fs::write(&path, facts).unwrap();
+    let im = import_eden::load(facts).expect("the rides load");
+    let (served, mut soul, dir) = serve(
+        path.to_str().unwrap(),
+        "-3,0",
+        "rides",
+        im.nodes["world"].scope(),
+    );
+    let mut seen = Vec::new();
+    for ride in ["e_balloon", "e_carousel"] {
+        let on = soul.act("eden:ride", Some(im.nodes[ride]), BTreeMap::new());
+        let off = soul.act("eden:rise", None, BTreeMap::new());
+        println!("{ride}: ride {on:?}, rise {off:?}");
+        seen.push((ride, on, off));
+    }
+    std::thread::sleep(Duration::from_secs(3));
+    let samples = public_samples(&dir);
+    for (n, h) in &samples {
+        println!("part {n}: {:?} to {:?}, {:?}", h.from, h.to, h.pose);
+    }
+    let &(_, node, x, z) = track(&dir).last().expect("the body's row");
+    println!("the world has the body on {node:?} at ({x}, {z}) m");
+    drop(served);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir_all(&dir);
+    for (ride, on, off) in seen {
+        on.unwrap_or_else(|e| panic!("boarded {ride}: {e}"));
+        off.unwrap_or_else(|e| panic!("rose from {ride}: {e}"));
+        let into = samples
+            .iter()
+            .position(|(_, h)| h.to == Owner::Slot && h.pose.frame.node == im.nodes[ride]);
+        let out = samples
+            .iter()
+            .skip(into.unwrap_or_else(|| panic!("{ride}: the hand-off into its place")))
+            .find(|(_, h)| h.from == Owner::Slot && h.to != Owner::Slot);
+        let (_, h) = out.unwrap_or_else(|| panic!("{ride}: the hand-off out of its place"));
+        assert_eq!(h.pose.frame.node, im.nodes["ground"], "{ride}: onto the ground");
+    }
+    let (_, last) = samples.last().expect("a sample");
+    assert_eq!(last.pose.frame.node, node, "the stream ends where the world does");
+    let at = (last.pose.position.x as f64 / 1e6, last.pose.position.z as f64 / 1e6);
+    assert!((at.0 - x).abs() < 0.01 && (at.1 - z).abs() < 0.01, "at {at:?}, not ({x}, {z})");
+}
+
 /// Whether the body's last row (`track`) stands on `floor`, its centre clear of `thing`'s boxes by a body's radius:
 /// the boxes the ground cuts (its legs, and the box under its seats or top), read in `building`'s frame (its floor's).
 fn clear_of(im: &import_eden::Import, dir: &Path, thing: &str, building: &str) -> (bool, String) {
