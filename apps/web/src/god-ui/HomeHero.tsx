@@ -3,7 +3,6 @@
 // are in styles.css beside the page's frame, and main.tsx's HomeFrame draws it too (without the choices, which need the
 // list), so nothing moves when the list comes.
 import { useEffect, useRef, useState } from 'react';
-import { NODE_NEEDED } from '../auth-ui.ts';
 import { BASE } from '../base-path.ts';
 import { copyText } from '../clipboard.ts';
 import { countEvent } from '../visitor-counts.ts';
@@ -60,13 +59,10 @@ function HeroPrompt() {
   const selectLine = () => { const s = getSelection(); if (box.current && s) s.selectAllChildren(box.current); };
   const copy = () => { countEvent('agent line copied'); void copyText(prompt).then((ok) => { if (ok) setCopied(true); else selectLine(); }); };
   return (
-    <>
-      <div className="lh-hero-prompt" data-hero-prompt="1">
-        <p ref={box} className="lh-hero-prompt-line" aria-label="Prompt for your agent">{prompt}</p>
-        <button type="button" className="lh-hero-copy" onClick={copy} aria-live="polite">{copied ? 'Copied' : 'Copy'}</button>
-      </div>
-      <p className="lh-hero-node" data-node-needed="1">{NODE_NEEDED} (<a href="https://nodejs.org" target="_blank" rel="noreferrer">nodejs.org</a>).</p>
-    </>
+    <div className="lh-hero-prompt" data-hero-prompt="1">
+      <p ref={box} className="lh-hero-prompt-line" aria-label="Prompt for your agent">{prompt}</p>
+      <button type="button" className="lh-hero-copy" onClick={copy} aria-live="polite">{copied ? 'Copied' : 'Copy'}</button>
+    </div>
   );
 }
 

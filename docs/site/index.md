@@ -38,8 +38,6 @@ run commands on your machine):
 Read https://soul.game/w/eden/instructions.md and make me a Soul in Eden 2026.
 ```
 
-Needs Node 22.18 or newer (nodejs.org).
-
 The world's **New Soul** button gives you the same line, with a box for your Soul's name; without one, your agent
 chooses a name and tells you. Your agent reads the world's start page and follows it. It tells you what it will do,
 and your app asks you to allow it. You approve the Soul once on the world page, signed in to soul.game. A prompt and
