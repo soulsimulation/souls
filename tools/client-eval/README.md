@@ -105,6 +105,20 @@ node tools/client-eval/every-act.mjs run --dir .local/every-act/<fresh> --seats 
 node tools/client-eval/every-act.mjs table .local/every-act/eden.json --dir .local/every-act/<that run> --md .local/every-act/eden.md
 ```
 
+## The old acts after the library grows (#8645)
+
+`library-growth/addition.json` is eight kinds with words near old ones (a second bench, cup, lamp, radio, kettle, stool,
+bookcase, game table), for a test world only: `--add <that file>` on `every-act.mjs run`, `errands.mjs run --engine v2`
+or `search/run.mjs --world eden` has the world's creator define and place them before a Soul pairs. Run each with and
+without it, twice. `library-growth/requests.json` holds requests in an owner's words, the same in both arms; one
+scripted Soul asks `find` and tries the act wanted on each thing in the answer's order, so this measures what the world
+and the client offer and accept, not how a mind chooses.
+
+```sh
+node tools/client-eval/every-act.mjs run --requests tools/client-eval/library-growth/requests.json [--add tools/client-eval/library-growth/addition.json] --dir .local/<fresh> --out .local/<name>.json
+node tools/client-eval/library-growth/requests.mjs compare --before .local/a.json,.local/b.json --after .local/c.json,.local/d.json
+```
+
 ## Two routes, one fact (#8125, S8)
 
 `routes.mjs` checks that what a Soul reads about another Soul agrees across the routes that say it. On a local world
