@@ -239,22 +239,7 @@ pub fn wire_heard(frame: &[u8]) -> Result<String, JsError> {
     let Some(h) = crate::speech::heard(&item).map_err(js)? else {
         return Ok(String::new());
     };
-    let audience = match h.said.audience {
-        crate::world_model::Audience::Everyone => "-".to_owned(),
-        crate::world_model::Audience::Of(a) => id_text(a),
-    };
-    let words = h.words.as_deref().map_or_else(|| "-".to_owned(), to_hex);
-    let heard_to = match h.heard_to {
-        Some(true) => " 1",
-        Some(false) => " 0",
-        None => "",
-    };
-    Ok(format!(
-        "heard {} {} {} {audience} {words}{heard_to}",
-        h.sequence,
-        h.at,
-        id_text(h.speaker)
-    ))
+    Ok(h.line())
 }
 
 /// The largest integer a JavaScript number holds exactly.

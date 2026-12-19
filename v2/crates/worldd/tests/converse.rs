@@ -842,8 +842,11 @@ fn said_to_by_name(tag: &str, kind: &ActivityKind) {
         .expect("said");
     a.act("test:say", None, &to("and you, over there", SOULS))
         .expect("said");
-    a.act("test:say", None, &to("are you still here", 99))
-        .expect("said");
+    let refused = a.act("test:say", None, &to("are you still here", 99));
+    assert!(
+        refused.is_err_and(|e| e.contains(worldd::words::TO_NOT_A_BODY)),
+        "no body has that id"
+    );
     // A private turn stays its members', even one that names an outsider in reach.
     a.act("test:say", Some(act), &to("between us", 3))
         .expect("said");
@@ -880,7 +883,6 @@ fn said_to_by_name(tag: &str, kind: &ActivityKind) {
     let all = [
         "thank you, we will be quick",
         "and you, over there",
-        "are you still here",
         "between us",
         "where were we",
         LAST,
@@ -889,8 +891,8 @@ fn said_to_by_name(tag: &str, kind: &ActivityKind) {
     assert_eq!(lines(1), all, "the speaker's own copies");
     assert_eq!(
         got[&1].iter().map(|h| h.heard_to).collect::<Vec<_>>(),
-        [Some(true), Some(false), Some(false), None, None, None],
-        "its own copy says whether the Soul it named heard: in reach, out of reach, gone, and no one named"
+        [Some(true), Some(false), None, None, None],
+        "its own copy says whether the Soul it named heard: in reach, out of reach, and no one named"
     );
     run.stop();
 }

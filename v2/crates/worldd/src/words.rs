@@ -18,8 +18,8 @@
 //!   when and among whom, never the words); a `describe` sets the body's public name ([`NAME`], parameter 1) and
 //!   one-line description ([`DESCRIPTION`], parameter 2) as references on its node, as a Soul does when it joins.
 //! - **The Soul a line is said to** (#8719): a `say` or a `shout` whose parameter 2 is a body's id ([`TO`]) was said
-//!   aloud to that Soul; its entry names that body (`replica::speech::TO`). A parameter 2 that is no id is refused
-//!   [`TO_NOT_A_BODY`]. A whisper names its listener as its target and a turn into an activity is its members' alone:
+//!   aloud to that Soul; its entry names that body (`replica::speech::TO`). A parameter 2 that names no body there now is
+//!   refused [`TO_NOT_A_BODY`] ([`to_a_body`]). A whisper names its listener as its target and a turn into an activity is its members' alone:
 //!   neither takes one.
 //!
 //! Not here: who else hears ordinary talk (the view tier works it out, `views::subscription`: a member of an activity
@@ -190,23 +190,32 @@ fn parameter(value: &Value, n: u64) -> Option<Id> {
     replica::effects::read_id(r.get(&REFERENCE)?).ok()
 }
 
-/// The body a logged `say`'s or `shout`'s parameter [`TO`] names (`{4: {2: id}}`), none when it names none; refused
-/// [`TO_NOT_A_BODY`] when it is there and is not an id. One holding a text that is no name is left to the caller, which
-/// refuses every intent that does by its own name (#3765).
-fn addressee(value: &Value) -> Result<Option<Id>, &'static str> {
-    let Value::Map(m) = value else {
-        return Ok(None);
+/// Whether a `say` or a `shout` may be said to what its parameter [`TO`] names (#8719): a body there now, or nothing
+/// named. Anything else is refused [`TO_NOT_A_BODY`], the same for a value that is no id, an id of nothing, a thing,
+/// and a thing hidden from the speaker, by the same lookups, so a refusal never tells one from another. Asked before the
+/// words are kept.
+pub fn to_a_body(tree: &Tree, form: Form, intent: &Intent) -> Result<(), &'static str> {
+    let (Form::Say | Form::Shout, Some(to)) = (form, intent.parameters.get(&TO)) else {
+        return Ok(());
     };
-    let Some(Value::Map(p)) = m.get(&4) else {
-        return Ok(None);
-    };
-    match p.get(&TO) {
-        None => Ok(None),
-        Some(v) if replica::effects::not_a_name(v).is_some() => Ok(None),
-        Some(v) => replica::effects::read_id(v)
-            .map(Some)
-            .map_err(|_| TO_NOT_A_BODY),
+    // An id of nothing is looked up as the root, which is no body.
+    let at = replica::effects::read_id(to)
+        .ok()
+        .and_then(|id| tree.handle(id))
+        .unwrap_or(tree.root());
+    match tree.node(at) {
+        Some(n) if replica::world_model::plain(n.kind().as_str()) == "souls:body" => Ok(()),
+        _ => Err(TO_NOT_A_BODY),
     }
+}
+
+/// The body a logged `say`'s or `shout`'s parameter [`TO`] names (`{4: {2: id}}`), which [`to_a_body`] let in.
+fn addressee(value: &Value) -> Option<Id> {
+    let Value::Map(m) = value else { return None };
+    let Some(Value::Map(p)) = m.get(&4) else {
+        return None;
+    };
+    replica::effects::read_id(p.get(&TO)?).ok()
 }
 
 /// A body's name and description fields ([`NAME`], [`DESCRIPTION`]) as references, from a logged describe's or
@@ -252,9 +261,8 @@ pub fn entry(
     };
     // Said aloud to a named Soul (#8719): its entry names that Soul's body.
     let aloud = |reach_mm| {
-        let to = addressee(value)?;
         let mut e = said(Audience::Everyone, reach_mm, BTreeSet::new())?;
-        if let Some(to) = to {
+        if let Some(to) = addressee(value) {
             e.events
                 .iter_mut()
                 .flatten()

@@ -1396,6 +1396,9 @@ fn a_rider_hears_by_where_the_ride_is_now() {
 
 // --- #5880: speech by activity, not distance ------------------------------------------------------------------
 
+/// The speech worlds' closed container (#3915).
+const BOX: &str = "test:box";
+
 /// One step of a #5880 world: a body made on the hall floor (x in µm) or resting on a thing no one can see, a
 /// membership made or let go, or a line said.
 enum Step {
@@ -1407,6 +1410,10 @@ enum Step {
     Role(Id, Id, Id, &'static str),
     /// A thing of a kind made on the hall floor.
     Thing(Id, &'static str),
+    /// A closed container ([`BOX`]) made on the hall floor (x in µm).
+    Closed(Id, i64),
+    /// A node of a kind made in a thing, a body among them (#8719).
+    Inside(Id, &'static str, Id),
     /// speaker, words, reach in mm, the activity it is said into (recorded hearers) or none for the public.
     Say(Id, &'static str, u64, Option<(Id, Vec<Id>)>),
     /// A public say at the say's reach whose hearers the world recorded near it at write (the sim's `said_by`).
@@ -1484,6 +1491,13 @@ fn speech_full(
             ),
             Step::Leave(link, act) => w.entry(act, Change::Unlink { link }),
             Step::Thing(t, kind) => w.create(t, kind, pose(hall, 0)),
+            Step::Closed(t, x) => w.create(t, BOX, pose(hall, x)),
+            Step::Inside(n, kind, on) => {
+                if kind == "souls:body" {
+                    bodies.push(n);
+                }
+                w.create(n, kind, seated(on, 1))
+            }
             Step::Role(link, body, thing, role) => w.entry(
                 thing,
                 Change::Link {
@@ -1532,6 +1546,9 @@ fn speech_full(
     }
     let mut runs = Vec::new();
     let mut spent = std::time::Duration::ZERO;
+    let rule = r#"{"kind": "test:box", "closed": {"audience": {"rule": "creator"}, "fields": []}}"#;
+    let rule = replica::rules::json::parse(rule).expect("a rule");
+    let closed = worldd::closed::Closed::of(&[(BOX.to_owned(), rule)]);
     let roles: Vec<RoleLink> = [
         (LECTERN, "eden:hall_lecture"),
         (AUDIENCE, "eden:hall_lecture"),
@@ -1550,6 +1567,7 @@ fn speech_full(
     for replay in [false, true] {
         let mut hub = Hub::with_words(store.clone());
         hub.roles(&roles);
+        hub.closed(&closed);
         if !replay {
             hub.tick(&parts[0]).expect("a tick");
         }
@@ -2026,6 +2044,70 @@ fn i8719_a_members_line_to_a_named_soul_in_reach_reaches_it_and_no_other_outside
         "the speaker's own copy says whether the Soul it named heard"
     );
     assert_eq!(got[&named][0].2, None, "a hearer's copy says nothing of it");
+}
+
+/// #8719: only a body hears. A line said to a thing in reach, to one in a closed container in reach or out of it, and
+/// to what is not there all read the same on the speaker's own copy, so it never tells of a thing that is hidden.
+#[test]
+fn i8719_a_line_said_to_a_thing_is_not_heard_and_tells_nothing_of_a_hidden_one() {
+    let (a, b, talk) = (id(10), id(11), id(50));
+    let (bench, near, far) = (id(70), id(71), id(72));
+    let (cup, coat) = (id(73), id(74));
+    let got = speech_to(vec![
+        Step::Stand(a, 0),
+        Step::Stand(b, 2 * M),
+        Step::Thing(bench, "test:bench"),
+        Step::Closed(near, 3 * M),
+        Step::Closed(far, 8 * M),
+        Step::Inside(cup, "test:cup", near),
+        Step::Inside(coat, "test:coat", far),
+        Step::Join(id(60), a, talk),
+        Step::Join(id(61), b, talk),
+        Step::SayTo(a, "to a bench", bench),
+        Step::SayTo(a, "to a cup in a box near by", cup),
+        Step::SayTo(a, "to a coat in a box far off", coat),
+        Step::SayTo(a, "to nothing", id(99)),
+    ]);
+    let told: Vec<_> = got[&a].iter().map(|(_, n, heard)| (*n, *heard)).collect();
+    assert_eq!(told, [(Some(1), Some(false)); 4], "{:?}", got[&a]);
+}
+
+/// #8719: a Soul hiding in a closed thing still hears a line said to it in reach, and the speaker, who does not see it,
+/// is told nothing: neither that it heard nor that it did not, and the count of hearers is the plain line's.
+#[test]
+fn i8719_a_hiding_soul_hears_its_line_and_the_speaker_is_told_nothing() {
+    let (a, b, hider, away, talk) = (id(10), id(11), id(12), id(13), id(50));
+    let boxes = |steps: Vec<Step>| {
+        let mut all = vec![
+            Step::Stand(a, 0),
+            Step::Stand(b, 2 * M),
+            Step::Closed(id(71), 3 * M),
+            Step::Closed(id(72), 8 * M),
+            Step::Inside(hider, "souls:body", id(71)),
+            Step::Inside(away, "souls:body", id(72)),
+        ];
+        all.extend(steps);
+        all.extend([
+            Step::Say(a, "where is everyone", SAY, None),
+            Step::SayTo(a, "are you in there", hider),
+            Step::SayTo(a, "or in that one", away),
+        ]);
+        speech_to(all)
+    };
+    let told = |got: &HeardTo| -> Vec<(Option<u64>, Option<bool>)> {
+        got[&a].iter().map(|(_, n, heard)| (*n, *heard)).collect()
+    };
+    let got = boxes(vec![
+        Step::Join(id(60), a, talk),
+        Step::Join(id(61), b, talk),
+    ]);
+    let words: Vec<&str> = got[&hider].iter().map(|(w, ..)| w.as_str()).collect();
+    assert_eq!(words, ["are you in there"], "in reach, and named");
+    assert!(got[&away].is_empty(), "out of reach");
+    assert_eq!(told(&got), [(Some(1), None); 3], "in a conversation");
+    let got = boxes(Vec::new());
+    let plain = got[&a][0].1;
+    assert_eq!(told(&got), [(plain, None); 3], "in none");
 }
 
 /// #8719 on an activity that is not a conversation: a hall lecture, whose circle is its kind's role links (B10). The

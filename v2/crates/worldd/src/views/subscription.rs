@@ -40,7 +40,8 @@
 //!    counts the others who heard it (`4: count`, [`replica::speech::HEARD_BY`]). #8719: a public line said to a
 //!    named Soul (the addressee its entry records, `replica::speech::addressee`) also reaches that Soul when it is
 //!    within the say's reach, member or not, and nobody else besides; the speaker's own copy then says whether it did
-//!    (`5: 1|0`, [`replica::speech::HEARD_TO`]). A private turn takes no addressee. An offer goes to the
+//!    (`5: 1|0`, [`replica::speech::HEARD_TO`]), but for a Soul hidden in a closed container, of which it says nothing
+//!    and counts nothing. A private turn takes no addressee. An offer goes to the
 //!    bodies asked, its answer to the asker, and its lapse to the bodies it names too
 //!    (`replica::activity::addressed`); an activity's join, start, leave, end and carry set-down
 //!    (`replica::activity::TO_MEMBERS`, 0.135) to its members wherever they stand: those it held as the entry was
@@ -84,7 +85,7 @@ type Readers = Option<Arc<BTreeSet<Id>>>;
 /// once, in log order, by it), encoded once, whether `sampled` keeps it in any second, and who may read it.
 type ByBody = BTreeMap<Id, Vec<(u32, Arc<[u8]>, bool, Readers)>>;
 /// An utterance of a tick: its entry encoded once, its hearers, who may read it, its words' reference (none for
-/// an offer, addressed like speech: C2), its speaker (none for an offer or an activity's news) and the body its line
+/// an offer, addressed like speech: C2), its speaker (none for an offer or an activity's news) and the node its line
 /// was said to (#8719; none when it names no one).
 type Utterance = (
     Arc<[u8]>,
@@ -92,8 +93,18 @@ type Utterance = (
     Readers,
     Option<Id>,
     Option<Id>,
-    Option<Id>,
+    Option<Named>,
 );
+
+/// The node a public line was said to, for the speaker's own copy (#8719).
+#[derive(Clone, Copy)]
+struct Named {
+    node: Id,
+    /// A body in a closed container, which the speaker does not see: its copy must not tell that it is there.
+    hidden: bool,
+    /// It hears the line only because it was named.
+    added: bool,
+}
 
 /// The budget a client starts with, bytes a world second.
 pub const START_BUDGET: u64 = 8_000;
@@ -826,9 +837,12 @@ impl Hub {
         near
     }
 
-    /// Whether `body` is within `reach_mm` of `speaker` over the floor they share (#8719), as `within_reach`
-    /// measures it: a body with no place, or gone, is not.
+    /// Whether `body` is a body within `reach_mm` of `speaker` over the floor they share (#8719), as `within_reach`
+    /// measures it: a thing, or a body with no place or gone, is not.
     fn reaches(&self, speaker: Id, body: Id, reach_mm: u64) -> bool {
+        if !self.places.is_body(body) {
+            return false;
+        }
         let reach = i128::from(reach_mm) * 1_000;
         match (self.places.on_floor(speaker), self.places.on_floor(body)) {
             (Some((n, p)), Some((m, q))) => {
@@ -1072,14 +1086,22 @@ impl Hub {
                     // comes back to it. #8719: a public line said to a named Soul (the addressee its entry records)
                     // reaches that Soul too when it is within the say's reach, member or not; nobody else is added.
                     let say = s.reach_mm == SAY_REACH_MM;
-                    let to = addressee(ev);
+                    let mut to = addressee(ev).map(|node| Named {
+                        node,
+                        hidden: self.places.is_body(node) && self.inside.hides(node),
+                        added: false,
+                    });
                     let hearers = if say && s.audience == Audience::Everyone {
                         let mut h = match self.circle_of(speaker) {
                             Some(circle) => circle,
                             None if s.hearers.is_empty() => self.within_reach(speaker, s.reach_mm),
                             None => s.hearers,
                         };
-                        h.extend(to.filter(|&t| self.reaches(speaker, t, s.reach_mm)));
+                        if let Some(t) = to.as_mut()
+                            && self.reaches(speaker, t.node, s.reach_mm)
+                        {
+                            t.added = h.insert(t.node);
+                        }
                         h.insert(speaker);
                         h
                     } else if s.hearers.is_empty() {
@@ -1145,9 +1167,14 @@ impl Hub {
         }
         for (bytes, hearers, readers, words, speaker, to) in &said {
             // The speaker's own copy counts the others who heard it (#5880), and says whether the Soul its line was
-            // said to heard it (#8719).
-            let others = speaker.map(|sp| hearers.len() as u64 - u64::from(hearers.contains(&sp)));
-            let heard_to = to.map(|t| hearers.contains(&t));
+            // said to heard it (#8719). Of one hidden from it that copy tells nothing: no field, and the count as if it
+            // had not been named. A node that is no body is always "not heard", wherever it is.
+            let unseen = u64::from(to.is_some_and(|t| t.hidden && t.added));
+            let others = speaker
+                .map(|sp| hearers.len() as u64 - u64::from(hearers.contains(&sp)) - unseen);
+            let heard_to = to
+                .filter(|t| !t.hidden)
+                .map(|t| hearers.contains(&t.node));
             for s in self.subs.iter_mut().flatten() {
                 let hears = s.sees(readers)
                     && s.scopes

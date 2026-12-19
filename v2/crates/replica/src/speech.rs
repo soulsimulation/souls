@@ -238,6 +238,30 @@ pub struct Heard {
     pub heard_to: Option<bool>,
 }
 
+impl Heard {
+    /// The line the wire code's `wireHeard` gives a client: `heard <sequence> <world µs> <speaker id> <audience id or ->
+    /// <words hex or ->`, and on a speaker's own copy that tells it ([`HEARD_TO`]) one more field, `1` or `0`.
+    pub fn line(&self) -> String {
+        let text = |id: Id| {
+            let scope = crate::encode::to_hex(&id.scope().0);
+            format!("{scope}-{}", id.counter())
+        };
+        let audience = match self.said.audience {
+            Audience::Everyone => "-".to_owned(),
+            Audience::Of(a) => text(a),
+        };
+        let words = self.words.as_deref().map(crate::encode::to_hex);
+        let heard_to = self.heard_to.map_or("", |h| if h { " 1" } else { " 0" });
+        format!(
+            "heard {} {} {} {audience} {}{heard_to}",
+            self.sequence,
+            self.at,
+            text(self.speaker),
+            words.as_deref().unwrap_or("-")
+        )
+    }
+}
+
 fn unread(e: impl std::fmt::Display) -> Refusal {
     Refusal {
         name: "not-an-utterance",

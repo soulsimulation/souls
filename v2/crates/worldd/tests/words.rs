@@ -613,20 +613,43 @@ fn i8719_a_say_to_a_named_soul_records_its_addressee() {
         let (k, a) = kind(&send(&r.world, i));
         assert_eq!(k, 1, "{}: a receipt, not {a}", i.verb.as_str());
     }
-    let bad = intent(
-        b0,
-        "eden:say",
-        None,
-        4,
-        &[
-            (1, words("to a word")),
-            (words::TO, Value::Text(n("eden:nobody"))),
-        ],
-    );
-    let (k, a) = kind(&send(&r.world, &bad));
+    // What is no body is refused by one answer: a number, an id of nothing, a thing, another thing.
+    let nobody = Id::new(LINEAGE, 9_999_999).unwrap();
+    let bad = [
+        Value::Uint(7),
+        nobody.to_value(),
+        r.pairs[0].1.to_value(),
+        r.pairs[2].1.to_value(),
+    ];
+    let mut refusals = std::collections::BTreeSet::new();
+    let mut sequence = 4;
+    for verb in ["eden:say", "eden:shout"] {
+        for to in &bad {
+            let p = [(1, words("to no body at all")), (words::TO, to.clone())];
+            let (k, a) = kind(&send(&r.world, &intent(b0, verb, None, sequence, &p)));
+            assert_eq!(k, 2, "{verb} to {to:?} is refused, not {a}");
+            assert!(a.contains(words::TO_NOT_A_BODY), "{a}");
+            refusals.insert(a.replacen(&format!("2: Uint({sequence})"), "2: _", 1));
+            sequence += 1;
+        }
+    }
+    assert_eq!(refusals.len(), 1, "nothing tells them apart: {refusals:?}");
+    // A word, too, by the same name.
+    let p = [
+        (1, words("to a word")),
+        (words::TO, Value::Text(n("eden:nobody"))),
+    ];
+    let (k, a) = kind(&send(
+        &r.world,
+        &intent(b0, "eden:say", None, sequence, &p),
+    ));
     assert_eq!(k, 2, "a parameter 2 that is no id is refused, not {a}");
     assert!(a.contains(words::TO_NOT_A_BODY), "{a}");
-    let (log, _) = r.end(|_, said| assert_eq!(said.len(), 3, "the refused say wrote nothing"));
+    let (log, _) = r.end(|store, said| {
+        assert_eq!(said.len(), 3, "a refused say wrote nothing");
+        let kept = store.written_by(&[b0].into());
+        assert_eq!(kept.len(), 3, "and left no words behind");
+    });
     let mut named = Vec::new();
     for rec in recover(&log).unwrap().records {
         if sim::recorder::is_input(&rec) {
