@@ -51,6 +51,15 @@ fn made_up() -> [(&'static str, Json); 6] {
         r#""type": "slot", "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest",
         "rank": 1 }"#,
     );
+    // The same with no hand needed: a tag on the ground is moved into its place, as a bicycle is wheeled into a rack.
+    let tuck = r#"{ "who": "anyone", "starts": "act",
+      "takes": { "item": { "type": "thing", "select": { "of": "things", "kind": "test:tag", "in": "here",
+          "anchor": "me", "order": "nearest", "rank": 1 } },
+        "hook": { "type": "slot", "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest",
+          "rank": 1 } } },
+      "needs": [{ "need": "slot_free", "slot": { "arg": "hook" } }],
+      "steps": [{ "step": "walk_to", "point": { "arg": "hook" } }, { "step": "put", "slot": { "arg": "hook" } }],
+      "effects": [{ "change": "reparent", "what": { "arg": "item" }, "into": { "arg": "hook" }, "event": "tucked" }] }"#;
     let front = r#""points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
       "geometry": { "bounds_mm": [1000, 900, 400] }"#;
     let rail = format!(
@@ -63,7 +72,7 @@ fn made_up() -> [(&'static str, Json); 6] {
       "slots": {{ "cups": {{ "admits": "thing", "kinds": ["test:cup"], "most": 1, "at_mm": [300, 800, 0],
           "stand": "front" }},
         "tags": {{ "admits": "thing", "kinds": ["test:tag"], "most": 1, "at_mm": [-300, 800, 0],
-          "stand": "front" }} }}, "forms": {{ "stow": {stow} }} }}"#
+          "stand": "front" }} }}, "forms": {{ "stow": {stow}, "tuck": {tuck} }} }}"#
     );
     [
         (
@@ -1013,35 +1022,60 @@ fn i8799_a_take_out_of_reach_never_tells_how_far_a_hidden_thing_is() {
     assert!(words.contains(&said) && !words.contains("next:"), "{words}");
 }
 
-/// #8799: a put into a tray that is itself in a closed locker, of a tag 5 m off that the caller names: refused before
-/// anybody walks, and neither how far the tray is from the tag nor where one stands at it is told. The same tray in
-/// the open is told.
+/// The answer of `verb` on a tray 3 m north of the nearer board, in a closed locker nobody owns when `shut`, with a loose
+/// tag `off` µm east of the tray's stand point, `named` by the caller or left out.
+fn put_in_tray(shut: bool, verb: &str, off: i64, named: bool) -> Result<(), (String, String)> {
+    let (tray, tag, at) = (id(160), id(153), spot(0, -3_000_000));
+    let mut more = vec![create(tag, TAG, ground(), spot(off, -2_300_000))];
+    if shut {
+        more.push(create(id(150), LOCKER, ground(), at));
+        more.push(inside(tray, TRAY, id(150), 1));
+    } else {
+        more.push(create(tray, TRAY, ground(), at));
+    }
+    let item = BTreeMap::from([(
+        1,
+        Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"item".to_vec()),
+            tag.to_value(),
+        ])]),
+    )]);
+    let mut w = Laid::from(laid_out(false, &[], more), Mem::with(Vec::new()));
+    let got = w.one(1, 800, w1(), verb, tray, if named { item } else { none() });
+    w.run.stop();
+    println!("#8799 {verb}, shut {shut}, {off} µm off, named {named}: {got:?}");
+    got
+}
+
+/// #8799: a put that is out of reach never tells where a place in a closed locker is. One the world chose the thing for
+/// says only which argument; one whose thing the caller names is begun as before and judged from where the Soul stands.
+/// The same tray in the open is told.
 #[test]
 fn i8799_a_put_out_of_reach_never_tells_where_a_hidden_place_is() {
-    let (tray, tag) = (id(160), id(153));
-    let put = |more: Vec<(Id, Change)>| {
-        let mut w = Laid::from(laid_out(false, &[], more), Mem::with(Vec::new()));
-        let item = BTreeMap::from([(
-            1,
-            Value::Array(vec![Value::Array(vec![
-                Value::Bytes(b"item".to_vec()),
-                tag.to_value(),
-            ])]),
-        )]);
-        let got = w.one(1, 800, w1(), "test:stow", tray, item);
-        w.run.stop();
-        println!("#8799 a put into a hidden tray: {got:?}");
-        got.expect_err("out of reach")
+    let far = |shut, named| {
+        let (name, words) =
+            put_in_tray(shut, "test:tuck", 6_000_000, named).expect_err("out of reach");
+        assert_eq!(name, "out-of-reach", "{words}");
+        words
     };
-    let loose = || create(tag, TAG, ground(), spot(5_000_000, -3_000_000));
-    let at = spot(0, -3_000_000);
-    let (name, words) = put(vec![
-        loose(),
-        create(id(150), LOCKER, ground(), at),
-        inside(tray, TRAY, id(150), 1),
-    ]);
-    assert_eq!((name.as_str(), words.as_str()), ("out-of-reach", "item"));
-    let (name, words) = put(vec![loose(), create(tray, TRAY, ground(), at)]);
-    assert_eq!(name, "out-of-reach");
-    assert!(words.contains(" mm to "), "{words}");
+    assert_eq!(far(true, false), "item");
+    let words = far(true, true);
+    assert!(words.contains(" from where the body stands, "), "{words}");
+    let words = far(false, true);
+    assert!(words.contains(" from where it is put, "), "{words}");
+}
+
+/// #8799: an act that needs its thing in the hand (a tray's `stow`, the shape of the pantry's `stock`) is refused the
+/// same, code and words, however near the thing the caller names lies: not in the hand, and to pick it up. So it never
+/// tells how near a hidden tray is either.
+#[test]
+fn i8799_a_thing_named_that_must_be_in_the_hand_is_refused_the_same_near_and_far() {
+    for shut in [true, false] {
+        let all = [500_000, 1_400_000, 1_700_000, 3_000_000, 6_000_000]
+            .map(|off| put_in_tray(shut, "test:stow", off, true).expect_err("not in the hand"));
+        let (name, words) = &all[0];
+        assert_eq!(name, "not_held", "{words}");
+        assert!(words.contains("not in your hand; next: pick_up"), "{words}");
+        assert!(all.iter().all(|a| a == &all[0]), "shut {shut}: {all:?}");
+    }
 }
