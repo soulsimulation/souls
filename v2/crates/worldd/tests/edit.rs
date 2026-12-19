@@ -2604,3 +2604,190 @@ fn i8380_a_rows_edit_writes_these_bytes() {
     );
     w.close();
 }
+
+/// #8380: a cells row (`replica::edit::cells`) in a rows operation is read whether or not the world writes them. One
+/// whose row changed between the check and the commit is refused `edit.stale`, never added to bytes it was not made
+/// on; one applied twice is refused the same way. A set of a whole field that holds an array shaped like a cells row
+/// stays what it is.
+#[test]
+fn i8380_a_cells_row_is_added_once_on_the_bytes_it_was_made_on_or_refused_stale() {
+    use replica::edit::cells;
+    const ROWS: u64 = 90;
+    let mut w = W::new();
+    let (_, cr, _) = w.furnish();
+    let row = i8380_rows(&mut w, cr, ROWS);
+    let arr = |v: Value| match v {
+        Value::Array(a) => a,
+        _ => panic!("a row"),
+    };
+    let field = |live: &Replica| {
+        let t = live.tree();
+        t.node(t.handle(cr).expect("the crate"))
+            .expect("its node")
+            .fields()[&ROWS]
+            .clone()
+    };
+    let made = cells::write(&arr(row(2, 100)), &arr(row(2, 500))).expect("a cells row");
+    let op = |rows: Vec<Value>| {
+        vec![Op::Rows {
+            node: Ref::Node(cr),
+            field: ROWS,
+            rows,
+        }]
+    };
+    // Checked on the row as it is; the row changes before the commit; the sender names the world's version.
+    let v = w.live.version();
+    let mut a = i8380_planned(&mut w, v, op(vec![made.clone()])).expect("checked");
+    w.edit(w.creator(), v, op(vec![row(2, 101)]))
+        .expect("the row changed");
+    a.checked.edit.planned = w.live.version();
+    let before = field(&w.live);
+    let r = w.commit(&a).err().expect("made on other bytes");
+    assert_eq!(r.name, "edit.stale", "{r:?}");
+    assert_eq!(field(&w.live), before, "nothing added");
+    // The same at the check.
+    let v = w.live.version();
+    let r = w
+        .edit(w.creator(), v, op(vec![made.clone()]))
+        .err()
+        .expect("made on other bytes");
+    assert_eq!(r.name, "edit.stale", "{r:?}");
+    // On the bytes it was made on it is added once: the field is as the whole row would leave it.
+    let made = cells::write(&arr(row(2, 101)), &arr(row(2, 500))).expect("a cells row");
+    w.edit(w.creator(), v, op(vec![made.clone()]))
+        .expect("added");
+    let want = Value::Array(
+        (0..4)
+            .map(|k| row(k, if k == 2 { 500 } else { 100 }))
+            .collect(),
+    );
+    assert_eq!(field(&w.live), want);
+    assert_eq!(field(&w.client), want, "the client's copy");
+    let v = w.live.version();
+    let r = w
+        .edit(w.creator(), v, op(vec![made.clone()]))
+        .err()
+        .expect("a second time");
+    assert_eq!(r.name, "edit.stale", "{r:?}");
+    assert_eq!(field(&w.live), want, "never added twice");
+    // A malformed one is refused as rows that go into no field.
+    let Value::Map(mut m) = made.clone() else {
+        panic!("a map")
+    };
+    m.insert(11, Value::Uint(0));
+    let r = w
+        .edit(w.creator(), v, op(vec![Value::Map(m.clone())]))
+        .err()
+        .expect("an unknown key");
+    assert_eq!(r.name, "edit.rows", "{r:?}");
+    // An array with a cells row's values, set as a whole field's row, is that array.
+    m.remove(&11);
+    let shaped = Value::Array(vec![Value::Array(m.into_values().collect())]);
+    w.edit(
+        w.creator(),
+        v,
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: ROWS,
+            to: shaped.clone(),
+        }],
+    )
+    .expect("a whole field");
+    assert_eq!(field(&w.live), shaped);
+    let reread = w.close();
+    assert_eq!(field(&reread), shaped, "kept across a restart");
+}
+
+/// #8380: a land-sized rows edit, a hill on one tile of 65 by 65 heights sent as the whole tile. With the switch off
+/// (`replica::edit::cells::writing`) the part holds the whole tile, as before; a run that turns it on by name
+/// (`SOULS_CELLS_ROWS=write`) holds the changed cells, and the client's copy, the stream's frame and the archive
+/// hold the same field either way.
+#[test]
+fn i8380_a_hill_on_a_tile_is_written_whole_or_as_cells_by_the_switch() {
+    use replica::edit::cells;
+    const ROWS: u64 = 90;
+    let mut w = W::new();
+    let (_, cr, _) = w.furnish();
+    let tile = |k: u64, h: i32| {
+        let mut heights = Vec::with_capacity(65 * 65 * 4);
+        for j in 0..65i32 {
+            for i in 0..65i32 {
+                let d2 = (i - 30).pow(2) + (j - 20).pow(2);
+                let ground = (i * 37 + j * 91) % 400;
+                heights.extend_from_slice(&(ground + h * (400 - d2).max(0) / 400).to_le_bytes());
+            }
+        }
+        Value::Array(vec![
+            Value::Uint(k),
+            Value::Uint(0),
+            Value::Bytes(heights),
+            Value::Bytes(vec![3; 64 * 64]),
+        ])
+    };
+    let v = w.live.version();
+    w.edit(
+        w.creator(),
+        v,
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: ROWS,
+            to: Value::Array((0..4).map(|k| tile(k, 0)).collect()),
+        }],
+    )
+    .expect("four flat tiles");
+    let v = w.live.version();
+    let c = w
+        .edit(
+            w.creator(),
+            v,
+            vec![Op::Rows {
+                node: Ref::Node(cr),
+                field: ROWS,
+                rows: vec![tile(1, 6_000)],
+            }],
+        )
+        .expect("a hill");
+    let rows: Vec<&Value> = c
+        .part
+        .effects
+        .iter()
+        .filter_map(|e| match &e.body {
+            Body::Changes(cs) => Some(cs),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|c| match &c.change {
+            replica::effects::Change::Rows { rows, .. } => Some(rows),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    println!(
+        "i8380 a hill on one tile, cells rows written: {}: part {} bytes",
+        cells::writing(),
+        c.part.stored().len()
+    );
+    assert_eq!(rows.len(), 1);
+    if cells::writing() {
+        assert!(cells::in_place(rows[0]), "the changed cells");
+        assert!(c.part.stored().len() < 3_000, "{}", c.part.stored().len());
+    } else {
+        assert_eq!(*rows[0], tile(1, 6_000), "the whole tile, as before");
+    }
+    let field = |live: &Replica| {
+        let t = live.tree();
+        t.node(t.handle(cr).expect("the crate"))
+            .expect("its node")
+            .fields()[&ROWS]
+            .clone()
+    };
+    let want = Value::Array(
+        (0..4)
+            .map(|k| tile(k, if k == 1 { 6_000 } else { 0 }))
+            .collect(),
+    );
+    assert_eq!(field(&w.live), want);
+    assert_eq!(field(&w.client), want, "the client's copy");
+    let reread = w.close();
+    assert_eq!(field(&reread), want, "kept across a restart");
+}
