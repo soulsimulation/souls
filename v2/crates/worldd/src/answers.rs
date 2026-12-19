@@ -1918,6 +1918,8 @@ struct Clock {
     parts: Vec<Arc<Part>>,
     /// How many of this tick's `parts` [`Clock::places_follow`] has read (#8385).
     places_followed: usize,
+    /// Whether the places of the things carried as the world opened were taken back (#8726, [`Clock::places_follow`]).
+    carried_read: bool,
     bodies: Option<Bodies>,
     /// Move intents taken since the last tick, committed at the next (I4b).
     moving: Vec<(Id, Asked)>,
@@ -4610,6 +4612,18 @@ impl Clock {
                 }
                 checked = Err(reason.into());
             }
+            // #8725: a body may have taken a place of what a crew lifts or takes since its check: refused by that name,
+            // also where the guard above saw it, so the refusal says the way out.
+            let crew: Vec<Id> = members
+                .iter()
+                .flat_map(|m| m.holders.iter().copied())
+                .collect();
+            if let Err(used) = self.still_free(&r.effects, &crew) {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                }
+                checked = Err(used.into());
+            }
             // The walkers' map takes the part as they see it (`town_part`), the replica the whole part.
             let town = checked
                 .as_ref()
@@ -4788,6 +4802,10 @@ impl Clock {
         let Some(b) = self.bodies.as_mut() else {
             return;
         };
+        if !std::mem::replace(&mut self.carried_read, true) {
+            // The world's first tick, its start's own writes in the tree: what a hand or a crew held as it closed.
+            crate::edit_places::withhold_carried(&mut b.slots, self.replica.tree(), b.town.ground);
+        }
         let mut moved = BTreeSet::new();
         for part in self.parts.iter().skip(from) {
             for e in &part.effects {
@@ -4805,7 +4823,8 @@ impl Clock {
                 }
             }
         }
-        if moved.is_empty() {
+        // #8726: a thing that moved while its places could not follow is read again once they can.
+        if moved.is_empty() && b.slots.to_read_again(&b.runner.controller).is_empty() {
             return;
         }
         let tree = self.replica.tree();
@@ -7740,7 +7759,7 @@ impl Clock {
             e.envelope.at = e.envelope.at.max(floor);
             floor = e.envelope.at;
         }
-        if !effects.is_empty() && self.commit_forms(effects.clone()).is_err() {
+        if !effects.is_empty() && self.commit_free(effects.clone()).is_err() {
             let mut groups: Vec<(Option<Id>, Vec<Effect>)> = Vec::new();
             for e in effects {
                 let of = match e.envelope.cause {
@@ -7753,7 +7772,7 @@ impl Clock {
                 }
             }
             for (of, group) in groups {
-                let Err(r) = self.commit_forms(group.clone()) else {
+                let Err(r) = self.commit_free(group.clone()) else {
                     continue;
                 };
                 self.group_refused(of, group, &r, false, now);
@@ -7881,6 +7900,15 @@ impl Clock {
                     kept.push(std::mem::take(&mut m.surfaces));
                 }
                 continue;
+            }
+            // #8725: taken by a body while the maps were prepared: refused, not prepared again.
+            if checked.is_ok()
+                && let Err(r) = self.still_free(&h.first, &[])
+            {
+                if let Ok(Some(m)) = &mut checked {
+                    kept.push(std::mem::take(&mut m.surfaces));
+                }
+                checked = Err(r);
             }
             let stale = match (&checked, &self.bodies) {
                 (Ok(Some(maps)), Some(b)) => b.check_map(maps).err().map(|r| Refusal {
@@ -8027,6 +8055,21 @@ impl Clock {
         }
         self.stop_put(id, now);
         self.end(id, |c| c.refused(actor, sequence, r));
+    }
+
+    /// #8725: whether what `effects` move is still free, asked where they are written ([`sim::slots::Slots::still_free`]):
+    /// a direct sit can commit between a take's check and its write.
+    fn still_free(&self, effects: &[Effect], by: &[Id]) -> R<()> {
+        self.bodies.as_ref().map_or(Ok(()), |b| {
+            b.slots
+                .still_free(&b.runner.controller, self.replica.tree(), effects, by)
+        })
+    }
+
+    /// [`Clock::commit_forms`] for what is still free ([`Clock::still_free`]).
+    fn commit_free(&mut self, effects: Vec<Effect>) -> R<()> {
+        self.still_free(&effects, &[])?;
+        self.commit_forms(effects)
     }
 
     /// `effects` numbered from the replica's next sequence and applied as one part, each handed to the forms as
@@ -11310,6 +11353,7 @@ pub fn start<S: Storage + 'static>(
         effects: Vec::new(),
         parts: Vec::new(),
         places_followed: 0,
+        carried_read: false,
         bodies: None,
         moving: Vec::new(),
         walks: BTreeMap::new(),

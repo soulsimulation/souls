@@ -666,6 +666,7 @@ fn i5275_a_thing_in_another_bodys_hand_is_refused_held_by_another_naming_the_hol
             controller: &w.c,
             node: mug,
             reserved: &[],
+            used: &[],
             now: 2_000_000,
             stocks: &stocks,
             timed: &Default::default(),

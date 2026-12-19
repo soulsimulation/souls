@@ -6792,6 +6792,12 @@ impl Engine {
                 format!("{} ({})", show(board), plain(node.kind().as_str())),
             )
         })?;
+        // #8725: never from under a body that uses a place of it, or of a thing that rests on it.
+        let by: Vec<Id> = [front, back]
+            .into_iter()
+            .chain(sides.iter().map(|s| s.0))
+            .collect();
+        slots.not_in_use(c, tree, board, &by)?;
         let pose = |e| refusal("carry-pose", format!("{e:?}"));
         load = for_ends(load, c, front, back)?;
         // Its middle, wherever its origin is (a laid-flat upright's is at its end).
@@ -10688,6 +10694,88 @@ mod joint_tests {
             carry.staged.is_none() && carry.track.is_empty(),
             "no step taken"
         );
+    }
+
+    /// #8725: a crew's lift of a thing a body uses a place of is refused by the same rule as one body's take, naming the
+    /// user and the way out: another's is asked to leave, a carrier's own is told to leave it. Once the user has left,
+    /// the lift is judged on. A thing that is no load is said so first.
+    #[test]
+    fn i8725_a_crew_never_lifts_a_thing_in_use() {
+        let (town, ground) = crate::testbodies::town().expect("the test world");
+        let at = |x: i64| Vec3::new(x, 0, 30_000_000);
+        let thing = town
+            .tree
+            .handle(ground)
+            .and_then(|h| town.tree.children(h)?.first().copied())
+            .and_then(|h| town.tree.node(h))
+            .expect("a thing on the ground")
+            .id();
+        const CHAIR: &str = include_str!("../../replica/fixtures/seats/chair.diag");
+        let chair = replica::effects::fixture_bytes(CHAIR).unwrap();
+        let chair = replica::encode::decode(&chair).unwrap().value;
+        let mut slots = Slots::new();
+        slots
+            .add(sim::slots::PlaceAt {
+                thing,
+                place: replica::moves::Place::from_value(&chair).expect("reads"),
+                point: Vec3::new(-36_000_000, 450_000, 30_000_000),
+                facing: replica::pose::Quat::IDENTITY,
+                floor: ground,
+                more: Vec::new(),
+                turns: Vec::new(),
+            })
+            .expect("a place");
+        let body = crate::testbodies::body();
+        let frame = replica::pose::Frame {
+            node: ground,
+            slot: None,
+        };
+        let placed = town.surfaces[&ground]
+            .place(body, frame, at(-36_000_000), replica::pose::Quat::IDENTITY)
+            .expect("placed");
+        let leg = |n: &str| replica::bodies::Resource {
+            name: replica::encode::Name::new(n).expect("a fixed name"),
+            class: replica::bodies::Class::Locomotion,
+            slot: None,
+        };
+        let family = replica::bodies::Family {
+            name: replica::encode::Name::new("souls:humanoid").expect("a fixed name"),
+            resources: vec![leg("souls:leg-left"), leg("souls:leg-right")],
+        };
+        let mut c = Controller::new();
+        c.add(family, placed).expect("added");
+        let sit = sim::controller::Stance::Sit;
+        slots
+            .restore(&mut c, body, (thing, None), None, None, sit, 0)
+            .expect("seated");
+
+        let mut mint = Minter::new(Scope([6; 16]));
+        let (front, back) = (mint.mint().unwrap(), mint.mint().unwrap());
+        let mut e = engine();
+        let lift = |e: &Engine, c: &Controller, slots: &Slots, front: Id| {
+            let ends = ((front, at(-37_000_000)), (back, at(-35_000_000)));
+            e.lift_check(c, &town.tree, slots, ground, ends, &[], 2, thing)
+                .map_or_else(|why| why, |_| refusal("lifted", String::new()))
+        };
+        let why = lift(&e, &c, &slots, front);
+        assert_eq!(why.name, "lift-not-a-load", "{}", why.detail);
+        let kind = town
+            .tree
+            .handle(thing)
+            .and_then(|h| town.tree.node(h))
+            .map(|n| plain(n.kind().as_str()).to_owned())
+            .expect("its kind");
+        e.loads.insert(kind, Load::board());
+        let why = lift(&e, &c, &slots, body);
+        assert_eq!(why.name, sim::slots::THING_IN_USE, "{}", why.detail);
+        assert!(why.detail.contains("next: leave it"), "{}", why.detail);
+        let why = lift(&e, &c, &slots, front);
+        assert_eq!(why.name, sim::slots::THING_IN_USE, "{}", why.detail);
+        assert!(why.detail.contains(&show(body)), "{}", why.detail);
+        assert!(why.detail.contains("next: ask"), "{}", why.detail);
+        slots.release_body(body);
+        let why = lift(&e, &c, &slots, front);
+        assert_ne!(why.name, sim::slots::THING_IN_USE, "free");
     }
 
     /// An engine with no kinds.

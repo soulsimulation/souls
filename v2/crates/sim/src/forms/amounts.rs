@@ -481,6 +481,9 @@ pub(crate) struct Cx<'a> {
     pub node: Id,
     /// The things other runs reserve: none is removed, nor anything holding one.
     pub reserved: &'a [Id],
+    /// #8725: each thing a body uses a place of (sits, lies or is joined at, is on its way into, climbs down), with that
+    /// body ([`crate::slots::Slots::in_use`]): none is taken or put, nor anything it rests on.
+    pub used: &'a [(Id, Id)],
     /// The effect's instant, world time (C24: a timed field settles to it, a timer counts from it).
     pub now: Micros,
     /// The world's stocked containers (#4837): a make of a stock's kind at one carries its pile's top row.
@@ -1050,12 +1053,8 @@ impl Cx<'_> {
             }
             Bound::Remove { what } => {
                 let thing = self.of(*what);
-                if let Some(t) = self.reserved.iter().find(|t| self.view.within(**t, thing)) {
-                    return refuse(
-                        "thing-reserved",
-                        format!("{} is held by another run", show(*t)),
-                    );
-                }
+                // #8725: nor one a body uses a place of, wherever it is held (a thing parked in this one's slot).
+                self.not_in_use(thing)?;
                 // The node the form is done at may remove itself (#6520: a loaf portioned where it lies), never with a
                 // body on or in it: its subtree goes with it.
                 if thing == self.node
@@ -1065,7 +1064,7 @@ impl Cx<'_> {
                         .find(|b| *b != thing && self.view.within(*b, thing))
                 {
                     return refuse(
-                        "thing-in-use",
+                        crate::slots::THING_IN_USE,
                         format!("{} is on or in {}", show(b), show(thing)),
                     );
                 }
@@ -1278,14 +1277,20 @@ impl Cx<'_> {
         }
     }
 
-    /// BUILDSAFE for a take or a put (C24): a thing another run reserves, or one holding such a thing (a seat a body
+    /// BUILDSAFE for a take, a put or a removal (C24): a thing another run reserves, or one holding such a thing (a seat a body
     /// uses, a bed it lies in), is refused `thing-reserved`, never moved from under it.
+    ///
+    /// #8725: so is one a body uses a place of, or one such a thing rests on (a seat, a bed, a join point, the same for
+    /// every thing that offers places): refused `thing-in-use`, naming the body and the way out, and nothing moves.
     fn not_in_use(&self, thing: Id) -> R<()> {
-        match self.reserved.iter().find(|t| self.view.within(**t, thing)) {
-            Some(t) => refuse(
+        if let Some(t) = self.reserved.iter().find(|t| self.view.within(**t, thing)) {
+            return refuse(
                 "thing-reserved",
                 format!("{} is held by another run", show(*t)),
-            ),
+            );
+        }
+        match self.used.iter().find(|(t, _)| self.view.within(*t, thing)) {
+            Some((t, user)) => Err(crate::slots::thing_in_use(Some(self.body), *t, *user)),
             None => Ok(()),
         }
     }
