@@ -582,9 +582,15 @@ fn a_walk_to_a_body_a_point_or_a_thing_nobody_moved_ends_as_before() {
     let end = last_end(&r.dir, &r.im.tree, r.other);
     let off = flat(end.at, stood.at);
     println!("to a body: {end:?}; {off} um from it");
-    assert!(end.how.starts_with("done") && off < NEAR, "to a body: {end:?}");
+    assert!(
+        end.how.starts_with("done") && off < NEAR,
+        "to a body: {end:?}"
+    );
     let told = end.told.expect("a distance is told") as i64;
-    assert!((told * 1_000 - off).abs() < 100_000, "told {told} mm, stood {off} um away");
+    assert!(
+        (told * 1_000 - off).abs() < 100_000,
+        "told {told} mm, stood {off} um away"
+    );
 }
 
 /// A restart in the middle of a walk to a carried thing: the world served again from its log, a walk to the thing

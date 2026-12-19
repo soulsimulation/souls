@@ -7054,19 +7054,9 @@ impl Clock {
             Some(e) => {
                 let mut joint = e.joint(self.replica.tree(), &b.town.versions);
                 // #8513: beside the world, so a walk to a thing ends where the thing is now.
-                let world = crate::bodies::World {
-                    tree: self.replica.tree(),
-                    closed: &self.closed,
-                };
-                b.step_jointly_in(&world, now, &mut joint)
+                b.step_jointly_in(self.replica.tree(), now, &mut joint)
             }
-            None => {
-                let world = crate::bodies::World {
-                    tree: self.replica.tree(),
-                    closed: &self.closed,
-                };
-                b.step_jointly_in(&world, now, &mut sim::controller::Alone)
-            }
+            None => b.step_jointly_in(self.replica.tree(), now, &mut sim::controller::Alone),
         };
         self.follow_walks.ended(&ended);
         let orders = std::mem::take(&mut b.orders.log);
@@ -9068,13 +9058,7 @@ impl Clock {
             b.runner.places_of(of);
         }
         // #8513: beside the world, so a walk to a thing is sent to where the thing is now.
-        let started = b.start_committed_in(
-            &crate::bodies::World {
-                tree: self.replica.tree(),
-                closed: &self.closed,
-            },
-            asks,
-        );
+        let started = b.start_committed_in(self.replica.tree(), asks);
         let mut walked = Vec::new();
         for (&body, &(_, id)) in &b.runner.asks {
             if started.iter().any(|(i, r)| *i == id && r.is_ok()) {

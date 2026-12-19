@@ -21,8 +21,8 @@ fn humanoid() -> Family {
 /// The closed container's entry: only the world's creator sees in.
 const BOX: &str = r#"{"closed": {"audience": {"rule": "creator"}, "fields": []}}"#;
 
-/// N2's test world with, after its own things: a table that is on the walking map too when `mapped`, a cup on the
-/// open ground, a box of a closed kind with a cup in it, and two points where bodies stand, one with a cup as its
+/// N2's test world with, after its own things: a table that is on the walking map too when `mapped`, a small thing on the
+/// open ground, a box of a closed kind with a small thing in it, and two points where bodies stand, one with a small thing as its
 /// child (in its hand).
 fn facts(mapped_only: bool) -> String {
     let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
@@ -53,17 +53,17 @@ fn facts(mapped_only: bool) -> String {
     };
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
-            ("kinds", Json::Arr(a)) => a.extend(["table", "cup", "box", "mark"].map(kind)),
+            ("kinds", Json::Arr(a)) => a.extend(["table", "small", "box", "mark"].map(kind)),
             ("things", Json::Arr(a)) => {
                 a.push(thing("table", "table", None, (4_000, 18_000)));
                 if !mapped_only {
-                    a.push(thing("made", "cup", None, (16_000, 31_000)));
+                    a.push(thing("made", "small", None, (16_000, 31_000)));
                     a.push(thing("box", "box", None, (-8_000, 31_000)));
-                    a.push(thing("inside", "cup", Some("box"), (0, 0)));
+                    a.push(thing("inside", "small", Some("box"), (0, 0)));
                     a.push(thing("walker", "mark", None, (0, 26_000)));
                     a.push(thing("holder", "mark", None, (10_000, 20_000)));
-                    a.push(thing("held", "cup", Some("holder"), (0, 0)));
-                    a.push(thing("mine", "cup", Some("walker"), (0, 0)));
+                    a.push(thing("held", "small", Some("holder"), (0, 0)));
+                    a.push(thing("mine", "small", Some("walker"), (0, 0)));
                 }
             }
             _ => {}
@@ -80,7 +80,9 @@ fn bench() -> (Bodies, import_eden::Import, crate::closed::Closed) {
     let v = Value::Map(BTreeMap::from([
         (
             1,
-            Value::Bytes(replica::ids::Hash::of(replica::ids::Purpose::Fixture, b"souls/8513/1").to_bytes()),
+            Value::Bytes(
+                replica::ids::Hash::of(replica::ids::Purpose::Fixture, b"souls/8513/1").to_bytes(),
+            ),
         ),
         (2, Value::Bytes(replica::effects::schema_hash().to_bytes())),
         (3, Value::Bytes(root.scope().0.to_vec())),
@@ -91,7 +93,12 @@ fn bench() -> (Bodies, import_eden::Import, crate::closed::Closed) {
     ]));
     let header = replica::effects::Header::read(&replica::encode::encode(&v).unwrap()).unwrap();
     let next = im.tree.to_state().next;
-    let town = Town::new(im.tree, ground, sim::links::Doors::new(header, im.rules, next)).expect("the map");
+    let town = Town::new(
+        im.tree,
+        ground,
+        sim::links::Doors::new(header, im.rules, next),
+    )
+    .expect("the map");
     let live = import_eden::load(&facts(false)).expect("the world");
     assert_eq!(live.nodes["ground"], ground, "one ground in both");
     assert_eq!(live.nodes["table"], im.nodes["table"], "one table in both");
@@ -129,7 +136,11 @@ fn level(a: Vec3, b: Vec3) -> i64 {
 #[test]
 fn a_thing_made_after_the_map_was_built_is_walked_to_where_the_world_has_it() {
     let (mut b, live, closed) = bench();
-    let (walker, made, ground) = (live.nodes["walker"], live.nodes["made"], live.nodes["ground"]);
+    let (walker, made, ground) = (
+        live.nodes["walker"],
+        live.nodes["made"],
+        live.nodes["ground"],
+    );
     let world = World {
         tree: &live.tree,
         closed: &closed,
@@ -147,7 +158,10 @@ fn a_thing_made_after_the_map_was_built_is_walked_to_where_the_world_has_it() {
     assert!(b.seen(Some(&world), walker, &ask).has);
     assert_eq!(b.thing_spot(Some(&world), made), Some((ground, to.point())));
     let far = level(Vec3::new(0, 0, 26 * M), at) / 1000;
-    assert_eq!(b.gap_of(Some(&world), made, walker), u64::try_from(far).ok());
+    assert_eq!(
+        b.gap_of(Some(&world), made, walker),
+        u64::try_from(far).ok()
+    );
 }
 
 /// A thing in a closed container is, for a walk, a node that is not there: the same name and words as an id the
@@ -155,7 +169,11 @@ fn a_thing_made_after_the_map_was_built_is_walked_to_where_the_world_has_it() {
 #[test]
 fn a_thing_in_a_closed_container_is_never_placed_told_or_named_by_a_walk() {
     let (mut b, live, closed) = bench();
-    let (walker, inside, boxed) = (live.nodes["walker"], live.nodes["inside"], live.nodes["box"]);
+    let (walker, inside, boxed) = (
+        live.nodes["walker"],
+        live.nodes["inside"],
+        live.nodes["box"],
+    );
     let world = World {
         tree: &live.tree,
         closed: &closed,
@@ -187,9 +205,17 @@ fn a_thing_in_a_closed_container_is_never_placed_told_or_named_by_a_walk() {
             gait: None,
         }],
     };
-    assert_eq!(b.bind(Some(&world), &asked).map(|(rank, _)| rank).ok(), Some(1));
-    let to = b.goal(Some(&world), walker, boxed, None).expect("the container is walked to");
-    assert!(level(to.point(), Vec3::new(-8 * M, 0, 31 * M)) < 1_000, "{to:?}");
+    assert_eq!(
+        b.bind(Some(&world), &asked).map(|(rank, _)| rank).ok(),
+        Some(1)
+    );
+    let to = b
+        .goal(Some(&world), walker, boxed, None)
+        .expect("the container is walked to");
+    assert!(
+        level(to.point(), Vec3::new(-8 * M, 0, 31 * M)) < 1_000,
+        "{to:?}"
+    );
 }
 
 /// A thing in a hand is walked to as the body that holds it is, and is as far as that body; in the walker's own
@@ -203,8 +229,13 @@ fn a_thing_in_a_hand_is_walked_to_as_its_holder_is() {
         tree: &live.tree,
         closed: &closed,
     };
-    let to_holder = b.goal(Some(&world), walker, holder, None).expect("to a body");
-    assert_eq!(b.goal(Some(&world), walker, held, None).ok(), Some(to_holder));
+    let to_holder = b
+        .goal(Some(&world), walker, holder, None)
+        .expect("to a body");
+    assert_eq!(
+        b.goal(Some(&world), walker, held, None).ok(),
+        Some(to_holder)
+    );
     assert_eq!(b.thing_spot(Some(&world), held), b.pose(holder));
     assert_eq!(
         b.gap_of(Some(&world), held, walker),
@@ -230,8 +261,19 @@ fn a_walk_to_a_body_a_thing_at_rest_or_a_place_is_sent_where_it_was_before() {
         let before = b.goal(None, walker, to, None);
         assert!(before.is_ok(), "{before:?}");
         assert_eq!(b.goal(Some(&world), walker, to, None).ok(), before.ok());
-        assert_eq!(b.gap_of(Some(&world), to, walker), b.gap_of(None, to, walker));
+        assert_eq!(
+            b.gap_of(Some(&world), to, walker),
+            b.gap_of(None, to, walker)
+        );
     }
-    assert_eq!(b.thing_spot(Some(&world), n("holder")), None, "a body is not re-aimed");
-    assert_eq!(b.thing_spot(Some(&world), n("square")), None, "a place is not re-aimed");
+    assert_eq!(
+        b.thing_spot(Some(&world), n("holder")),
+        None,
+        "a body is not re-aimed"
+    );
+    assert_eq!(
+        b.thing_spot(Some(&world), n("square")),
+        None,
+        "a place is not re-aimed"
+    );
 }

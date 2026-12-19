@@ -335,6 +335,9 @@ pub struct Bodies {
     /// #8513: each walk sent to a thing's own place, as the world had it when the walk was last sent: the node it was
     /// in and its point there. Read again when the walk ends; kept until then, however it ends.
     aimed: BTreeMap<Id, (Id, Vec3)>,
+    /// #8513: the closed kinds of the world's entries ([`crate::closed::Closed`]), set where the world is served: a
+    /// thing in a closed container is out of a walk's sight. None close until it is set.
+    pub closed: Arc<crate::closed::Closed>,
     /// #8513: each walk ended away from a thing whose place changed at every end of it ([`WALK_AGAIN`] sends), and
     /// how far from the thing the body stood then, mm (none in another frame), until its answer is written.
     pub thing_moved: BTreeMap<Id, Option<u64>>,
@@ -708,6 +711,7 @@ impl Bodies {
             held_off_by: BTreeMap::new(),
             walked_again: BTreeMap::new(),
             aimed: BTreeMap::new(),
+            closed: Arc::default(),
             thing_moved: BTreeMap::new(),
             took: BTreeMap::new(),
             walked_to: BTreeMap::new(),
@@ -2311,7 +2315,9 @@ impl Bodies {
         let t = ask.target();
         Seen {
             has: t.is_some_and(|t| match world {
-                Some(w) => !w.hides(t) && (self.slots.place(t).is_some() || w.tree.handle(t).is_some()),
+                Some(w) => {
+                    !w.hides(t) && (self.slots.place(t).is_some() || w.tree.handle(t).is_some())
+                }
                 None => self.slots.place(t).is_some() || self.town.tree.handle(t).is_some(),
             }),
             seated: Some(self.slots.held_by(body).is_some()),
@@ -2668,12 +2674,13 @@ impl Bodies {
     }
 
     /// [`Bodies::start_committed`] beside the world (#8513): a walk that names a thing is sent to where `world` has it.
-    pub fn start_committed_in(
-        &mut self,
-        world: &World<'_>,
-        asks: Vec<(Id, Asked)>,
-    ) -> Vec<(Id, R<()>)> {
-        self.start_with(Some(world), asks, true)
+    pub fn start_committed_in(&mut self, world: &Tree, asks: Vec<(Id, Asked)>) -> Vec<(Id, R<()>)> {
+        let closed = Arc::clone(&self.closed);
+        let world = World {
+            tree: world,
+            closed: &closed,
+        };
+        self.start_with(Some(&world), asks, true)
     }
 
     fn start_with(
@@ -3003,11 +3010,16 @@ impl Bodies {
     /// thing as the walk ends, is sent on to its new place when it moved meanwhile, and tells the distance to there.
     pub fn step_jointly_in(
         &mut self,
-        world: &World<'_>,
+        world: &Tree,
         now: Micros,
         joint: &mut dyn sim::controller::Joint,
     ) -> Vec<(Id, Result<(), String>)> {
-        self.step_with(Some(world), now, joint)
+        let closed = Arc::clone(&self.closed);
+        let world = World {
+            tree: world,
+            closed: &closed,
+        };
+        self.step_with(Some(&world), now, joint)
     }
 
     fn step_with(
@@ -4406,9 +4418,9 @@ fn seat_move(at: Micros, body: Id, r: &replica::moves::MoveRecord) -> Effect {
 /// #8513: the world beside the walking map, for a walk that names a thing: the tree every take, set-down, move and
 /// create is written in, and the kinds whose contents stay out of sight. Where a thing is, how far it is and which way
 /// a body turns to it are read here; what can be stood on and walked through is read from the walking map alone.
-pub struct World<'a> {
-    pub tree: &'a Tree,
-    pub closed: &'a crate::closed::Closed,
+struct World<'a> {
+    tree: &'a Tree,
+    closed: &'a crate::closed::Closed,
 }
 
 impl World<'_> {
