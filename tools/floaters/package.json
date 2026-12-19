@@ -7,6 +7,7 @@
     "assets": "node build-assets.mjs",
     "policy": "node policy-table.mjs",
     "preview": "node preview.mjs",
+    "check": "node --test floaters.test.mjs",
     "typecheck": "tsc -p tsconfig.check.json",
     "test": "cd ../../mars/viewer && node --test engine/test/floaters.test.ts"
   },

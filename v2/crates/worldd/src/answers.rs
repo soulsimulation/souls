@@ -11770,9 +11770,10 @@ pub fn start<S: Storage + 'static>(
                     continue;
                 }
                 // One complete due tick, then one FIFO event: neither catch-up nor a busy queue starves the other.
-                // #8614: how far the clock has got, for the acts this tick takes.
-                c.newest_due = ticker.newest_due(&mut *pace).ok();
-                if let Err(e) = ticker.run_one_due(&mut *pace, &beat, &mut |n, s| {
+                if let Err(e) = ticker.run_one_due(&mut *pace, &beat, &mut |n, s, newest| {
+                    // #8614: how far the clock has got, for the acts this tick takes, by the reading that found the
+                    // tick due (#8777).
+                    c.newest_due = Some(newest);
                     c.tick(n, s);
                     thread_ticked.fetch_max(handed_after(s), std::sync::atomic::Ordering::Release);
                 }) {
@@ -14071,6 +14072,87 @@ mod tests {
         run_until(&world, &clock, HAND0 + BEHIND + DEADLINE);
         assert_eq!(reason(&answer(&rx)), TIMED_OUT);
         world.stop();
+    }
+
+    /// A hand clock that jumps by itself after a number of reads, so a test says between which two of them it moves.
+    struct Jumps {
+        clock: Arc<Mutex<Micros>>,
+        /// The reads left before the jump, and where it goes.
+        jump: Arc<Mutex<Option<(u32, Micros)>>>,
+    }
+
+    impl Pace for Jumps {
+        fn now(&mut self) -> Micros {
+            let mut jump = self.jump.lock().unwrap();
+            match jump.as_mut() {
+                Some((0, to)) => {
+                    *self.clock.lock().unwrap() = *to;
+                    *jump = None;
+                }
+                Some((left, _)) => *left -= 1,
+                None => {}
+            }
+            *self.clock.lock().unwrap()
+        }
+
+        fn sleep_until(&mut self, _: Micros) {}
+    }
+
+    /// #8777: #8614's promise holds wherever in its loop the clock thread stands as the clock moves on. The thread is
+    /// held with the act in hand, and the clock jumps 2 s after the thread's next 0, 1 or 2 reads of it. The loop once
+    /// read how far the clock had got and then, again, which ticks were due: a jump between the two ended the act at
+    /// once. Both are one reading now.
+    #[test]
+    fn an_act_in_hand_as_the_clock_jumps_is_open_after_the_catch_up_whichever_read_sees_the_jump() {
+        const BEHIND: Micros = 2_000_000;
+        let mut open = Vec::new();
+        for reads in 0..3 {
+            let clock = Arc::new(Mutex::new(HAND0));
+            let jump = Arc::new(Mutex::new(None));
+            let w = toggles::World::build(1, 4, 0);
+            let pairs = w.pairs.clone();
+            let mut cfg = Config::new(LINEAGE, 1);
+            cfg.tick = Duration::from_millis(10);
+            cfg.checkers = 0;
+            cfg.deadline = 100_000;
+            cfg.clock = Some(Box::new(Jumps {
+                clock: Arc::clone(&clock),
+                jump: Arc::clone(&jump),
+            }));
+            let world = start(w.replica, toggles::rules(), Held::new(Vec::new()), cfg).unwrap();
+            run_until(&world, &clock, HAND0);
+            let rx = send(
+                &world,
+                &toggle(pairs[3].0, pairs[3].1, 1, HAND0 + 60_000_000),
+            );
+            let (held, is_held) = channel();
+            let (release, until) = channel();
+            world
+                .events
+                .send(Event::Hold {
+                    held,
+                    release: until,
+                })
+                .unwrap();
+            // Held behind the act: the thread has taken it, and reads the clock next at the top of its loop.
+            is_held.recv().expect("the clock thread held");
+            *jump.lock().unwrap() = Some((reads, HAND0 + BEHIND));
+            release.send(()).unwrap();
+            while jump.lock().unwrap().is_some() {
+                thread::yield_now();
+            }
+            run_until(&world, &clock, HAND0 + BEHIND);
+            let is_open = still_open(&rx);
+            println!(
+                "#8777: the clock jumped after {reads} reads: open after the catch-up: {is_open}"
+            );
+            open.push(is_open);
+            world.stop();
+        }
+        assert_eq!(
+            open, [true; 3],
+            "open after the catch-up, by the reads before the jump"
+        );
     }
 
     /// The creators whose worlds' edit checkers hold each job before checking it (#6285): an edit whose check cannot
