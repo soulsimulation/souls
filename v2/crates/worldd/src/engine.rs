@@ -10707,3 +10707,68 @@ mod joint_tests {
         assert!(!e.waits_for_break_off(a), "a refused landing: no wait");
     }
 }
+
+#[cfg(test)]
+mod seated_floor_tests {
+    use super::*;
+
+    /// A building of two floors 3 m apart; upstairs a stand with one slot 0.9 m up, and a part seated in it.
+    const FACTS: &str = r#"{
+      "format": "souls/import-eden/1",
+      "kinds": [{"ref": "core-hall@1", "hash": "aa", "name": "core:hall", "form": "point"},
+                {"ref": "core-stand@1", "hash": "ab", "name": "core:stand", "form": "point"},
+                {"ref": "core-part@1", "hash": "ac", "name": "core:part", "form": "point"}],
+      "things": [
+        {"id": "e_hall", "def": "core-hall@1", "ref": "core-hall@1", "parent": null, "pose": [0, 0, 0, 0],
+         "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-hall",
+         "floors": [{"level": 0, "y": 0, "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]},
+                    {"level": 1, "y": 3000, "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]}],
+         "rooms": [{"id": "low", "name": "Low", "floor": 0, "pose": [0, 0, 0, 0], "height": 2400,
+                    "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]},
+                   {"id": "high", "name": "High", "floor": 1, "pose": [0, 3000, 0, 0], "height": 2400,
+                    "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]}]},
+        {"id": "e_stand", "def": "core-stand@1", "ref": "core-stand@1", "parent": "e_hall",
+         "pose": [3000, 0, 3000, 0], "world": [3000, 3000, 3000, 0], "scale_ppm": 1000000,
+         "slot": {"room": "high"}, "name": "stand", "slots": [{"n": 1, "at": [0, 900, 0], "yaw": 0}]},
+        {"id": "e_part", "def": "core-part@1", "ref": "core-part@1", "parent": "e_stand",
+         "pose": [0, 900, 0, 0], "world": [3000, 3900, 3000, 0], "scale_ppm": 1000000,
+         "slot": {"n": 1}, "name": "part"}
+      ],
+      "doors": [],
+      "places": [],
+      "bake": {"things": 3},
+      "byRef": {"core-hall@1": 1, "core-stand@1": 1, "core-part@1": 1}
+    }"#;
+
+    /// #8766: a part seated on an upper floor is as high as it is over that floor (0.85 to 0.95 m), where a carried
+    /// load meets it, and is read from another height of its building with the floor's own boxes. Measured from the
+    /// building's origin, as it was (no level given), it stood 3.85 m up and no load upstairs met it.
+    #[test]
+    fn a_part_seated_upstairs_is_as_high_as_it_is_over_its_own_floor() {
+        const UP: i64 = 3_000_000;
+        let im = import_eden::load(FACTS).unwrap();
+        let (tree, upper) = (&im.tree, im.nodes["e_hall/floor-1"]);
+        let kind = tree
+            .node(tree.handle(im.nodes["e_part"]).unwrap())
+            .unwrap()
+            .kind();
+        let load = Load {
+            half: Vec3::new(1_000_000, 50_000, 50_000),
+            ..Load::board()
+        };
+        let loads = BTreeMap::from([(plain(kind.as_str()).to_owned(), load)]);
+        let before = seated(tree, &loads, upper, None).unwrap();
+        assert_eq!(before.fixed.heights, vec![[UP + 850_000, UP + 950_000]]);
+        let (fixed, now) = fixed_seated(tree, &loads, upper).unwrap();
+        assert_eq!(fixed.level(), Some(UP));
+        assert_eq!(now.fixed.heights, vec![[850_000, 950_000]]);
+        assert_eq!(now.parts[0].2, [UP + 850_000, UP + 950_000]);
+        assert!(fixed.heights.contains(&[850_000, 950_000]));
+        assert!(
+            fixed
+                .seen_from(0)
+                .heights
+                .contains(&[UP + 850_000, UP + 950_000])
+        );
+    }
+}
