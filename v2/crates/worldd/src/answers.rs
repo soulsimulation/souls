@@ -14289,10 +14289,8 @@ mod tests {
         while frame.is_none() {
             ticks += 1;
             assert!(ticks < 100, "the edit is answered");
-            if matches!(kept, Kept::Ticks(_)) {
-                thread::sleep(wait);
-                wait = (wait * 2).min(Duration::from_millis(500));
-            }
+            thread::sleep(wait);
+            wait = (wait * 2).min(Duration::from_millis(500));
             at += 1;
             run_until(&world, &clock, at * tick);
             frame = rx.try_recv().ok();
@@ -14351,7 +14349,7 @@ mod tests {
 
     /// A creator no other test's world has ([`HELD`] is keyed by it).
     fn late_check_creator(n: u64) -> Id {
-        Id::new(Scope([0xc7; 16]), 8670_000 + n).unwrap()
+        Id::new(Scope([0xc7; 16]), 8_670_000 + n).unwrap()
     }
 
     /// #8670's control: a free-running world whose edit check is back before the next tick commits the edit at that
