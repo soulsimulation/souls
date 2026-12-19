@@ -120,6 +120,8 @@ function rectWalls(p: Plan, floor: number, rooms: { id: string; rect: Rect }[]):
 }
 
 const len2 = (a: Vec2, b: Vec2) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+/** How far `q` is from the segment a-b. */
+const fromSegment = (q: Vec2, a: Vec2, b: Vec2) => { const ex = b[0] - a[0], ez = b[1] - a[1], t = Math.max(0, Math.min(1, ((q[0] - a[0]) * ex + (q[1] - a[1]) * ez) / (ex * ex + ez * ez || 1))); return len2(q, [a[0] + ex * t, a[1] + ez * t]); };
 const lerp2 = (a: Vec2, b: Vec2, s: number): Vec2 => { const L = len2(a, b) || 1; return [a[0] + ((b[0] - a[0]) * s) / L, a[1] + ((b[1] - a[1]) * s) / L]; };
 
 export function realize(p: Plan): Layout {
@@ -270,6 +272,14 @@ export function realize(p: Plan): Layout {
     const off = disc.map((a, i) => { const b = disc[(i + 1) % disc.length]; return Math.abs(angDiff(Math.atan2((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), arrive)); });
     const open = new Set(off.flatMap((d, i) => (d < 0.45 ? [i] : [])));
     if (!open.size) off.map((d, i) => [d, i]).sort((x, y) => x[0] - y[0]).slice(0, 2).forEach(([, i]) => open.add(i));
+    // With a gap between the flights (make.args.stairGap) a body leaves one and enters the next at two places: open every
+    // edge either way passes within a body's room of, and no other.
+    if (s.gap) {
+      const next = p.spirals.find((x) => x.from === s.to && x.to < p.floors), inn = s.r - s.width / 2 - 0.35;
+      const ways = [arrive, ...(next ? [next.a0] : [])].flatMap((a) => Array.from({ length: 21 }, (_, k) => at(a, inn + ((s.r - inn) * k) / 20)));
+      open.clear();
+      disc.forEach((a, i) => { const b = disc[(i + 1) % disc.length]; if (ways.some((q) => fromSegment(q, a, b) < TURN_CLEAR)) open.add(i); });
+    }
     disc.forEach((a, i) => { if (!open.has(i)) L.rails.push({ a, b: disc[(i + 1) % disc.length], y0: y1, y1: y1 + 1.0 }); });
   }
 

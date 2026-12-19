@@ -280,6 +280,25 @@ test('spiral stairs: every block is one riser, no more than a step over the last
   }
 });
 
+test('spiral stairs with a gap: a body meets nothing but its own flight, all the way over, and the revisions without it keep their shape (#8772)', () => {
+  let flights = 0, met = 0;
+  for (const [args, w, floors, floorHeight] of [
+    // Eden's towers and lighthouse
+    ...[[5, 2, 3], [5, 3, 3], [5, 4, 2.8], [5, 4, 3], [5, 5, 2.6], [5, 5, 3], [7, 4, 3]].map((x) => [{ round: false }, ...x] as const), [{ round: true, lantern: true }, 6, 5, 2.6] as const,
+  ] as [Record<string, unknown>, number, number, number][]) {
+    const p = { style: 'tower', w, d: w, floors, floorHeight };
+    const over = (b: Baked, l: NonNullable<Baked['links']>[number]) => b.colliders.filter((o) => o.tag !== `stairs:${l.id}` && feet(l).some(([x, y, z]) => o.y1 > y + STEP && o.y0 < y + TALL && from(o, x, z) < BODY + CLEAR - 1e-3));
+    const b = buildingPhysics(p, { ...args, stairGap: 0.65 }), old = buildingPhysics(p, args);
+    for (const l of b.links!) { flights++;
+      assert.deepEqual(over(b, l).map((o) => o.tag), [], `${w} m, ${floors} floors of ${floorHeight} m, ${l.id}`); }
+    met += old.links!.filter((l) => over(old, l).some((o) => o.tag!.startsWith('stairs:'))).length;
+    assert.deepEqual(b.links!.map((l) => l.path[0]), old.links!.map((l) => l.path[0]), 'every flight starts where it did');
+    assert.deepEqual(b.colliders.filter((o) => o.tag!.startsWith('wall:')), old.colliders.filter((o) => o.tag!.startsWith('wall:')), 'no wall or window moves');
+    assert.ok(b.colliders.filter((o) => o.tag === 'rail').length > 0, 'a rail still stands round the floor');
+  }
+  assert.ok(flights >= 20 && met > 0, `${met} of ${flights} flights met the next without the gap`);
+});
+
 test('straight stairs: a body keeps its room from every wall and rail all along a flight, in compact houses too (#8772)', () => {
   let turned = 0;
   // the sizes of Eden's eleven cottages whose flights ran into the end wall, then a sweep of compact ones

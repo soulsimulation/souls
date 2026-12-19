@@ -4879,7 +4879,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "eden-tower-house",
           "p": [
             69,
@@ -4980,7 +4980,7 @@
         },
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "region-old-town-bell-tower",
           "p": [
             114,
@@ -5201,7 +5201,7 @@
         },
         {
           "op": "place",
-          "def": "core/lighthouse@3",
+          "def": "core/lighthouse@4",
           "name": "region-harbour-lighthouse",
           "p": [
             96,
@@ -5435,7 +5435,7 @@
         },
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "region-vineyard-villa-tower",
           "p": [
             82.6,
@@ -6031,7 +6031,7 @@
         },
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "region-botanic-garden-pagoda",
           "p": [
             -88,
@@ -7041,7 +7041,7 @@
         },
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "region-campus-clock-tower",
           "p": [
             -1,
@@ -12681,7 +12681,7 @@
       "ops": [
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "castle-keep",
           "p": [
             -165,
@@ -12703,7 +12703,7 @@
         },
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "castle-tower-1",
           "p": [
             -178.57,
@@ -12725,7 +12725,7 @@
         },
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "castle-tower-2",
           "p": [
             -161.018,
@@ -12747,7 +12747,7 @@
         },
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "castle-tower-3",
           "p": [
             -168.982,
@@ -12769,7 +12769,7 @@
         },
         {
           "op": "place",
-          "def": "core/tower@3",
+          "def": "core/tower@4",
           "name": "castle-tower-4",
           "p": [
             -151.43,

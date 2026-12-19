@@ -17,7 +17,7 @@ export type PStair = { id: string; from: number; to: number; room: string; rect:
   /** A flight narrowed to keep its corridor (bandWidth): the full-width band it replaces. Doors are placed round this one, so
    *  narrowing a flight never moves a door (furniture stored beside a door stays clear of it). */ band?: Rect };
 /** A helix along the inside of a round (or square) tower wall: centre, mid radius, start angle (rad, 0 = +z, ccw seen from above toward +x), sweep. */
-export type PSpiral = { id: string; from: number; to: number; c: Vec2; r: number; width: number; a0: number; sweep: number; risers: number };
+export type PSpiral = { id: string; from: number; to: number; c: Vec2; r: number; width: number; a0: number; sweep: number; risers: number; /** The next flight starts past this one's end (make.args.stairGap). */ gap?: true };
 export type Plan = {
   W: number; D: number; t: number; ti: number; fh: number; floors: number;
   rooms: PRoom[]; doors: PDoor[]; ext: PExt[]; stairs: PStair[]; spirals: PSpiral[];
@@ -48,6 +48,8 @@ export const floorY = (k: number, fh: number) => k * fh + FLOOR0;
  *  a 0.68 m walker (radius .28 + margin .06) loses at some yaws on the 0.1 m walk raster. A def opts into the 1.2 m
  *  layout with make.args.corridor (nav-connect/1, 2026-10-20): stored defs keep 1.0, so a building never changes shape. */
 export const corridorOf = (args: Record<string, unknown>) => { const v = Number(args.corridor); return Number.isFinite(v) ? Math.max(1.0, Math.min(2.0, v)) : 1.0; };
+/** make.args.stairGap: metres between a spiral flight's end and the start of the next, 0 when the revision has none. */
+export const stairGapOf = (args: Record<string, unknown>) => { const v = Number(args.stairGap); return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0; };
 /**
  * Flight width for a stair strip `avail` m deep (from the wall the bands start at) holding `bands` flights side by side and a
  * corridor of `corr` beside them (upper-walk/1, lane t4-upper 2026-10-21). A strip the plan had to clamp (a narrow
@@ -254,8 +256,11 @@ function towerPlan(c: Ctx): Plan {
   const inner = R - c.t / 2, sw = Math.max(0.75, Math.min(0.9, inner * 0.36)), rm = inner - sw / 2;
   const a0 = 0.5;
   const sweep = (320 * Math.PI) / 180;
+  // make.args.stairGap (m, #8772): each flight ends this far short of where the next begins, so a body stepping off one
+  // keeps clear of the other's first step. A revision without it is made as it always was.
+  const gap = stairGapOf(c.args) / rm;
   const risers = Math.ceil(c.fh / MAX_RISE - 1e-9);
-  for (let k = 0; k < c.floors - 1; k++) p.spirals.push({ id: ids.take('stairs'), from: k, to: k + 1, c: [0, 0], r: rm, width: sw, a0: a0 + k * sweep, sweep, risers });
+  for (let k = 0; k < c.floors - 1; k++) p.spirals.push({ id: ids.take('stairs'), from: k, to: k + 1, c: [0, 0], r: rm, width: sw, a0: a0 + k * sweep, sweep: sweep - gap, risers, ...(gap > 0 ? { gap: true as const } : {}) });
   if (c.floors > 1 && inner - sw < 0.9) p.warnings.push('tower: narrow; little floor beside the stair');
   if (lantern && c.floors > 1) p.balcony = { floor: c.floors - 1, room: p.rooms[p.rooms.length - 1].id, width: 0, depth: 0.9, ring: true };
   if (p.balcony) p.ext.push({ floor: c.floors - 1, room: p.balcony.room, side: 's', kind: 'door', to: 'balcony' });
