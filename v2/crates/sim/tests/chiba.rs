@@ -24,8 +24,8 @@ use sim::host::Runner;
 use sim::links::{Building, Kind, Link};
 use sim::mover::Body;
 use sim::routes::{ALL, Map};
-use sim::walk::{World, node_of};
 use sim::walk::town::Town;
+use sim::walk::{World, node_of};
 use std::collections::{BTreeMap, BTreeSet};
 
 const SPEED: i64 = 1_400_000; // µm a second
