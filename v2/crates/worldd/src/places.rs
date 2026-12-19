@@ -257,6 +257,15 @@ pub fn stand_clear(
     } else {
         None
     };
+    eprintln!(
+        "P8754 {:?} slot {} point {point:?} facing {:?} floor {floor:?} y {floor_y} stand {stand:?} stands {} passage {} clear {clear:?} town {:?}",
+        place.thing,
+        place.place.slot,
+        place.facing.parts(),
+        view.stand_near(floor, stand, 1, None).is_some(),
+        passage(stand),
+        view.on_floor(place.thing, Vec3::ZERO),
+    );
     let Some(d) = clear.and_then(|c| back.rotate(Vec3::new(c.x - point.x, 0, c.z - point.z)).ok())
     else {
         return false;
