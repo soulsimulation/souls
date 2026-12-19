@@ -1173,6 +1173,68 @@ fn i8614_a_replay_without_the_late_input_ends_an_act_otherwise() {
     );
 }
 
+/// #8670: a lockstep run of #8614's world given `fed` as its late ticks ([`Config::late`]), acts open two ticks: the
+/// switcher's switch_on is taken at tick 100 and the walker's sit at tick 101, the tick after. The sit's answer and
+/// the late ticks the run recorded.
+fn sit_at_the_tick_after_100(
+    fed: BTreeMap<u64, u64>,
+) -> (Result<Vec<u64>, String>, BTreeMap<u64, u64>) {
+    const OPEN: i64 = 2 * LATE_TICK;
+    let p = pairs();
+    let store = Mem::with(Vec::new());
+    let mut cfg = late_config(OPEN, BTreeMap::new(), fed.clone());
+    cfg.lockstep = true;
+    let w = answers::start(lamp_world().replica, toggles::rules(), store.clone(), cfg).unwrap();
+    let switch = at(
+        &w,
+        100,
+        intent(p[1].0, 1, "r2:switch_on", Some(p[1].1), None),
+    );
+    let sit = at(&w, 101, intent(p[0].0, 1, "eden:sit", Some(chair()), None));
+    run_to(&w, 900);
+    let (switched, sat) = (last_answer(&switch, "switch_on"), last_answer(&sit, "sit"));
+    w.stop();
+    let recorded = late(&bytes(&store));
+    println!("#8670 fed {fed:?}: switch_on {switched:?}, sit {sat:?}, recorded {recorded:?}");
+    (sat, recorded)
+}
+
+/// #8670's negative control for #8614's recorded input: a `Late` input speaks of its own tick only. Acts here are
+/// open two ticks, so a sit taken on time ends `act.timed-out` (its approach outlasts that), and one counted from 2 s
+/// past its tick lands ([`i8614_a_replay_without_the_late_input_ends_an_act_otherwise`]). A lockstep run is fed a
+/// late tick, 100, which takes an act, and the tick after it takes the sit. Fed nothing for the sit's tick, the sit
+/// is counted from that tick's own start: it times out as it does with no late tick at all, and the run records the
+/// one `Late` input it was fed. What tick 100 counted from is not kept for tick 101.
+///
+/// A free run cannot record this pair as it stands (its clock never goes back, so a tick that starts before an
+/// earlier tick's newest tick due is late itself and says so); a recording put together by hand, or one that crosses
+/// a restart whose clock was stepped back, can.
+#[test]
+fn i8670_a_late_tick_fed_to_lockstep_leaves_the_next_tick_counting_from_its_own_start() {
+    let due = ((100 + 200) * LATE_TICK) as u64;
+    let timed_out = Err(answers::TIMED_OUT.to_owned());
+    // No late tick: the sit, taken on time, ends two ticks on.
+    let (sat, recorded) = sit_at_the_tick_after_100(BTreeMap::new());
+    assert_eq!(sat, timed_out, "taken on time, the sit times out");
+    assert!(recorded.is_empty(), "and no Late input is recorded");
+    // Both ticks late: where the sit is counted from decides its end.
+    let both = BTreeMap::from([(100, due), (101, due)]);
+    let (sat, recorded) = sit_at_the_tick_after_100(both.clone());
+    assert!(sat.is_ok(), "counted from 2 s on, the sit lands: {sat:?}");
+    assert_eq!(recorded, both, "and both Late inputs are recorded");
+    // Tick 100 late, tick 101 ordinary.
+    let one = BTreeMap::from([(100, due)]);
+    let (sat, recorded) = sit_at_the_tick_after_100(one.clone());
+    assert_eq!(
+        sat, timed_out,
+        "the tick after a late one counts from its own start"
+    );
+    assert_eq!(
+        recorded, one,
+        "and the run records the Late input it was fed, no other"
+    );
+}
+
 /// #3764: the world records a reflex's marker with its intent, in the answer row the log keeps and a replay feeds back
 /// (`script`), and an agent's act unmarked: what the idle and wind-down rule (B16) reads with `Intent::agent_act`.
 #[test]

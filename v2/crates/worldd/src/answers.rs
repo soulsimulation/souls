@@ -122,7 +122,10 @@
 //! tick, so the clock never stops for the planner.
 //!
 //! Not here (K18's known limits): a walk or a sit in progress at a kill is not resumed (its intent is taken again
-//! when sent again); one zone a process.
+//! when sent again); one zone a process; a check off the clock that a free-running tick does not find back is not
+//! one of the recorder's inputs, so a lockstep replay, which waits for every check, commits its act at an earlier tick
+//! than the free run did, and commits an edit the free run refused `act.timed-out` for its late check (#8670: the
+//! tests named `i8670_` show both).
 // worldd's real clock (`Real`): the one place the process reads time.
 #![allow(clippy::disallowed_methods)]
 
@@ -2031,7 +2034,7 @@ struct Clock {
     outstanding: usize,
     /// #8614: the start of the newest tick due by the clock as this tick began, on a free-running clock: later than
     /// this tick's own start when the loop runs behind. In lockstep, what the recording says of this tick
-    /// ([`Config::late`]), else `None`.
+    /// ([`Config::late`]), else `None`: set as the tick starts and dropped as it ends (#8670).
     newest_due: Option<Micros>,
     /// A replay's late ticks ([`Config::late`]), until each is run.
     late_at: BTreeMap<i64, Micros>,
@@ -11608,6 +11611,10 @@ pub fn start<S: Storage + 'static>(
                         *shared.lock().unwrap_or_else(|p| p.into_inner()) = due;
                         if let Err(e) = ticker.run_due(&mut *pace, &beat, &mut |n, s| {
                             c.tick(n, s);
+                            // #8670: what the recording said of that tick is said of it alone. Kept, the next tick
+                            // that started before it counted its acts' open time from there too, and recorded a
+                            // `Late` input the recording did not hold.
+                            c.newest_due = None;
                             thread_ticked
                                 .fetch_max(handed_after(s), std::sync::atomic::Ordering::Release);
                         }) {
@@ -14056,6 +14063,392 @@ mod tests {
         }
         drop(release);
         world.stop();
+    }
+
+    // --- #8670: a creator's edit whose check comes back late, in a free run and in its lockstep replay. -----------
+
+    /// What a run of #8670's edit left, read from its log: the edit's answer (a receipt's entries, or a refusal's
+    /// name), the tick whose part holds the answer, the last state hash logged and the effects' hash.
+    #[derive(Debug, PartialEq)]
+    struct LateCheck {
+        answer: Result<Vec<u64>, String>,
+        answered_at: u64,
+        state: Vec<u8>,
+        effects: [u8; 32],
+    }
+
+    /// The edit's intent as the recorder kept it: the tick that took it and its bytes (the answer row's field 5).
+    fn late_check_taken(log: &[u8]) -> (i64, Vec<u8>) {
+        let records = recover(log).unwrap().records;
+        let ticks: Vec<u64> = recorder::inputs(&records)
+            .unwrap()
+            .into_iter()
+            .filter(|(_, inputs)| inputs.iter().any(|i| matches!(i, Input::Intent { .. })))
+            .map(|(tick, _)| tick)
+            .collect();
+        assert_eq!(ticks.len(), 1, "one intent recorded");
+        let (_, _, row) = late_check_row(log);
+        (ticks[0] as i64, encode(&row[&5]).unwrap())
+    }
+
+    /// The one answer row a #8670 log holds, with its part's tick and state hash.
+    fn late_check_row(log: &[u8]) -> (u64, Vec<u8>, BTreeMap<u64, Value>) {
+        let mut rows = Vec::new();
+        for r in recover(log)
+            .unwrap()
+            .records
+            .iter()
+            .filter(|r| !recorder::is_input(r))
+        {
+            let part = Part::read(r).unwrap();
+            let (Some(Value::Uint(tick)), Some(Value::Bytes(state))) =
+                (part.rest.get(&TICK), part.rest.get(&STATE))
+            else {
+                continue;
+            };
+            if let Some(Value::Array(answered)) = part.rest.get(&ANSWERED) {
+                for row in answered {
+                    let Value::Map(m) = row else {
+                        panic!("an answer row")
+                    };
+                    rows.push((*tick, state.clone(), m.clone()));
+                }
+            }
+        }
+        assert_eq!(rows.len(), 1, "one answer logged");
+        rows.remove(0)
+    }
+
+    /// The recorder's `Late` inputs in `log`, by tick.
+    fn late_inputs(log: &[u8]) -> Vec<(u64, u64)> {
+        recorder::inputs(&recover(log).unwrap().records)
+            .unwrap()
+            .into_iter()
+            .flat_map(|(tick, inputs)| {
+                inputs.into_iter().filter_map(move |i| match i {
+                    Input::Late { due } => Some((tick, due)),
+                    _ => None,
+                })
+            })
+            .collect()
+    }
+
+    /// The last state hash `log` holds.
+    fn late_check_state(log: &[u8]) -> Vec<u8> {
+        recover(log)
+            .unwrap()
+            .records
+            .iter()
+            .filter(|r| !recorder::is_input(r))
+            .filter_map(|r| match Part::read(r).unwrap().rest.get(&STATE) {
+                Some(Value::Bytes(b)) => Some(b.clone()),
+                _ => None,
+            })
+            .next_back()
+            .expect("a part with a state")
+    }
+
+    fn late_check_read(log: &[u8], frame: &[u8]) -> LateCheck {
+        let (answered_at, _, row) = late_check_row(log);
+        let Some(Value::Bytes(logged)) = row.get(&4) else {
+            panic!("the answer row's frame")
+        };
+        assert_eq!(logged, frame, "the log holds the answer as sent");
+        let answer = match read(frame) {
+            (1, _, entries) => Ok(entries),
+            (2, Value::Text(t), _) => Err(t.as_str().to_owned()),
+            other => panic!("an answer, not {other:?}"),
+        };
+        LateCheck {
+            answer,
+            answered_at,
+            state: late_check_state(log),
+            effects: recorder::effect_hash(&recover(log).unwrap().records),
+        }
+    }
+
+    /// #8670's world: a room, no bodies, a creator, and that creator's place of one thing in the room. Ticks of 50 ms.
+    fn late_check_world(creator: Id) -> (Replica, Config, Intent) {
+        use replica::edit::wire::{VERB, parameters};
+        use replica::edit::{Op, Ref, Spot};
+        let w = toggles::World::build(1, 0, 0);
+        let tree = w.replica.tree();
+        let room = tree
+            .children(tree.root())
+            .and_then(|c| c.first())
+            .and_then(|h| tree.node(*h))
+            .map(|n| n.id())
+            .expect("a room");
+        let kinds = toggles::kinds();
+        let item = kinds
+            .keys()
+            .find(|k| k.starts_with("souls:item@"))
+            .map(|k| Name::new(k).unwrap())
+            .unwrap();
+        let mut cfg = Config::new(LINEAGE, 1);
+        assert_eq!(cfg.deadline, 10_000_000, "the served act deadline");
+        cfg.measures = false;
+        cfg.edits = Some(edit::World { creator, kinds });
+        let place = Intent {
+            actor: Actor::Creator(creator),
+            verb: Name::new(VERB).unwrap(),
+            target: None,
+            parameters: parameters(&[Op::Place {
+                name: 1,
+                kind: item,
+                parent: Ref::Node(room),
+                at: Spot {
+                    slot: None,
+                    position: Vec3::new(1_000_000, 0, 0),
+                    orientation: Quat::IDENTITY,
+                    support: Support::None,
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            }]),
+            sequence: 1,
+            basis: Version {
+                lineage: LINEAGE,
+                zone: Id::new(LINEAGE, 0).unwrap(),
+                epoch: 1,
+                sequence: 0,
+            }
+            .to_value(),
+            expiry: i64::MAX,
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        };
+        (w.replica, cfg, place)
+    }
+
+    /// How long #8670's check is kept from its world.
+    #[derive(Clone, Copy)]
+    enum Kept {
+        /// Not held: the clock stands at the edit's tick for this long of the machine's time, for the check to come
+        /// back before the next tick.
+        Back(Duration),
+        /// Held on the checker's thread until the clock has run this many more ticks.
+        Ticks(i64),
+    }
+
+    /// The tick #8670's free run takes its edit at: the one after the start's.
+    const LATE_CHECK_TAKEN: u64 = 2;
+
+    /// #8670's free run, on a clock the test moves one tick at a time (no tick runs late, so #8614's `Late` input is
+    /// never in play): the creator's place is taken at tick 2 and its check is kept from the world as `kept` says;
+    /// then the clock goes on, a tick at a time, until the edit is answered, and `after` ticks more. The log and the
+    /// answer.
+    fn late_check_live(creator: Id, kept: Kept, after: i64) -> (Vec<u8>, Vec<u8>) {
+        // Held until the run ends, however it ends: a held checker never lets its world stop.
+        struct Release(Id);
+        impl Drop for Release {
+            fn drop(&mut self) {
+                HELD.lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(&self.0);
+            }
+        }
+        let (replica, mut cfg, place) = late_check_world(creator);
+        let tick = cfg.tick.as_micros() as Micros;
+        // World time from the first tick, so the replay's ticks (lockstep counts from tick 0) start where these do.
+        let clock = Arc::new(Mutex::new(tick));
+        cfg.clock = Some(Box::new(Stepped(Arc::clone(&clock))));
+        let store = Held::new(Vec::new());
+        let held = match kept {
+            Kept::Back(_) => 0,
+            Kept::Ticks(n) => {
+                HELD.lock().unwrap().insert(creator);
+                n
+            }
+        };
+        let release = Release(creator);
+        let world = start(replica, toggles::rules(), store.clone(), cfg).unwrap();
+        // The start's tick (1), then the edit in hand before tick 2 can run, and taken there.
+        run_until(&world, &clock, tick);
+        let rx = send(&world, &place);
+        run_until(&world, &clock, tick);
+        let mut at = LATE_CHECK_TAKEN as Micros;
+        run_until(&world, &clock, at * tick);
+        if let Kept::Back(wait) = kept {
+            thread::sleep(wait);
+        }
+        let mut frame = None;
+        for _ in 0..held {
+            at += 1;
+            run_until(&world, &clock, at * tick);
+            frame = frame.or_else(|| rx.try_recv().ok());
+        }
+        drop(release);
+        // The check let go is given the machine's time to come back before each further tick, more each time, so
+        // the clock never carries the edit to its deadline while a slow runner still checks it. A failure bound only.
+        let mut wait = Duration::from_millis(5);
+        let mut ticks = 0;
+        while frame.is_none() {
+            ticks += 1;
+            assert!(ticks < 100, "the edit is answered");
+            if matches!(kept, Kept::Ticks(_)) {
+                thread::sleep(wait);
+                wait = (wait * 2).min(Duration::from_millis(500));
+            }
+            at += 1;
+            run_until(&world, &clock, at * tick);
+            frame = rx.try_recv().ok();
+        }
+        // A check let go after its edit ended may still be on its way back: given the machine's time to arrive, then
+        // ticks to be read at.
+        if after > 0 {
+            thread::sleep(Duration::from_millis(300));
+        }
+        for _ in 0..after {
+            at += 1;
+            run_until(&world, &clock, at * tick);
+        }
+        world.stop();
+        (store.bytes(), frame.unwrap())
+    }
+
+    /// #8670's free run replayed in lockstep: the recorded intent at the tick that took it, run to `to`.
+    fn late_check_replay(creator: Id, log: &[u8], to: i64) -> LateCheck {
+        let (replica, mut cfg, _) = late_check_world(creator);
+        cfg.lockstep = true;
+        cfg.late = late_inputs(log).into_iter().collect();
+        let store = Held::new(Vec::new());
+        let world = start(replica, toggles::rules(), store.clone(), cfg).unwrap();
+        let (tick, bytes) = late_check_taken(log);
+        let (reply, rx) = channel();
+        world
+            .events
+            .send(Event::ArrivalAt { tick, bytes, reply })
+            .unwrap();
+        let (done, ran) = channel();
+        world.events.send(Event::RunTo { tick: to, done }).unwrap();
+        let ran = ran.recv().unwrap();
+        let frame = answer(&rx);
+        world.stop();
+        let mut replayed = late_check_read(&store.bytes(), &frame);
+        // The state the replay stands in at `to`, the tick the free run's log ends at.
+        replayed.state = ran.state.to_vec();
+        replayed
+    }
+
+    /// The last tick `log` holds a part of.
+    fn late_check_last(log: &[u8]) -> i64 {
+        recover(log)
+            .unwrap()
+            .records
+            .iter()
+            .filter(|r| !recorder::is_input(r))
+            .filter_map(|r| match Part::read(r).unwrap().rest.get(&TICK) {
+                Some(Value::Uint(n)) => Some(*n as i64),
+                _ => None,
+            })
+            .next_back()
+            .expect("a part with a tick")
+    }
+
+    /// A creator no other test's world has ([`HELD`] is keyed by it).
+    fn late_check_creator(n: u64) -> Id {
+        Id::new(Scope([0xc7; 16]), 8670_000 + n).unwrap()
+    }
+
+    /// #8670's control: a free-running world whose edit check is back before the next tick commits the edit at that
+    /// tick, as lockstep does, and its recording replayed in lockstep gives the same answer at the same tick, the same
+    /// state and the same effects. Whether the check is back by then is the machine's doing, so the clock stands at
+    /// the edit's tick for some of the machine's time first, and the run is made again, with more, until it is.
+    #[test]
+    fn i8670_an_edit_whose_check_is_back_before_the_next_tick_replays_in_lockstep_the_same() {
+        for (n, wait) in [50, 200, 1_000, 2_000, 4_000].into_iter().enumerate() {
+            let creator = late_check_creator(n as u64);
+            let (log, frame) = late_check_live(creator, Kept::Back(Duration::from_millis(wait)), 0);
+            let live = late_check_read(&log, &frame);
+            println!("#8670 check back at once (waited {wait} ms): free-running {live:?}");
+            if live.answered_at != LATE_CHECK_TAKEN + 1 {
+                continue;
+            }
+            assert!(late_inputs(&log).is_empty(), "no tick ran late");
+            let replayed = late_check_replay(creator, &log, late_check_last(&log));
+            println!("#8670 check back at once: replayed {replayed:?}");
+            assert!(live.answer.is_ok(), "the edit commits: {:?}", live.answer);
+            assert_eq!(
+                replayed, live,
+                "the replay answers the same at the same tick, ends in the same state and writes the same effects"
+            );
+            return;
+        }
+        panic!("the check was never back before the next tick");
+    }
+
+    /// #8670, a limit of the recorder as it stands (K12): when a check off the clock comes back is the machine's
+    /// doing, and a free-running tick that does not find it back goes on without it; the recorder keeps no input for
+    /// that, and a lockstep replay waits for every check before each tick. Here the check of a creator's edit is held
+    /// for 20 ticks (1 s of world time, well inside the edit's 8 s): the free run commits the edit after them, the
+    /// replay at the tick after it took it. The answer and the end state are the same; the tick, and so the effects
+    /// written, are not.
+    #[test]
+    fn i8670_an_edit_whose_check_is_back_ticks_late_is_committed_earlier_by_its_lockstep_replay() {
+        const HELD_TICKS: i64 = 20;
+        let creator = late_check_creator(10);
+        let (log, frame) = late_check_live(creator, Kept::Ticks(HELD_TICKS), 0);
+        let live = late_check_read(&log, &frame);
+        println!("#8670 check back {HELD_TICKS} ticks late: free-running {live:?}");
+        assert!(late_inputs(&log).is_empty(), "no tick ran late");
+        assert!(live.answer.is_ok(), "the edit commits: {:?}", live.answer);
+        assert!(
+            live.answered_at > LATE_CHECK_TAKEN + HELD_TICKS as u64,
+            "after the ticks its check was held for: {}",
+            live.answered_at
+        );
+        let replayed = late_check_replay(creator, &log, late_check_last(&log));
+        println!("#8670 check back {HELD_TICKS} ticks late: replayed {replayed:?}");
+        assert_eq!(replayed.answer, live.answer, "the same answer");
+        assert_eq!(replayed.state, live.state, "the same end state");
+        assert_eq!(
+            replayed.answered_at,
+            LATE_CHECK_TAKEN + 1,
+            "the replay commits it at the tick after it was taken"
+        );
+        assert_ne!(replayed.effects, live.effects, "so its effects differ");
+    }
+
+    /// #8670, the same limit past the deadline: a creator's edit whose check is not back 8 s of world time after it was
+    /// taken is refused `act.timed-out` ([`EDIT_ANSWERED_WITHIN`]) and its check, when it comes, is dropped. No tick
+    /// ran late (#8614's `Late` input is not in play, and none is recorded). The recording replayed in lockstep waits
+    /// for the check and commits the edit at the tick after it took it: another answer, another end state (the thing
+    /// placed) and other effects.
+    #[test]
+    fn i8670_an_edit_timed_out_for_its_late_check_is_committed_by_its_lockstep_replay() {
+        let creator = late_check_creator(20);
+        let within =
+            (EDIT_ANSWERED_WITHIN / Config::new(LINEAGE, 1).tick.as_micros() as Micros) as u64;
+        // Held to the tick past its 8 s; then let go, and five ticks more for the dropped check to be read at.
+        let (log, frame) = late_check_live(creator, Kept::Ticks(within as i64 + 1), 5);
+        let live = late_check_read(&log, &frame);
+        println!("#8670 check back after the deadline: free-running {live:?}");
+        assert!(late_inputs(&log).is_empty(), "no tick ran late");
+        assert_eq!(live.answer, Err(TIMED_OUT.to_owned()));
+        assert_eq!(
+            live.answered_at,
+            LATE_CHECK_TAKEN + within,
+            "at the tick 8 s after it was taken"
+        );
+        assert_eq!(
+            late_check_last(&log) as u64,
+            live.answered_at,
+            "the check dropped afterwards writes nothing"
+        );
+        let replayed = late_check_replay(creator, &log, late_check_last(&log));
+        println!("#8670 check back after the deadline: replayed {replayed:?}");
+        assert!(
+            matches!(&replayed.answer, Ok(entries) if !entries.is_empty()),
+            "the replay commits the edit: {:?}",
+            replayed.answer
+        );
+        assert_eq!(replayed.answered_at, LATE_CHECK_TAKEN + 1);
+        assert_ne!(replayed.state, live.state, "another end state");
+        assert_ne!(replayed.effects, live.effects, "and other effects");
     }
 
     // --- O4 (#2694): measures. A1 and A3 are the `measures` bench. ---------------------------------------------
