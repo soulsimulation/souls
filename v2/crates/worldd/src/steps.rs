@@ -3117,6 +3117,12 @@ impl Engine {
         let (plan, _) = self.scope(tree, parent).ok_or_else(stale)?;
         let hands = self.activities.members(crew).ok_or_else(stale)?;
         let (goal, slot) = goal_of(tree, crew).ok_or_else(stale)?;
+        // #8717 part 1b: the world has asked this crew's part set down and its place is passed over. Nothing more is
+        // asked of the crew for that place while it is: no put, no second set-down as the part goes down, and the part
+        // is not taken up again. The build says why.
+        if let Some(said) = self.asm.as_ref().and_then(|a| a.skipped(plan, slot)) {
+            return Err(said.refusal.clone());
+        }
         let m = hands.first().ok_or_else(stale)?.clone();
         let (ground, front) = stands(c, m.body)?;
         let carry = self.carries.get(&crew);
@@ -3218,15 +3224,6 @@ impl Engine {
             e.act(tree, c, &mut b.slots, &b.town, &a, now)
         };
         let Some(carry) = carry else {
-            // #8717 part 1b: the world set this crew's part down and its place is passed over. The part is not taken
-            // up again for that place while it is; the crew's goal is emptied as after any set-down.
-            if self
-                .asm
-                .as_ref()
-                .is_some_and(|a| a.skipped(plan, slot).is_some())
-            {
-                return Ok(None);
-            }
             if n.parent() != Some(ground) || n.slot().is_some() {
                 return Err(stale());
             }
