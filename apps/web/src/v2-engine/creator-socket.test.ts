@@ -65,6 +65,21 @@ test('a refusal is answered by name; a stale weather is sent once more against t
   assert.equal((await undo as { reason: string }).reason, 'undo.nothing', 'the panel\'s note shows the refusal\'s name');
 });
 
+test('#8862: the kept edits are asked with {8: first}; a world that does not know the question refuses it unread, and no edit waits on it', async () => {
+  const { s, sent } = signedIn();
+  const asked = s.edit({ kept: 0 });
+  assert.deepEqual([...(dec(sent.at(-1)!).get(4) as Map<number, unknown>)], [[8, 0]]);
+  s.frame(encode(new Map<number, unknown>([[1, version(9)], [2, new Map<number, unknown>([[2, 100], [3, 6], [4, []], [5, 2]])]])));
+  assert.deepEqual(await asked, { t: 'kept', sequence: 100, version: version(9), edits: [], older: 2 });
+  const undo = s.edit({ undo: 'undo' }), again = s.edit({ kept: 40 });
+  assert.deepEqual([...(dec(sent.at(-1)!).get(4) as Map<number, unknown>)], [[8, 40]]);
+  // the bytes a world before the question answered with
+  s.frame(Uint8Array.from(Buffer.from('a102a203050477696e74656e742e656469742d6e6f742d612d6261746368', 'hex')));
+  assert.equal((await again as { reason: string }).reason, 'intent.edit-not-a-batch');
+  s.frame(answer(101, 1, 12));
+  assert.equal((await undo).t, 'receipt', 'the undo is answered by its own receipt');
+});
+
 test('edits are numbered by the clock, never below the last, so the creator\'s agent (also by the clock) and the page never lock each other out', async () => {
   const sent: Uint8Array[] = [];
   let now = 5_000;

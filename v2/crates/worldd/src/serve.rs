@@ -4216,7 +4216,7 @@ fn creator(spec: &str, built: &Built) -> R<Arc<Creator>> {
         Err(e) => return Err(refusal(e)),
     };
     let creator = Arc::new(Creator::with_reader(
-        first,
+        (!waiting).then_some(first),
         Arc::new(move || admission().ok().flatten()),
     ));
     let say = |c: Option<Id>| c.map_or_else(|| "none".to_owned(), principal_text);

@@ -31,6 +31,10 @@
 //! - **Named.** Each effect of an undo carries the named event `souls:undone`, a redo's `souls:redone`, naming all its
 //!   changes (#5006 row 14): with the creator as actor, they are its rows in the public event index, as an edit's
 //!   `souls:placed` and the rest are ([`crate::edit::events_of`]).
+//! - **Told to its creator (#8862).** With each batch it keeps when it was made and what it did to which thing
+//!   ([`replica::edit::kept`]), so the creator can be told what is still undoable, what an undo took back and what a redo
+//!   brought back, though the public index keeps silent on a closed container ([`History::told`]). It is in memory only,
+//!   as the rest of the history: a start has none.
 //! - **Bound.** The history keeps at most [`KEPT_MOST`] bytes of inverse effects (64 MiB, an eighth of today's 512 MB
 //!   journal cap), measured as their encoded size; the oldest batches leave first and can no longer be undone.
 
@@ -41,6 +45,7 @@ use crate::commit::write;
 use crate::edit::safety::Who;
 use crate::edit::{Committed, Planned, commit};
 use replica::apply::Replica;
+use replica::edit::kept::{self, Did, State, THINGS_MOST, Thing};
 use replica::edit::{NODES_MOST, Refused, World};
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Event, Part, Rest,
@@ -51,7 +56,7 @@ use replica::ids::{Hash, Id};
 use replica::pose::{Frame, Pose};
 use replica::time::Micros;
 use replica::tree::Tree;
-use replica::world_model::{Audience, End};
+use replica::world_model::{Audience, End, plain};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
@@ -96,8 +101,141 @@ struct Batch {
     /// The changes that reverse it, or why there are none.
     inverse: Result<Vec<Write>, Refused>,
     step: Option<Step>,
-    /// The encoded size of its inverse.
+    /// What the edit did, which its undo and its redo keep.
+    told: Told,
+    /// The encoded size of its inverse and of what is told of it.
     kept: usize,
+}
+
+/// What the creator is told of a batch: when it was made, what it did, and whether it was undone or redone since.
+#[derive(Clone, Debug, Default)]
+struct Told {
+    at: Micros,
+    things: Vec<Thing>,
+    more: u64,
+    state: State,
+    turned: Option<Micros>,
+    /// The creator who made it, and who last undid or redid it: not the same one after a hand-over.
+    by: Option<Id>,
+    turned_by: Option<Id>,
+    /// Its encoded size as it was made.
+    size: usize,
+}
+
+/// Whether what is in a node of a tree is in a closed container: the world's own rule, which this crate does not hold.
+pub type Closes<'a> = &'a dyn Fn(&Tree, Id) -> bool;
+
+fn by(actor: Actor) -> Option<Id> {
+    match actor {
+        Actor::Creator(c) => Some(c),
+        _ => None,
+    }
+}
+
+impl Told {
+    /// What `part` did: each thing it placed (with what it placed in it as one), moved, changed or removed, once each,
+    /// at most [`THINGS_MOST`] and the rest counted. A thing removed is told as `before` had it.
+    fn of(before: &Before, tree: &Tree, part: &Part, closes: Closes<'_>) -> Told {
+        let mut told = Told {
+            at: part.effects.first().map_or(0, |e| e.envelope.at),
+            by: part.effects.first().and_then(|e| by(e.envelope.actor)),
+            ..Told::default()
+        };
+        let made: BTreeSet<Id> = part
+            .effects
+            .iter()
+            .flat_map(|e| match &e.body {
+                Body::Changes(cs) => cs.as_slice(),
+                _ => &[],
+            })
+            .filter_map(|c| match &c.change {
+                Change::Create { node, .. } => Some(*node),
+                _ => None,
+            })
+            .collect();
+        let now = |id: Id| tree.handle(id).and_then(|h| tree.node(h));
+        let mut seen = BTreeSet::new();
+        for e in &part.effects {
+            let Body::Changes(cs) = &e.body else { continue };
+            for c in cs {
+                let (did, node) = match &c.change {
+                    Change::Create { node, .. } => (Did::Placed, *node),
+                    Change::Reparent { node, .. } => (Did::Moved, *node),
+                    Change::Remove { node } => (Did::Removed, *node),
+                    Change::Set { node, .. } | Change::Rows { node, .. } => (Did::Changed, *node),
+                    _ => (Did::Changed, e.envelope.node),
+                };
+                if did != Did::Placed && made.contains(&node) {
+                    continue;
+                }
+                let was = before.nodes.get(&node);
+                let (kind, parent) = match (now(node), was) {
+                    (Some(n), _) => (n.kind().clone(), n.parent()),
+                    (None, Some(w)) => (w.kind.clone(), w.parent),
+                    (None, None) => continue,
+                };
+                if did == Did::Placed && parent.is_some_and(|p| made.contains(&p)) {
+                    continue;
+                }
+                if !seen.insert((did, node)) {
+                    continue;
+                }
+                if told.things.len() == THINGS_MOST {
+                    told.more += 1;
+                    continue;
+                }
+                let short = |k: &Name| Name::new(plain(k.as_str())).unwrap_or_else(|| k.clone());
+                // What it is in now, or was in before the edit when it is gone: that may be gone with it.
+                let gone = now(node).is_none();
+                let within = |p: Id| match gone {
+                    true => before.within.get(&node).cloned(),
+                    false => now(p).map(|n| n.kind().clone()),
+                };
+                told.things.push(Thing {
+                    did,
+                    node,
+                    kind: short(&kind),
+                    parent: parent.and_then(|p| within(p).map(|k| (p, short(&k)))),
+                    closed: match gone {
+                        true => before.closed.contains(&node),
+                        false => parent.is_some_and(|p| closes(tree, p)),
+                    },
+                });
+            }
+        }
+        let size = |t: &Thing| encode(&t.to_value()).map_or(0, |b| b.len());
+        told.size = told.things.iter().map(size).sum();
+        told
+    }
+
+    /// This edit as undone, or redone, at `at`.
+    fn turned(&self, redo: bool, at: Micros, actor: Actor) -> Told {
+        Told {
+            state: if redo { State::Redone } else { State::Undone },
+            turned: Some(at),
+            turned_by: by(actor),
+            ..self.clone()
+        }
+    }
+}
+
+impl Batch {
+    fn tell(&self) -> kept::Edit {
+        kept::Edit {
+            first: self.first,
+            at: self.told.at,
+            state: self.told.state,
+            turned: self.told.turned,
+            by: self.told.by,
+            turned_by: self.told.turned_by,
+            things: self.told.things.clone(),
+            more: self.told.more,
+            step: self
+                .step
+                .as_ref()
+                .map(|s| (s.build.clone(), s.name.clone())),
+        }
+    }
 }
 
 /// A node as it was before a batch.
@@ -127,9 +265,20 @@ struct LinkWas {
 pub struct Before {
     nodes: BTreeMap<Id, Was>,
     links: BTreeMap<Id, LinkWas>,
+    /// The kind each of them was in, and those that were in a closed container ([`Before::closing`]): a thing may go
+    /// together with what it was in (#8862).
+    within: BTreeMap<Id, Name>,
+    closed: BTreeSet<Id>,
 }
 
 impl Before {
+    /// These, with which of them are in a closed container on `tree`, the one they were read on.
+    pub fn closing(mut self, tree: &Tree, closes: Closes<'_>) -> Before {
+        let inside = |(id, w): (&Id, &Was)| w.parent.filter(|p| closes(tree, *p)).map(|_| *id);
+        self.closed = self.nodes.iter().filter_map(inside).collect();
+        self
+    }
+
     /// The nodes `ids` (and the links at them) as they stand on `tree`.
     pub fn of(tree: &Tree, ids: impl IntoIterator<Item = Id>) -> Before {
         let mut b = Before::default();
@@ -148,6 +297,10 @@ impl Before {
                 orientation: at.orientation,
                 support: at.support,
             });
+            let parent = n.parent().and_then(|p| tree.handle(p));
+            if let Some(p) = parent.and_then(|h| tree.node(h)) {
+                b.within.insert(id, p.kind().clone());
+            }
             b.nodes.insert(
                 id,
                 Was {
@@ -603,8 +756,21 @@ impl History {
     /// Keeps a batch committed elsewhere (the world's own commit path) as [`History::edit`] keeps its own: `before`
     /// read just before `part` was written on `live`, `step` its build step's name if any. A new edit clears redo.
     pub fn record(&mut self, before: &Before, live: &Replica, part: &Part, step: Option<Step>) {
+        self.record_told(before, live, part, step, &|_, _| false);
+    }
+
+    /// [`History::record`], with `closes` saying what is in a closed container, for what the creator is told of it.
+    pub fn record_told(
+        &mut self,
+        before: &Before,
+        live: &Replica,
+        part: &Part,
+        step: Option<Step>,
+        closes: Closes<'_>,
+    ) {
         self.undone.clear();
-        let batch = self.batch(before, live, part, step);
+        let told = Told::of(before, live.tree(), part, closes);
+        let batch = self.batch(before, live, part, step, told);
         self.done.push_back(batch);
         self.trim();
     }
@@ -650,6 +816,25 @@ impl History {
             .iter()
             .map(|b| (b.first, b.step.clone()))
             .collect()
+    }
+
+    /// What the creator is told of the edits kept, newest first, at most `most` of them, and how many older ones are
+    /// kept: every undone edit a redo would bring back, the next one first, then those an undo would take back. With
+    /// `before` not 0, those before the edit of that `first`.
+    pub fn told(&self, before: u64, most: usize) -> (Vec<kept::Edit>, u64) {
+        let all = self.undone.iter().rev().chain(self.done.iter().rev());
+        let skip = match before {
+            0 => 0,
+            // One no longer kept has none before it that is: the oldest leave first.
+            f => all
+                .clone()
+                .position(|b| b.first == f)
+                .map_or(usize::MAX, |i| i + 1),
+        };
+        let left = (self.undone.len() + self.done.len()).saturating_sub(skip);
+        let edits: Vec<_> = all.skip(skip).take(most).map(Batch::tell).collect();
+        let older = (left - edits.len()) as u64;
+        (edits, older)
     }
 
     /// Undoes the newest batch not undone (the module's notes), or refuses and changes nothing.
@@ -761,7 +946,8 @@ impl History {
             name: "undo.conflict",
             detail: format!("{}: {}", r.name, r.detail),
         })?;
-        let next = self.batch(&before, live, &part, b.step.clone());
+        let told = b.told.turned(event == EV_REDONE, at, actor);
+        let next = self.batch(&before, live, &part, b.step.clone(), told);
         Ok((
             Reversed {
                 part,
@@ -823,7 +1009,14 @@ impl History {
     }
 
     /// The history's record of a committed part.
-    fn batch(&self, before: &Before, live: &Replica, part: &Part, step: Option<Step>) -> Batch {
+    fn batch(
+        &self,
+        before: &Before,
+        live: &Replica,
+        part: &Part,
+        step: Option<Step>,
+        told: Told,
+    ) -> Batch {
         let tree = live.tree();
         let inverse = inverse(before, tree, part);
         let mut touched: BTreeSet<Id> = before.nodes.keys().copied().collect();
@@ -857,7 +1050,8 @@ impl History {
             after,
             inverse,
             step,
-            kept,
+            kept: kept + told.size,
+            told,
         }
     }
 

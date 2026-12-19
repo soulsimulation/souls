@@ -26,6 +26,7 @@
 
 pub mod cells;
 pub mod claims;
+pub mod kept;
 pub mod wire;
 
 use crate::apply::Replica;

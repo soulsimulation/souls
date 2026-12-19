@@ -543,6 +543,15 @@ pub enum Answer {
     },
     /// `{3: 5, 4: reason}`: bytes refused before an actor and a sequence were read (too large, not a record).
     Unread { reason: Name },
+    /// `{1: actor, 2: sequence, 3: 6, 4: [edit, ...], 5: older}`: the edits the world keeps for undo (#8862,
+    /// `edit::kept`), newest first, and how many older ones it keeps. Only the world's creator is ever given one, only
+    /// for asking (`edit::wire::KEPT`), and it is neither logged nor kept.
+    Kept {
+        actor: Actor,
+        sequence: u64,
+        edits: Vec<crate::edit::kept::Edit>,
+        older: u64,
+    },
 }
 
 impl Answer {
@@ -618,6 +627,18 @@ impl Answer {
             }
             Answer::Unread { reason } => {
                 map(vec![(3, Value::Uint(5)), (4, Value::Text(reason.clone()))])
+            }
+            Answer::Kept {
+                actor: a,
+                sequence,
+                edits,
+                older,
+            } => {
+                let mut m = head(a, sequence, 6);
+                let edits = edits.iter().map(crate::edit::kept::Edit::to_value);
+                m.push((4, Value::Array(edits.collect())));
+                m.push((5, Value::Uint(*older)));
+                map(m)
             }
         }
     }

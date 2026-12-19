@@ -158,7 +158,8 @@ pub fn wire_frame(frame: &[u8]) -> Result<String, JsError> {
         Some(v) => to_hex(&encode(v).map_err(js)?),
         None => "-".to_owned(),
     };
-    // R10 (#2702): the answer's kind (1 receipt, 2 refused, 3 accepted, 4 resolved, 5 unread) and its reason or outcome.
+    // R10 (#2702): the answer's kind (1 receipt, 2 refused, 3 accepted, 4 resolved, 5 unread, 6 the kept edits, which
+    // [`wire_kept`] reads) and its reason or outcome.
     let (sequence, kind, name) = (field(2), field(3), field(4));
     // G7 (#2796): an edit's receipt maps each placed name to its id (6), as `1=<id>,2=<id>`; its refusal names the
     // failing operation (7). Each `-` when the answer has none.
@@ -959,6 +960,105 @@ pub fn wire_edit_asked(
         _ => return Err(JsError::new("edit-asked: undo, redo or step")),
     };
     edit_intent(id, true, sequence, basis, &asked, claim.as_ref(), false)
+}
+
+/// #8862: the creator's question for the edits the world still keeps for undo: the newest with `before` 0, else those
+/// before the edit of that `first`. A library without this function cannot ask it.
+#[wasm_bindgen(js_name = wireEditsKept)]
+pub fn wire_edits_kept(
+    scope: &[u8],
+    counter: u64,
+    sequence: u64,
+    basis: &[u8],
+    before: u64,
+) -> Result<Vec<u8>, JsError> {
+    let scope = Scope(
+        scope
+            .try_into()
+            .map_err(|_| JsError::new("scope-not-16-bytes"))?,
+    );
+    let id = Id::new(scope, counter).ok_or_else(|| JsError::new("id-counter-exhausted"))?;
+    let asked = crate::edit::wire::Asked::Kept(before);
+    edit_intent(id, true, sequence, basis, &asked, None, false)
+}
+
+/// #8862: the kept edits of an answer frame (kind 6), newest first, as JSON: `{"edits": [{"first", "at", "state":
+/// "made"|"undone"|"redone", "turned"?, "things": [{"did": "placed"|"moved"|"changed"|"removed", "id", "kind", "in"?,
+/// "in_kind"?, "closed"?}], "more"?, "build"?, "step"?}], "older"}`.
+#[wasm_bindgen(js_name = wireKept)]
+pub fn wire_kept(frame: &[u8]) -> Result<String, JsError> {
+    use crate::edit::kept::{Did, Edit, State};
+    let not = || JsError::new("frame-not-the-kept-edits");
+    let Value::Map(m) = decode(frame).map_err(js)?.value else {
+        return Err(not());
+    };
+    let Some(Value::Map(a)) = m.get(&2) else {
+        return Err(not());
+    };
+    let (Some(Value::Uint(6)), Some(Value::Array(edits)), Some(Value::Uint(older))) =
+        (a.get(&3), a.get(&4), a.get(&5))
+    else {
+        return Err(not());
+    };
+    let mut rows = Vec::new();
+    for e in edits {
+        let e = Edit::read(e).ok_or_else(not)?;
+        let mut things = Vec::new();
+        for t in &e.things {
+            let did = match t.did {
+                Did::Placed => "placed",
+                Did::Moved => "moved",
+                Did::Changed => "changed",
+                Did::Removed => "removed",
+            };
+            let mut s = format!(
+                "{{\"did\":\"{did}\",\"id\":\"{}\",\"kind\":{}",
+                id_text(t.node),
+                json_str(t.kind.as_str())
+            );
+            if let Some((id, kind)) = &t.parent {
+                let kind = json_str(kind.as_str());
+                s.push_str(&format!(",\"in\":\"{}\",\"in_kind\":{kind}", id_text(*id)));
+            }
+            if t.closed {
+                s.push_str(",\"closed\":true");
+            }
+            s.push('}');
+            things.push(s);
+        }
+        let state = match e.state {
+            State::Made => "made",
+            State::Undone => "undone",
+            State::Redone => "redone",
+        };
+        let mut s = format!(
+            "{{\"first\":{},\"at\":{},\"state\":\"{state}\",\"things\":[{}]",
+            e.first,
+            e.at,
+            things.join(",")
+        );
+        if let Some(at) = e.turned {
+            s.push_str(&format!(",\"turned\":{at}"));
+        }
+        for (key, by) in [("by", e.by), ("turned_by", e.turned_by)] {
+            if let Some(id) = by {
+                s.push_str(&format!(",\"{key}\":\"{}\"", id_text(id)));
+            }
+        }
+        if e.more > 0 {
+            s.push_str(&format!(",\"more\":{}", e.more));
+        }
+        if let Some((build, step)) = &e.step {
+            let (build, step) = (json_str(build), json_str(step));
+            s.push_str(&format!(",\"build\":{build},\"step\":{step}"));
+        }
+        s.push('}');
+        rows.push(s);
+    }
+    Ok(format!(
+        "{{\"edits\":[{}],\"older\":{older}}}",
+        rows.join(",")
+    ))
 }
 
 fn edit_intent(

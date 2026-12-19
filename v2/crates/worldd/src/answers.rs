@@ -1884,6 +1884,26 @@ struct Tick {
     to: Option<Micros>,
 }
 
+/// The world's one creator, as its settings name it or as its directory record does now.
+struct EditsOf {
+    named: Option<Id>,
+    record: Option<Arc<buildsafe::Creator>>,
+}
+
+impl EditsOf {
+    /// Whether `actor` is the creator whose edits this world takes, as last read (up to 30 s old after a hand-over,
+    /// [`buildsafe::Creator::known`]): the clock thread never waits for the store. `None` while no read was answered.
+    fn is(&self, actor: Actor) -> Option<bool> {
+        let (Actor::Creator(a), Some(named)) = (actor, self.named) else {
+            return Some(false);
+        };
+        match &self.record {
+            None => Some(a == named),
+            Some(r) => r.known().map(|c| c == Some(a)),
+        }
+    }
+}
+
 struct Clock {
     #[cfg(any(test, debug_assertions))]
     form_committed: Option<FormCommitHook>,
@@ -2002,6 +2022,10 @@ struct Clock {
     edited: Vec<(Id, Result<Checked, Refused>)>,
     /// The creator's edit history (G4, #3694): each committed edit's before-values, for undo and redo.
     history: sim::edit::undo::History,
+    /// The closed kinds, for what the creator is told of an edit kept for undo (#8862).
+    closed: crate::closed::Closed,
+    /// The world's creator as the edit checker knows it: who may ask for the kept edits (#8862).
+    creator: EditsOf,
     /// The build step each open edit is, when it is one.
     steps: BTreeMap<Id, sim::edit::undo::Step>,
     /// Undos and redos checked since the last tick, committed (or refused) at the next.
@@ -3360,8 +3384,13 @@ impl Clock {
         };
         let (actor, sequence) = (intent.actor, intent.sequence);
         // #8271: a creator's edit marked check only: answered to its asker alone, refused or not ([`Clock::answered_as`]).
-        let check = intent.verb.as_str() == edit::wire::VERB
-            && edit::wire::check_only(&intent.parameters) == Ok(true);
+        // #8862: so is the question which edits the world still keeps for undo.
+        let edits = intent.verb.as_str() == edit::wire::VERB;
+        let kept = edits
+            .then(|| edit::wire::kept_asked(&intent.parameters))
+            .flatten();
+        let check =
+            edits && (kept.is_some() || edit::wire::check_only(&intent.parameters) == Ok(true));
         if check {
             std::mem::swap(&mut self.next_intent, &mut self.check_next);
             self.checking = true;
@@ -3385,6 +3414,23 @@ impl Clock {
         // wakes its body: a check writes nothing.
         if check && !matches!(actor, Actor::Creator(_)) {
             let a = self.refusal(actor, sequence, "edit.not-the-creator");
+            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+        }
+        // #8862: read from memory and answered at once, to the world's creator alone.
+        if let Some(before) = kept {
+            let a = match self.creator.is(actor) {
+                Some(true) => {
+                    let (edits, older) = self.history.told(before, edit::kept::EDITS_MOST);
+                    Answer::Kept {
+                        actor,
+                        sequence,
+                        edits,
+                        older,
+                    }
+                }
+                Some(false) => self.refusal(actor, sequence, "edit.not-the-creator"),
+                None => self.refusal(actor, sequence, "edit.creator-not-read-yet"),
+            };
             return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
         }
         // A Soul with no body here waits for its birth (C3); a leave has nothing to retire.
@@ -3918,7 +3964,8 @@ impl Clock {
                             None => Err("intent.not-an-edit"),
                         }
                     }
-                    (true, Err(_)) => Err("intent.not-an-edit"),
+                    // The kept edits' question was answered as it came (#8862).
+                    (true, Ok(edit::wire::Asked::Kept(_)) | Err(_)) => Err("intent.not-an-edit"),
                 }
             }
             // A Soul puts its held thing down (E4, #3604): checked off the clock thread, committed at a tick.
@@ -5049,7 +5096,9 @@ impl Clock {
                     }
                     // #7688: what the undo or redo put back or took away, and the ground near it, judged again.
                     self.places_again(c.part.effects.iter().map(|e| e.envelope.node).collect());
-                    self.receipts.index(&c.part.effects);
+                    // An undo's entries name the edit it reverses as their cause, so the index by intent has none of
+                    // them: its receipt lists its own (#8862), at most one each of the 4096 nodes an edit may change.
+                    let entries = c.part.effects.iter().map(|e| e.envelope.sequence).collect();
                     self.effects.extend(c.part.effects.iter().cloned());
                     let weather = sets_weather(&c.part);
                     self.parts.push(c.part);
@@ -5062,11 +5111,11 @@ impl Clock {
                     if weather {
                         self.weather_back(now);
                     }
-                    self.end(id, |k| Answer::Receipt {
+                    self.end(id, |_| Answer::Receipt {
                         actor,
                         sequence,
                         intent: id,
-                        entries: k.receipts.entries(id).to_vec(),
+                        entries,
                         names: BTreeMap::new(),
                     });
                 }
@@ -5231,7 +5280,10 @@ impl Clock {
                 let before = sim::edit::undo::Before::of(
                     self.replica.tree(),
                     c.checked.reads.iter().map(|(_, id)| *id),
-                );
+                )
+                .closing(self.replica.tree(), &|t, parent| {
+                    self.closed.holds(t, parent)
+                });
                 let mut commit = || {
                     sim::edit::commit_guarded_classes(
                         &mut self.replica,
@@ -5298,7 +5350,9 @@ impl Clock {
                     }
                     // Kept for its undo after E6's write, so its inverse sets the weather's next change back too and
                     // the world node's hash it left is the one that write left (#5073 follow-up).
-                    self.history.record(&before, &self.replica, &part, step);
+                    let closes = |t: &replica::tree::Tree, parent| self.closed.holds(t, parent);
+                    self.history
+                        .record_told(&before, &self.replica, &part, step, &closes);
                     self.end(id, |k| Answer::Receipt {
                         actor,
                         sequence,
@@ -11332,6 +11386,10 @@ pub fn start<S: Storage + 'static>(
     let walkers = (editing || cfg.wear.is_some() || set_downs.is_some())
         .then(|| Arc::new(buildsafe::Moving::default()));
     let creator = cfg.creator.take();
+    let edits_of = EditsOf {
+        named: cfg.edits.as_ref().map(|w| w.creator),
+        record: creator.clone(),
+    };
     // #7688: the served place classes go to the edit checker, which judges them again after each edit.
     let place_classes = cfg.place_classes.take().filter(|_| walkers.is_some());
     let judges_places = place_classes.is_some();
@@ -11415,6 +11473,7 @@ pub fn start<S: Storage + 'static>(
     // one complete cache: restored records, the pre-clock checkpoint's records, and this seal's incremental records.
     let first = world.seal()?;
     kept.keep(&first);
+    let closed = cfg.closed.clone();
     let syncs = syncs::start(
         world.frozen(),
         kept,
@@ -11532,6 +11591,8 @@ pub fn start<S: Storage + 'static>(
         ways_gone: false,
         edited: Vec::new(),
         history: sim::edit::undo::History::default(),
+        closed,
+        creator: edits_of,
         steps: BTreeMap::new(),
         undone: Vec::new(),
         walkers,

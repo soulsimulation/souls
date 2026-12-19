@@ -147,6 +147,8 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    `souls:moved`, `souls:changed` and `souls:removed`; an undo `souls:undone` and a redo `souls:redone`. With the actor
    `[2, creator]` they are the rows God Mode's edit log reads (`apps/web/src/v2-engine/edit-log.ts`), only the days
    and split hours whose counts (rule 10) count one of them.
+   Its creator is told of an edit kept out of them, while the world keeps it for undo, by the world itself (#8862,
+   `v2/docs/intents.md` rule 15), never here.
    A thing that changes holder has a row under itself (#8801, `part_rows`), read from the change, since a set-down's
    record names no event and a crew's events are at the crew: `souls:taken` (into its actor's hand), `souls:given`
    (into another's), `souls:lifted` (by a crew), `souls:set-down`, `souls:put` (into a place of a thing) or

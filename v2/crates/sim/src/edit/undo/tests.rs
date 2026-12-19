@@ -1204,3 +1204,134 @@ fn a_rows_edit_and_its_undo_and_redo_carry_only_the_rows_they_change() {
         Some(65)
     );
 }
+
+// --- What the creator is told (#8862) ---------------------------------------------------------------------------------
+
+#[test]
+fn the_kept_edits_say_what_they_did_where_and_what_an_undo_took_back() {
+    let mut w = W::new(KEPT_MOST);
+    let (room, cr, key, _) = w.furnish(Some("walls"));
+    let h = w.header.clone();
+    let box_kind = kind(&h, "souls:crate");
+    let closes = |t: &Tree, parent: Id| {
+        let n = t.handle(parent).and_then(|h| t.node(h));
+        n.is_some_and(|n| *n.kind() == box_kind)
+    };
+    // A key out of the crate, as the world records an edit: with its own rule of what is closed.
+    let edit = |w: &mut W, ops: Vec<Op>| {
+        let edit = Edit {
+            claim: None,
+            intent: w.intents.mint().expect("an id"),
+            actor: w.creator(),
+            planned: w.live.version(),
+            ops,
+        };
+        let copy = w.live.frozen();
+        let planned = plan(check(edit, &copy, &w.world).expect("checked"), &copy, None);
+        let planned = planned.expect("planned");
+        w.at += 1_000;
+        let reads = planned.checked.reads.iter().map(|(_, id)| *id);
+        let before = Before::of(w.live.tree(), reads).closing(w.live.tree(), &closes);
+        let c = commit(&mut w.live, &mut w.minter, &planned, &[], w.at).expect("committed");
+        w.history
+            .record_told(&before, &w.live, &c.part, None, &closes);
+        c
+    };
+    edit(
+        &mut w,
+        vec![Op::Remove {
+            node: Ref::Node(key),
+        }],
+    );
+    let again = place(0, &kind(&h, "souls:key"), Ref::Node(cr), spot(0, Some(1)));
+    let new = edit(&mut w, vec![again]).names[&0];
+    let name = |s: &str| Name::new(s).unwrap();
+    let in_crate = Some((cr, name("souls:crate")));
+    let thing = |did, node, kind: &str, parent: &Option<(Id, Name)>, closed| Thing {
+        did,
+        node,
+        kind: name(kind),
+        parent: parent.clone(),
+        closed,
+    };
+
+    let (told, older) = w.history.told(0, 64);
+    assert_eq!((told.len(), older), (3, 0));
+    let placed = thing(Did::Placed, new, "souls:key", &in_crate, true);
+    assert_eq!(told[0].things, std::slice::from_ref(&placed));
+    let removed = thing(Did::Removed, key, "souls:key", &in_crate, true);
+    assert_eq!(told[1].things, [removed], "a thing that is gone is named");
+    // What was placed with things in it is one thing, and the build's step it was.
+    let at_root = Some((w.root, name("souls:place")));
+    let furnished = thing(Did::Placed, room, "souls:room", &at_root, false);
+    assert_eq!(told[2].things, [furnished]);
+    let step = told[2].step.clone().expect("a step");
+    assert_eq!(step, ("house".to_owned(), "walls".to_owned()));
+    assert!(told[0].at > told[1].at && told[1].at > told[2].at);
+    assert!(told.iter().all(|e| e.state == State::Made));
+
+    // An undo and its redo are the same edit, told as it was made, with when it turned.
+    let undo = w.undo(&mut ok()).expect("undone");
+    let (now, _) = w.history.told(0, 64);
+    assert_eq!((now.len(), now[0].state), (3, State::Undone));
+    assert_eq!(
+        now[0].things,
+        std::slice::from_ref(&placed),
+        "what the undo took back"
+    );
+    assert_eq!(
+        (now[0].first, now[0].turned),
+        (first(&undo.part), Some(w.at))
+    );
+    assert_eq!(now[0].at, told[0].at);
+    assert_eq!(now[1], told[1], "the next an undo takes back");
+    w.redo().expect("redone");
+    let (now, _) = w.history.told(0, 64);
+    assert_eq!(
+        (now[0].state, &now[0].things),
+        (State::Redone, &vec![placed])
+    );
+
+    // Page by page, and nothing once it is no longer kept.
+    let (page, older) = w.history.told(0, 2);
+    assert_eq!((page.len(), older), (2, 1));
+    let (rest, older) = w.history.told(page[1].first, 2);
+    assert_eq!((rest, older), (vec![told[2].clone()], 0));
+    assert_eq!(w.history.told(999_999, 2), (Vec::new(), 0));
+    assert_eq!(History::default().told(0, 64), (Vec::new(), 0));
+
+    // A thing that goes together with the closed container it is in is still told as in one, and who did it is named.
+    let gone = |id| Op::Remove {
+        node: Ref::Node(id),
+    };
+    edit(&mut w, vec![gone(new), gone(cr)]);
+    let (told, _) = w.history.told(0, 1);
+    let removed = thing(Did::Removed, new, "souls:key", &in_crate, true);
+    assert_eq!(told[0].things[0], removed);
+    let its_crate = &told[0].things[1];
+    assert_eq!((its_crate.node, its_crate.closed), (cr, false));
+    let Actor::Creator(me) = w.creator() else {
+        panic!("a creator")
+    };
+    assert_eq!((told[0].by, told[0].turned_by), (Some(me), None));
+    w.undo(&mut ok()).expect("undone");
+    assert_eq!(w.history.told(0, 1).0[0].turned_by, Some(me));
+}
+
+#[test]
+fn an_edit_of_many_things_is_told_with_the_first_of_them_and_a_count() {
+    let mut w = W::new(KEPT_MOST);
+    let (room, ..) = w.furnish(None);
+    let h = w.header.clone();
+    let many = 2 * THINGS_MOST as u64 + 1;
+    let ops = (0..many)
+        .map(|n| {
+            let at = spot(10 * (n as i64 + 1), None);
+            place(n, &kind(&h, "souls:crate"), Ref::Node(room), at)
+        })
+        .collect();
+    w.edit(ops, None);
+    let (told, _) = w.history.told(0, 1);
+    assert_eq!(told[0].things.len(), THINGS_MOST);
+    assert_eq!(told[0].more, many - THINGS_MOST as u64);
+}
