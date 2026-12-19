@@ -802,8 +802,27 @@ impl Asked<'_> {
     /// asked (#8531): a step refused at once is no way out. Not refused where R2 cannot say (no kinds, an argument or
     /// a thing the other form reads that this input lacks).
     fn refused_now(&self, form: &str) -> bool {
+        self.refused_as(None, form)
+    }
+
+    /// [`Self::refused_now`], asked by body `actor` in place of the act's own (#8721: whether another may start it).
+    fn refused_as(&self, actor: Option<&Value>, form: &str) -> bool {
         let (Some(_), Some(act)) = (self.kinds[0].obj(), self.act.obj()) else {
             return false;
+        };
+        let moved;
+        let state = match (actor, self.state.obj()) {
+            (Some(a), Some(s)) => {
+                moved = Value::Obj(
+                    s.iter()
+                        .map(|(k, v)| {
+                            (k.clone(), if k == "actor" { a.clone() } else { v.clone() })
+                        })
+                        .collect(),
+                );
+                &moved
+            }
+            _ => self.state,
         };
         let act = Value::Obj(
             act.iter()
@@ -821,7 +840,7 @@ impl Asked<'_> {
         let v = decide_parts(
             Some(self.kinds[0]),
             Some(&act),
-            Some(self.state),
+            Some(state),
             Some(&asker),
         );
         v.get("verdict").and_then(Value::str) == Some("no")
@@ -929,37 +948,59 @@ impl Asked<'_> {
         offered(entry, node, false).map(|name| format!("{name} on {}", said(node)))
     }
 
-    /// #8721: the wait for another body's act, where the act that moves this thing's own field `field` up (`up`) or
-    /// down is one only the ends of a link may start (its `who` names the link) and the actor is none of them: "wait
-    /// for <ends> to <form>, then ask again". R2 names no fix there, since the actor cannot start it; without this the
-    /// refusal leaves nothing to do. None where no such act is in the entry, or the actor may start it.
-    fn others_move(&self, field: &str, up: bool) -> Option<String> {
+    /// #8721: the act of another body's that moves this thing's own field `field` up (`up`) or down, where only the
+    /// ends of a link may start it (its `who` names the link), the actor is none of them, and at least one of them may
+    /// start it now (R2 asked as that end). R2 names no fix there, since the actor cannot start it. `Ok`: the wait,
+    /// "wait for <ends> to <form>, then ask again". `Err`: the fact without the promise ("rises only by <form>, which
+    /// <ends> may start"), where that act takes the asked form's own `who` link from everyone (`unlink`, `from: all`),
+    /// so asking again after it would be refused in turn. None where no such act is in the entry, the actor may start
+    /// it, or none of its ends may now.
+    fn others_move(&self, field: &str, up: bool) -> Option<Result<String, String>> {
         let this = self.act.get("this");
         let asked = self.act.get("form").and_then(Value::str);
         let forms = self.entry.get("forms").and_then(Value::obj)?;
+        let role = asked
+            .and_then(|a| self.entry.get("forms")?.get(a)?.get("who")?.get("link")?.str());
         let mut names: Vec<&(String, Value)> = forms.iter().collect();
         names.sort_by(|a, b| a.0.cmp(&b.0));
         names.into_iter().find_map(|(name, f)| {
             if Some(name.as_str()) == asked || f.get("starts").and_then(Value::str) != Some("act") {
                 return None;
             }
-            let moves = f
-                .get("effects")
-                .and_then(Value::arr)
-                .unwrap_or(&[])
-                .iter()
-                .any(|e| {
-                    e.get("change").and_then(Value::str) == Some("set")
-                        && e.get("rate").is_none()
-                        && ["of", "node", "on"].iter().all(|k| e.get(k).is_none())
-                        && e.get("field").and_then(Value::str) == Some(field)
-                        && matches!(e.get("by"), Some(Value::Int(b)) if *b != 0 && (*b > 0) == up)
-                });
+            let effects = f.get("effects").and_then(Value::arr).unwrap_or(&[]);
+            let moves = effects.iter().any(|e| {
+                e.get("change").and_then(Value::str) == Some("set")
+                    && e.get("rate").is_none()
+                    && ["of", "node", "on"].iter().all(|k| e.get(k).is_none())
+                    && e.get("field").and_then(Value::str) == Some(field)
+                    && matches!(e.get("by"), Some(Value::Int(b)) if *b != 0 && (*b > 0) == up)
+            });
             let link = f.get("who")?.get("link")?.str()?;
             let ends = self.ends(this, "links", link);
-            (moves && !ends.is_empty() && !self.is_among(ends)).then(|| {
-                let who: Vec<String> = ends.iter().map(said).collect();
-                format!("wait for {} to {name}, then ask again", listed(&who))
+            if !moves || ends.is_empty() || self.is_among(ends) {
+                return None;
+            }
+            let who: Vec<String> = ends
+                .iter()
+                .filter(|e| !self.refused_as(Some(*e), name))
+                .map(said)
+                .collect();
+            if who.is_empty() {
+                return None;
+            }
+            let ends_role = role.is_some_and(|r| {
+                effects.iter().any(|e| {
+                    e.get("change").and_then(Value::str) == Some("unlink")
+                        && e.get("link").and_then(Value::str) == Some(r)
+                        && e.get("from").and_then(Value::str) == Some("all")
+                })
+            });
+            let who = listed(&who);
+            Some(if ends_role {
+                let way = if up { "rises" } else { "falls" };
+                Err(format!("{way} only by {name}, which {who} may start"))
+            } else {
+                Ok(format!("wait for {who} to {name}, then ask again"))
             })
         })
     }
@@ -1109,24 +1150,25 @@ impl Asked<'_> {
         Some(match step {
             "put" => "put down what you hold".to_owned(),
             "take" => {
-                // In another body's hand: a pick up would be refused in turn, so the way out is the holder's give,
-                // in the words a take of the same thing is refused with (`held-by-another`, #8721).
-                if let Some(h) = &self.holder {
-                    return Some(format!("ask {h} to give it, or wait until it is free"));
-                }
                 let thing = fix.get("thing");
                 let kind = fix
                     .get("kind")
                     .or_else(|| self.node(thing)?.get("kind"))
                     .and_then(Value::str);
                 let fills = kind.map_or(Some(1), |k| self.fills(k))?;
-                // A kind by its exact id, with no article, as every refusal names one.
-                let take = format!(
-                    "pick_up {}",
-                    of("thing")
-                        .or_else(|| of("kind"))
-                        .unwrap_or_else(|| "it".to_owned())
-                );
+                // In another body's hand: a pick up would be refused in turn, so the way out is the holder's give,
+                // in the words a take of the same thing is refused with (`held-by-another`, #8721); a give into
+                // hands too full is refused too, so they are emptied first.
+                let take = match &self.holder {
+                    Some(h) => format!("ask {h} to give it, or wait until it is free"),
+                    // A kind by its exact id, with no article, as every refusal names one.
+                    None => format!(
+                        "pick_up {}",
+                        of("thing")
+                            .or_else(|| of("kind"))
+                            .unwrap_or_else(|| "it".to_owned())
+                    ),
+                };
                 match self.hands() {
                     Some((_, all)) if all < fills => return None,
                     Some((free, _)) if free < fills => {
@@ -1397,7 +1439,12 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
             (_, Some(n)) if *found > n => Some(false),
             _ => None,
         };
-        way = up.and_then(|up| asked.others_move(&text("field"), up));
+        let field = text("field");
+        match up.and_then(|up| asked.others_move(&field, up)) {
+            Some(Ok(wait)) => way = Some(wait),
+            Some(Err(fact)) => out.push_str(&format!("; its {} {fact}", field.replace('_', " "))),
+            None => {}
+        }
     }
     if let Some(step) = way.or_else(|| asked.next(verdict.get("fix")))
         && !own_slot
@@ -1832,6 +1879,7 @@ mod tests {
                 include_str!("../../../../content/kinds/food/tea_caddy.json"),
                 include_str!("../../../../content/kinds/games/chess_table.json"),
                 include_str!("../../../../content/kinds/games/card_table.json"),
+                include_str!("../../../../content/kinds/play/petanque_piste.json"),
                 include_str!("../../../../content/kinds/gathering/lecture.json"),
                 include_str!("../../../../content/kinds/kitchen/pot.json"),
                 include_str!("../../../../content/kinds/land/sand_garden.json"),
