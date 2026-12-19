@@ -62,6 +62,11 @@ fn progress_once(frame: &[u8]) -> bool {
     true
 }
 
+thread_local! {
+    /// The words of the last refusal answered on this test's thread.
+    static REFUSED: std::cell::RefCell<String> = std::cell::RefCell::default();
+}
+
 const LINEAGE: Scope = Scope([0xd4; 16]);
 const CHAIR: &str = include_str!("../../replica/fixtures/seats/chair.diag");
 
@@ -654,8 +659,10 @@ impl Client {
             (Some(Value::Uint(2)), _) => match a.get(&4) {
                 Some(Value::Text(t)) => {
                     // The refusal's words (field 8), for reading.
-                    if let Some(Value::Text(d)) = a.get(&8) {
-                        println!("refused {}: {}", t.as_str(), d.as_str());
+                    if let Some(Value::Bytes(d)) = a.get(&8) {
+                        let d = String::from_utf8_lossy(d).into_owned();
+                        println!("refused {}: {d}", t.as_str());
+                        REFUSED.with(|r| *r.borrow_mut() = d);
                     }
                     Err(t.as_str().to_owned())
                 }
@@ -1020,6 +1027,218 @@ fn a2_refusals_leave_the_thing_held_and_two_hands_are_counted() {
     let r = run.replay();
     assert_eq!(at(&r, crate_()).0, Some(ground()));
     assert_eq!(free(&r, body), 2, "both hands free");
+    run.stop();
+}
+
+/// #8798: the point the last refusal names to walk to, µm.
+fn named_point() -> (i64, i64) {
+    let words = REFUSED.with(|r| r.borrow().clone());
+    let at = words
+        .split("stand at (")
+        .nth(1)
+        .and_then(|w| w.split(')').next())
+        .unwrap_or_else(|| panic!("a point to walk to: {words}"));
+    let mut mm = at.split(", ").map(|n| n.parse::<i64>().expect("whole mm"));
+    (mm.next().unwrap() * 1000, mm.next().unwrap() * 1000)
+}
+
+/// #8798: a thing put down by a Soul 15 m from the place its words name jumped there. Each word that names a place is
+/// refused `out-of-reach` and the thing stays in the hand; from the point the refusal names the same words are done,
+/// the thing within a form's reach of the body (1.5 m); a body's own `put` is refused as the set-down is. The same
+/// for a two-handed crate, and the log gives the same place after a restart.
+#[test]
+fn i8798_a_thing_is_put_down_only_within_reach() {
+    let (run, mut a, _b) = serve("i8798");
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    a.act("test:take", Some(vessel()), BTreeMap::new())
+        .expect("the take lands");
+    let held = at(&run.replay(), vessel());
+    assert_eq!(held.0, Some(body), "held by the body");
+    let s = first_spot();
+    let far = (s.x, s.z + 15_000_000);
+    walk_to(&mut a, far.0, far.1);
+    let by = |w: &str, anchor: Id| {
+        let mut m = word(w);
+        m.insert(2, anchor.to_value());
+        m
+    };
+    // The crate has no front; `in_front_of` and `behind` are asked of a table in the planner's own test.
+    for w in ["next_to", "against", "in", "on"] {
+        let down = a.act(SET_DOWN, Some(vessel()), by(w, crate_()));
+        println!("#8798 {w}, from 15 m: {down:?}");
+        assert_eq!(down, Err("out-of-reach".to_owned()), "{w}");
+        assert_eq!(at(&run.replay(), vessel()), held, "{w}: still in the hand");
+        named_point();
+    }
+    let text = |w: &str| Value::Bytes(w.as_bytes().to_vec());
+    let put = a.act(
+        "test:place",
+        Some(rack()),
+        named(&[
+            ("thing", vessel().to_value()),
+            ("at", text("next_to")),
+            ("anchor", crate_().to_value()),
+        ]),
+    );
+    assert_eq!(put, Err("out-of-reach".to_owned()), "a body's own put");
+    assert_eq!(at(&run.replay(), vessel()), held, "still in the hand");
+    // From the point named, the same words.
+    let (x, z) = named_point();
+    walk_to(&mut a, x, z);
+    a.act(SET_DOWN, Some(vessel()), by("next_to", crate_()))
+        .expect("put down from the point named");
+    let down = at(&run.replay(), vessel());
+    assert_eq!(down.0, Some(ground()), "on the open ground");
+    let me = track(&run, body).last().copied().expect("where it stands");
+    let d = ((down.2.x - me.x).pow(2) + (down.2.z - me.z).pow(2)).isqrt();
+    println!("#8798 put down {d} um from the body");
+    assert!(d <= 1_500_000, "within its reach: {d} um");
+    // A thing of another shape: the crate, from 15 m.
+    a.act("test:take", Some(crate_()), BTreeMap::new())
+        .expect("the crate is taken");
+    walk_to(&mut a, far.0, far.1);
+    let far_crate = a.act(SET_DOWN, Some(crate_()), by("next_to", rack()));
+    assert_eq!(far_crate, Err("out-of-reach".to_owned()), "a crate");
+    assert_eq!(at(&run.replay(), crate_()).0, Some(body), "still held");
+    let bytes = run.bytes();
+    run.stop();
+    let (again, _a2, _b2) = serve_on("i8798-restart", Mem::with(bytes), None);
+    assert_eq!(
+        at(&again.replay(), vessel()),
+        down,
+        "the log gives the same"
+    );
+    assert_eq!(at(&again.replay(), crate_()).0, Some(body), "still held");
+    again.stop();
+}
+
+/// #8798: [`world`] with a chair where the first birth's seat is, a table 1 m north of it and another 8 m north.
+fn world_dining() -> Replica {
+    let mut r = world();
+    let s = first_spot();
+    let v = r.version();
+    let seat = Vec3::new(s.x, 0, s.z - 300_000);
+    // The seat's point, as a world gives a placed chair of its entry: a body sits in slot 1, 450 mm up.
+    let slot = BTreeMap::from([(
+        sim::ground::scene::F_SLOTS,
+        Value::Array(vec![Value::Array(
+            [1u64, 0, 450, 0].map(Value::Uint).to_vec(),
+        )]),
+    )]);
+    let table = |n: u64, node: u64, out: i64| {
+        let at = Vec3::new(seat.x, 0, seat.z - out);
+        create_with(v + n, id(node), RACK, ground(), at, crate_box())
+    };
+    let part = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(r.header().hash().to_bytes())),
+        (
+            2,
+            Value::Array(vec![
+                create_with(v, chair(), RACK, ground(), seat, slot),
+                table(1, 31, 1_000_000),
+                table(2, 32, 8_000_000),
+            ]),
+        ),
+    ])))
+    .unwrap();
+    r.apply(&Part::read(&part).unwrap())
+        .expect("the chair and the tables");
+    r
+}
+
+/// #8798: a seated Soul puts a thing on the table in front of it, and not on one across the room.
+#[test]
+fn i8798_a_seated_soul_reaches_the_table_in_front_and_not_one_across_the_room() {
+    let (run, mut a, _b) = serve_built(
+        "i8798-seat",
+        Mem::with(Vec::new()),
+        None,
+        world_dining,
+        false,
+    );
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    a.act("test:take", Some(vessel()), BTreeMap::new())
+        .expect("the take lands");
+    let held = at(&run.replay(), vessel());
+    assert_eq!(held.0, Some(body), "held by the body");
+    let sat = a.act("eden:sit", Some(chair()), BTreeMap::new());
+    println!("#8798 sit: {sat:?}; now {:?}", at(&run.replay(), body));
+    sat.expect("Ada sits");
+    let on = |table: u64| {
+        let mut m = word("on");
+        m.insert(2, id(table).to_value());
+        m
+    };
+    let across = a.act(SET_DOWN, Some(vessel()), on(32));
+    assert_eq!(across, Err("out-of-reach".to_owned()), "across the room");
+    assert_eq!(at(&run.replay(), vessel()), held, "still in the hand");
+    a.act(SET_DOWN, Some(vessel()), on(31))
+        .expect("put on the table in front");
+    let r = run.replay();
+    let (parent, _, p) = at(&r, vessel());
+    println!("#8798 from the seat: on {parent:?} at {p:?}");
+    assert_ne!(parent, Some(body), "out of the hand");
+    assert_eq!(p.y, 800_000, "on the table's top");
+    run.stop();
+}
+
+/// #8798: [`world`] with a low sheet 8 m square round the first birth, 10 mm high: walked over, but no thing is set
+/// down on the ground it covers.
+fn world_covered() -> Replica {
+    let mut r = world();
+    let sheet = [0u64, 0, 4_000, 4_000, 0, 0, 10].map(Value::Uint).to_vec();
+    let fields = BTreeMap::from([(
+        sim::ground::scene::F_SOLIDS,
+        Value::Array(vec![Value::Array(sheet)]),
+    )]);
+    let sheet = create_with(r.version(), id(33), RACK, ground(), first_spot(), fields);
+    let part = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(r.header().hash().to_bytes())),
+        (2, Value::Array(vec![sheet])),
+    ])))
+    .unwrap();
+    r.apply(&Part::read(&part).unwrap()).expect("the sheet");
+    r
+}
+
+/// #8798: where no thing can be set down, a Soul's own set-down is refused, a restart leaves the thing in its hand, and
+/// its leave still ends, the thing where it stood: the world's own set-down is never judged by the room or the reach.
+#[test]
+fn i8798_a_restart_and_a_leave_where_there_is_no_room_end_as_before() {
+    let (run, mut a, _b) = serve_built(
+        "i8798-room",
+        Mem::with(Vec::new()),
+        None,
+        world_covered,
+        false,
+    );
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    a.act("test:take", Some(vessel()), BTreeMap::new())
+        .expect("the take lands");
+    let held = at(&run.replay(), vessel());
+    assert_eq!(held.0, Some(body), "held by the body");
+    let down = a.act(SET_DOWN, Some(vessel()), word("here"));
+    assert_eq!(down, Err("setdown.no-room".to_owned()), "no room");
+    let (bytes, asked) = (run.bytes(), a.2);
+    run.stop();
+    let (run, mut a, _b) =
+        serve_built("i8798-room-2", Mem::with(bytes), None, world_covered, false);
+    a.2 = asked;
+    assert_eq!(at(&run.replay(), vessel()), held, "still in the hand");
+    let me = track(&run, body)
+        .last()
+        .copied()
+        .unwrap_or_else(|| at(&run.replay(), body).2);
+    a.act(worldd::answers::LEAVE, None, BTreeMap::new())
+        .expect("Ada leaves");
+    assert_eq!(run.body_of(ada()), None, "gone");
+    let (parent, slot, p) = at(&run.replay(), vessel());
+    println!("#8798 left at {me:?}, the thing on {parent:?} at {p:?}");
+    assert_eq!((parent, slot), (Some(ground()), None), "on the ground");
+    assert_eq!((p.x, p.z), (me.x, me.z), "where it stood");
     run.stop();
 }
 
@@ -1793,6 +2012,135 @@ mod makes {
                 "a piece within the {size:?} maker's cut: {a:?}"
             );
         }
+    }
+
+    /// The vessel in the maker's hand, and a rack 1.5 m from it, to the micrometre.
+    fn holding() -> Here {
+        let s = spot();
+        let at = Vec3::new(s.x + 900_000, 0, s.z + 1_200_000);
+        holding_by(at, BTreeMap::new())
+    }
+
+    /// [`holding`], the rack at `at` with `fields`.
+    fn holding_by(at: Vec3, fields: BTreeMap<u64, Value>) -> Here {
+        let mut h = here(&[]);
+        let header = h.copy.header().clone();
+        let hand = Frame {
+            node: maker(),
+            slot: Some(1),
+        };
+        let t = h.mint.mint().unwrap();
+        let taken = sim::slots::hands::transfer(&header, vessel(), Audience::Everyone, hand, t);
+        let next = h.copy.tree().next();
+        let part = sim::setdown::part(&header, next, 1, maker(), Cause::World, taken.to_vec())
+            .expect("the take");
+        h.copy.apply(&part).expect("in its hand");
+        let rack = create_with(h.copy.tree().next(), id(22), RACK, ground(), at, fields);
+        let part = encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(header.hash().to_bytes())),
+            (2, Value::Array(vec![rack])),
+        ])))
+        .unwrap();
+        h.copy.apply(&Part::read(&part).unwrap()).expect("the rack");
+        h
+    }
+
+    impl Here {
+        /// The maker's set-down of the vessel where `word` and the rack say, checked with the maker `dx` µm west.
+        fn put(
+            &mut self,
+            word: replica::kinds::place::Word,
+            dx: i64,
+        ) -> Result<worldd::setdown::Checked, Refusal> {
+            let ask = worldd::setdown::Ask {
+                id: id(99),
+                soul: ada(),
+                body: maker(),
+                thing: vessel(),
+                word,
+                anchor: Some(id(22)),
+                facing: replica::kinds::place::Facing::AsItWas,
+                planned: 0,
+                at: 1_000_000,
+            };
+            let mut who = self.who();
+            // The world names a body's Soul by the body itself (`worldd::buildsafe`).
+            who.soul = maker();
+            who.pose.position.x -= dx;
+            worldd::setdown::check(
+                &ask,
+                &self.copy,
+                Some(&mut self.town),
+                &self.rules,
+                &mut self.mint,
+                &[who],
+                &BTreeMap::new(),
+                Vec::new(),
+            )
+        }
+    }
+
+    /// #8798: the reach is asked again as a set-down is written, against where the body is then. Chosen within reach,
+    /// it stands while the body does, and one that walked 3 m off since is refused `out-of-reach` and told where it
+    /// stood. When the place moved instead, the body is told only to ask again.
+    #[test]
+    fn i8798_a_body_that_walked_away_since_the_check_is_refused() {
+        let mut h = holding();
+        let c = h
+            .put(replica::kinds::place::Word::Here, 0)
+            .unwrap_or_else(|r| panic!("checked: {}: {}", r.name, r.detail));
+        let tree = h.copy.tree();
+        worldd::setdown::still_near(tree, None, &c).expect("it still stands there");
+        let s = spot();
+        let off = Vec3::new(s.x + 3_000_000, 0, s.z);
+        let r = worldd::setdown::near(tree, &c, off).expect_err("it walked away");
+        println!("#8798 {}: {}", r.name, r.detail);
+        assert_eq!(r.name, "out-of-reach");
+        let back = format!("stand at ({}, {}) mm", s.x / 1000, s.z / 1000);
+        assert!(r.detail.contains(&back), "{}", r.detail);
+
+        // On a table that takes things, the table moved 3 m since and the body not: it is told only to ask again.
+        let on_table = |dx: i64| {
+            let at = Vec3::new(s.x + 1_000_000 + dx, 0, s.z);
+            let mut h = holding_by(at, crate_box());
+            let kind = h.rules.kinds.get_mut(&fullname(RACK)).expect("the rack's");
+            kind.children.insert("thing".to_owned());
+            h
+        };
+        let mut h = on_table(0);
+        let c = h
+            .put(replica::kinds::place::Word::On, 0)
+            .unwrap_or_else(|r| panic!("on the table: {}: {}", r.name, r.detail));
+        assert_eq!(c.parent, id(22), "the table holds it");
+        worldd::setdown::still_near(h.copy.tree(), None, &c).expect("neither moved");
+        let moved = on_table(3_000_000);
+        let r = worldd::setdown::still_near(moved.copy.tree(), None, &c)
+            .expect_err("its place went with the table");
+        println!("#8798 {}: {}", r.name, r.detail);
+        assert_eq!(r.name, "out-of-reach");
+        assert!(r.detail.ends_with("; next: ask again"), "{}", r.detail);
+    }
+
+    /// #8798: one measure both times. A thing put exactly as far off as the body reaches (1.5 m) is chosen, and a body
+    /// that did not move is not refused when it is written; 10 µm further it is refused both times.
+    #[test]
+    fn i8798_at_the_very_edge_the_check_and_the_write_agree() {
+        let mut h = holding();
+        let word = replica::kinds::place::Word::In;
+        let c = h
+            .put(word, 0)
+            .unwrap_or_else(|r| panic!("at the edge: {}: {}", r.name, r.detail));
+        let tree = h.copy.tree();
+        worldd::setdown::still_near(tree, None, &c).expect("it did not move");
+        let s = spot();
+        let r = worldd::setdown::near(tree, &c, Vec3::new(s.x - 10, 0, s.z))
+            .expect_err("10 um past the edge, as it is written");
+        assert_eq!(r.name, "out-of-reach");
+        let r = h
+            .put(word, 10)
+            .err()
+            .expect("10 um past the edge, as it is chosen");
+        assert_eq!(r.name, "out-of-reach", "{}", r.detail);
     }
 
     fn written(c: &CheckedMakes) -> Vec<Id> {

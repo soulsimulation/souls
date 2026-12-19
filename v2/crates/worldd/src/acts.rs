@@ -294,6 +294,24 @@ fn puts_in_place(f: &Json, key: &str) -> bool {
         })
 }
 
+/// The slot of the thing that form `f` puts its thing argument `key` into, as bound in `all`: none when no effect puts
+/// it into a slot argument, or that is not a slot of the thing itself.
+fn put_slot<'a>(f: &Json, key: &str, all: &'a skills::form_runner::Args) -> Option<&'a str> {
+    let into = f
+        .get("effects")
+        .and_then(Json::arr)?
+        .iter()
+        .filter(|e| {
+            e.get("change").and_then(Json::str) == Some("reparent")
+                && e.get("what").and_then(|w| w.get("arg")).and_then(Json::str) == Some(key)
+        })
+        .find_map(|e| e.get("into")?.get("arg").and_then(Json::str))?;
+    match all.get(into)? {
+        skills::form_runner::Arg::Name(slot) => Some(slot),
+        _ => None,
+    }
+}
+
 /// Where form `f` puts its thing argument `key` into a place ([`puts_in_place`]), mm in the thing's frame: the stand
 /// point the place names (`stand`, where the body puts it from), else the place's own point (#7196 review). The place
 /// is the slot argument the effect puts it `into`, as bound in `all`. None when the form names no such place, or its
@@ -304,19 +322,7 @@ fn put_point(
     key: &str,
     all: &skills::form_runner::Args,
 ) -> Option<[i64; 3]> {
-    let into = f
-        .get("effects")
-        .and_then(Json::arr)?
-        .iter()
-        .filter(|e| {
-            e.get("change").and_then(Json::str) == Some("reparent")
-                && e.get("what").and_then(|w| w.get("arg")).and_then(Json::str) == Some(key)
-        })
-        .find_map(|e| e.get("into")?.get("arg").and_then(Json::str))?;
-    let skills::form_runner::Arg::Name(slot) = all.get(into)? else {
-        return None;
-    };
-    place_stand(entry, slot)
+    place_stand(entry, put_slot(f, key, all)?)
 }
 
 /// Where a body stands to use slot `slot` of `entry`, mm in the thing's frame: the stand point the place names
@@ -361,7 +367,7 @@ fn selects_other_slot(take: &Json) -> bool {
 /// The free place of `thing`, whose entry is `entry`, that the left-out slot argument `take` is given
 /// ([`thing_slot_pick`]), by its slot's name: a place is full when it holds as many things as its `most` (else one),
 /// and places are ranked across x and z from `anchor`, in the zone's frame. One that `refuses` what is put there, by
-/// the put's own rule, is passed over. With none, what its places that the argument may choose are instead.
+/// its kinds, is passed over. With none, what its places that the argument may choose are instead.
 fn free_place_of(
     tree: &Tree,
     thing: Id,
@@ -446,9 +452,9 @@ fn put_there(f: &Json, key: &str, node: Id, all: &skills::form_runner::Args) -> 
     }
 }
 
-/// Whether slot `slot` of `on` would refuse `thing` when it is put there, by the rule the put's commit asks
-/// ([`replica::tree::Rules::refuses_in`], over the world's kinds as the walkers' town carries them): never for no
-/// thing, or in a world with no bodies.
+/// Whether the kinds slot `slot` of `on` admits leave `thing` out ([`replica::tree::Rules::refuses_in`], over the world's
+/// kinds as the walkers' town carries them): never for no thing, or in a world with no bodies. The write asks this rule
+/// only for a thing with solids, so a thing without would be put there.
 fn refused_there(
     tree: &Tree,
     bodies: Option<&Bodies>,
@@ -589,7 +595,7 @@ fn none_free_refusal(key: &str) -> Refusal {
     )
 }
 
-/// `child-not-admitted`, the name the put itself is refused by, before any walk: no place of `on` that argument `key` may
+/// `child-not-admitted`, the name the write refuses a thing with solids by, before any walk: no place of `on` that argument `key` may
 /// choose takes `thing`, free or not (#8745).
 fn none_takes_refusal(key: &str, thing: Id, on: Id) -> Refusal {
     let show = replica::world_model::show;
@@ -846,6 +852,30 @@ struct Sight<'a> {
 }
 
 impl Sight<'_> {
+    /// #8744: the stand point `point` of `target`, `at` in the zone's frame, when `body` can walk to it now: a place to
+    /// stand ([`Sight::stand_within`]) no further from it than a walk ends from its goal ([`skills::route::AT_GOAL`]).
+    /// Else why not, as far as [`Sight::no_stand`] knows.
+    fn put_stand(
+        &self,
+        body: Id,
+        target: Id,
+        point: &Name,
+        at: Option<Vec3>,
+    ) -> Result<[i64; 2], Option<sim::moves::NoStand>> {
+        // The least reach whose search takes a walk's end in on every side.
+        let reach = 2 * skills::route::AT_GOAL;
+        match self.stand_within(body, target, point, reach) {
+            Some([x, z]) => {
+                let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+                let goal = i128::from(skills::route::AT_GOAL);
+                at.filter(|p| d(p.x, x) + d(p.z, z) <= goal * goal)
+                    .map(|_| [x, z])
+                    .ok_or(None)
+            }
+            None => Err(self.no_stand(body, target, point, reach)),
+        }
+    }
+
     fn with_view<T>(&self, body: Id, f: impl FnOnce(&View<'_>) -> T) -> Option<T> {
         let size = self.builds.get(&body)?.size;
         let mut split = self.split.as_ref()?.try_borrow_mut().ok()?;
@@ -3650,9 +3680,21 @@ pub(crate) fn within_reach(
     reach_between(entry, b, n, more)
 }
 
+/// How far a form's reach goes beyond a thing's edge, µm: [`NEAR_MM`] and `more`, how much further than a standard
+/// body this one reaches (#6521). A set-down's reach is this one too (#8798).
+pub(crate) fn reach_um(more: i64) -> i64 {
+    NEAR_MM * 1_000 + more.max(0)
+}
+
 /// Whether a body at `b` is within a form's reach of a thing of entry `entry` at `n` (both in the zone's frame): its
 /// half size and [`NEAR_MM`], and `more` (µm, how much further than a standard body it reaches), across x and z.
 fn reach_between(entry: &Json, b: Vec3, n: Vec3, more: i64) -> bool {
+    let (gap, reach) = reach_measured(entry, b, n, more);
+    gap <= reach
+}
+
+/// What [`reach_between`] compares, µm: how far across x and z `b` is from `n`, rounded up, and the reach.
+fn reach_measured(entry: &Json, b: Vec3, n: Vec3, more: i64) -> (i128, i128) {
     let half = entry
         .get("geometry")
         .and_then(|g| g.get("bounds_mm"))
@@ -3669,9 +3711,65 @@ fn reach_between(entry: &Json, b: Vec3, n: Vec3, more: i64) -> bool {
                 .unwrap_or(0)
                 / 2
         });
-    let reach = i128::from((half + NEAR_MM) * 1_000) + i128::from(more.max(0));
+    let reach = i128::from(half * 1_000) + i128::from(reach_um(more));
     let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
-    d(b.x, n.x) + d(b.z, n.z) <= reach * reach
+    let square = d(b.x, n.x) + d(b.z, n.z);
+    let down = square.isqrt();
+    (down + i128::from(down * down < square), reach)
+}
+
+/// Why a thing a form puts into a place is too far from where it is put, in the move check's words (#8744, as #8530):
+/// the gap measured and the reach it was compared with (µm), and the next step. The body puts it there from its stand
+/// point: `stand` says where that is when the body can walk there now, or why not.
+fn too_far_to_put(
+    key: &str,
+    thing: Id,
+    (gap, reach): (i128, i128),
+    stand: Result<[i64; 2], Option<sim::moves::NoStand>>,
+) -> String {
+    use sim::moves::NoStand;
+    let next = match stand {
+        Ok([x, z]) => format!(
+            "; next: bring it nearer, then stand at ({}, {}) mm and ask again",
+            x / 1000,
+            z / 1000
+        ),
+        Err(Some(NoStand::InSlot)) => "; next: rise, bring it nearer, then ask again".to_owned(),
+        Err(Some(NoStand::NoPlace)) => "; no place a body may stand is there".to_owned(),
+        Err(Some(NoStand::NotJoined)) => {
+            "; where it is put is not joined on foot to where the body stands".to_owned()
+        }
+        Err(None) => "; next: bring it nearer, then ask again".to_owned(),
+    };
+    format!(
+        "{key}: {} mm to {} from where it is put, reach {} mm{next}",
+        (gap + 999) / 1000,
+        replica::world_model::show(thing),
+        reach / 1000
+    )
+}
+
+/// Whether `thing` is in the hand of a body other than `body`.
+fn in_anothers_hand(tree: &Tree, bodies: Option<&Bodies>, thing: Id, body: Id) -> bool {
+    let at = tree.handle(thing).and_then(|h| tree.node(h)).and_then(|n| {
+        Some(replica::pose::Frame {
+            node: n.parent()?,
+            slot: n.slot(),
+        })
+    });
+    bodies.zip(at).is_some_and(|(b, at)| {
+        sim::slots::hands::holder_other_than(&b.runner.controller, at, body).is_some()
+    })
+}
+
+/// [`too_far_to_put`] for a thing in another body's hand, which the asker cannot bring nearer (#8744). The holder is not
+/// named: the asker may not perceive them.
+fn held_too_far_to_put(key: &str, thing: Id) -> String {
+    format!(
+        "{key}: somebody holds {}, too far from where it is put; next: wait until they put it down, or name another, \
+         then ask again",
+        replica::world_model::show(thing)
+    )
 }
 
 /// Binds a `thing` argument the caller left out by its `select` (E2's closed list, the entry format's `select`;
@@ -4031,8 +4129,8 @@ fn nearest_even(open: &[Open], at: usize, key: &str) -> R<(Id, u64)> {
 /// else, carried by a body or inside a closed container that keeps it from the Soul, the first with a free place
 /// ([`free_place_of`]) that does not refuse the thing put there (`refuses`); two that rank the same are settled as seats
 /// are ([`nearest_even`]). When none has one, why ([`NoPlace`], of the things it may tell of); a select this does not
-/// read is refused `arg-malformed`. Whether it takes the thing, and is still free, the put's commit asks again, as for a
-/// place the caller names.
+/// read is refused `arg-malformed`. Whether it is still free is asked again as the put is written, as for a place the
+/// caller names; whether it takes the thing, only for a thing with solids.
 #[allow(clippy::too_many_arguments)]
 fn other_place(
     tree: &Tree,
@@ -5548,7 +5646,7 @@ impl Acts {
             // known): the body walks there alone, so one further off is refused `out-of-reach` by its name before any
             // walk, never moved to the place from afar. Told before a place none free: the bicycle first.
             let far_off = entry.get("forms").and_then(|f| f.get(form)).and_then(|f| {
-                selected.iter().find(|(key, t)| {
+                selected.iter().find_map(|(key, t)| {
                     let n = tree.handle(*t).and_then(|h| tree.node(h));
                     let put_at = put_point(entry, f, key, &all)
                         .and_then(|p| {
@@ -5557,16 +5655,44 @@ impl Acts {
                             carried(tree, Some(*node), local)
                         })
                         .or_else(|| world_at(tree, *node));
-                    puts_in_place(f, key)
-                        && n.as_ref().and_then(|n| n.parent()) != Some(body)
-                        && !n
-                            .and_then(|n| entry_in(&self.kinds, tree, &n))
-                            .zip(put_at.zip(world_at(tree, *t)))
-                            .is_some_and(|(e, (from, at))| reach_between(&e, from, at, more))
+                    if !puts_in_place(f, key) || n.as_ref().and_then(|n| n.parent()) == Some(body) {
+                        return None;
+                    }
+                    // None: the thing or the place has no known point, so there is nothing to measure.
+                    let measured = n
+                        .and_then(|n| entry_in(&self.kinds, tree, &n))
+                        .zip(put_at.zip(world_at(tree, *t)))
+                        .map(|(e, (from, at))| reach_measured(&e, from, at, more));
+                    if measured.is_some_and(|(gap, reach)| gap <= reach) {
+                        return None;
+                    }
+                    // The stand point the place names (`stand`), by its name in the entry.
+                    let stand = put_slot(f, key, &all)
+                        .and_then(|s| entry.get("slots")?.get(s)?.get("stand")?.str())
+                        .and_then(Name::new);
+                    Some((key.clone(), *t, measured, stand, put_at))
                 })
             });
-            if let Some((key, _)) = far_off {
-                first.get_or_insert(refusal("out-of-reach", key.clone()));
+            if let Some((key, thing, measured, stand, put_at)) = far_off {
+                // An earlier refusal is the one answered: no stand point is searched for (#8744).
+                if first.is_some() {
+                    continue;
+                }
+                let words = match measured {
+                    None => key,
+                    Some(_) if in_anothers_hand(tree, bodies.as_deref(), thing, body) => {
+                        held_too_far_to_put(&key, thing)
+                    }
+                    Some(measured) => {
+                        let place = stand.map_or(Err(None), |p| {
+                            self.with(tree, bodies.as_deref_mut(), tick, |_, w| {
+                                w.reach.put_stand(body, *node, &p, put_at)
+                            })
+                        });
+                        too_far_to_put(&key, thing, measured, place)
+                    }
+                };
+                first = Some(refusal("out-of-reach", words));
                 continue;
             }
             if let Some((key, unfit)) = no_place {
