@@ -193,7 +193,10 @@ fn tree_rules() -> TreeRules {
     };
     TreeRules {
         kinds: BTreeMap::from([
-            (full(PLACE), k("place", &["body", "souls:conversation", SUPPER])),
+            (
+                full(PLACE),
+                k("place", &["body", "souls:conversation", SUPPER]),
+            ),
             (full(WALKER), k("family", &[])),
             (full("souls:conversation"), k("activity", &[])),
             (full(SUPPER), k("activity", &[])),
