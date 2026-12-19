@@ -93,6 +93,159 @@ fn on_floor(
     None
 }
 
+/// The entry a thing of `kind` with `fields` reads its places from: the one it names in field 27 (a Mars seat borrows
+/// `eden:chair`), else its kind's, so a moved seat keeps its places as start-up gave them, at its own slots. A
+/// creator's kind (#6877), defined in `tree`, gives its record's, as start-up reads it ([`crate::places::register`]).
+fn entry_of<'a>(
+    tree: &Tree,
+    entries: &'a Json,
+    kind: &str,
+    fields: &BTreeMap<u64, replica::encode::Value>,
+) -> Option<std::borrow::Cow<'a, Json>> {
+    use std::borrow::Cow;
+    match entries.get(import_eden::entry_name(kind, fields)) {
+        Some(entry) => Some(Cow::Borrowed(entry)),
+        None => replica::kinds::defined::entry_named(tree, kind).map(Cow::Owned),
+    }
+}
+
+/// The places `thing` (of `kind`, with `fields`) declares by `entry`, each where it is now on the floor above the
+/// thing in `tree` (its point, its facing and that floor), with the thing's own boxes on that floor (E11d) and each
+/// place's line of holds and grips. A place under no floor is left out. The one reading of a thing's pose into its
+/// places: a creator's edit ([`Projection::prepare`]) and an ordinary move ([`follow`]) both ask it.
+fn declared(
+    tree: &Tree,
+    ground: Option<Id>,
+    thing: Id,
+    kind: &str,
+    fields: &BTreeMap<u64, replica::encode::Value>,
+    entry: &Json,
+) -> (
+    Vec<PlaceAt>,
+    sim::slots::Footprint,
+    Vec<(u64, Vec<Vec3>, Vec<Vec3>)>,
+) {
+    let entry_kind = import_eden::entry_name(kind, fields);
+    let slots = import_eden::body_slots_of(
+        thing,
+        kind,
+        fields,
+        &[(entry_kind.to_owned(), entry.clone())],
+    );
+    let (mut places, mut own, mut holds) = (Vec::new(), Vec::new(), Vec::new());
+    for slot in slots {
+        let Some((floor, point, facing)) = on_floor(tree, ground, thing, slot.at) else {
+            continue;
+        };
+        if own.is_empty() {
+            own = crate::places::footprint(tree, thing, floor);
+        }
+        holds.push((slot.slot, slot.holds.clone(), slot.grips.clone()));
+        places.push(PlaceAt {
+            turns: slot.turns,
+            thing,
+            place: replica::moves::Place {
+                slot: slot.slot,
+                height: slot.at.y.max(0),
+                stand: [slot.stand.x - slot.at.x, slot.stand.z - slot.at.z],
+            },
+            point,
+            facing,
+            floor,
+            more: slot.more,
+        });
+    }
+    (places, own, holds)
+}
+
+/// Whether `thing` rests under a floor in `tree`: neither it nor any node between it and the floor it is over is in
+/// a slot (a hand's, a carry's frame's, a shelf's), so its pose is its own and no holder's.
+fn at_rest(tree: &Tree, ground: Option<Id>, mut node: Id) -> bool {
+    for _ in 0..64 {
+        let Some(n) = tree.handle(node).and_then(|h| tree.node(h)) else {
+            return false;
+        };
+        if Some(node) == ground || plain(n.kind().as_str()) == FLOOR {
+            return true;
+        }
+        let (Some(p), Some(parent)) = (n.place(), n.parent()) else {
+            return false;
+        };
+        if p.frame.slot.is_some() {
+            return false;
+        }
+        node = parent;
+    }
+    false
+}
+
+/// The places of things moved by ordinary acts follow them (#8385): each of `moved` that has places registered and
+/// now rests under a floor in `tree` (the live tree, after the commit that set it down) has them registered again
+/// from its pose there, read and installed as a creator's move of it is ([`Projection::prepare`] and
+/// [`Projection::install`]: [`declared`], then each stand point moved where a body can stand,
+/// `places::stand_clear`), with its own boxes and its lines of holds. So a sit, a rise, a join and a walk to it use
+/// the floor, point and facing it has now, never where it stood before.
+///
+/// What rests on a moved thing moved with it, so each node under one of `moved` is asked too.
+///
+/// Left as they are: a thing still held or riding a carry (its move is not done, or failed: the old places stay
+/// usable), one a body is in or climbs down (an occupied place is never changed), one that moves on a course or whose
+/// seats run with their cabin (a creator's edit registers its runs; [`Slots::follow`] passes both over), and one whose
+/// entry now places none of its slots under a floor. Returns the things registered again.
+pub fn follow(
+    slots: &mut Slots,
+    town: &mut sim::walk::town::Town,
+    c: &sim::controller::Controller,
+    tree: &Tree,
+    entries: &Json,
+    moved: &BTreeSet<Id>,
+) -> BTreeSet<Id> {
+    let ground = Some(town.ground);
+    let mut done = BTreeSet::new();
+    let mut buildings = None;
+    // What rests on a moved thing moved with it: every node under each, with its own places.
+    let mut all = BTreeSet::new();
+    for &node in moved {
+        subtree(tree, node, &mut all);
+    }
+    for thing in all {
+        if slots.place(thing).is_none()
+            || slots.climbing_on(c, thing).is_some()
+            || !at_rest(tree, ground, thing)
+        {
+            continue;
+        }
+        let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
+            continue;
+        };
+        let (kind, fields) = (n.kind().as_str(), n.fields());
+        let Some(entry) = entry_of(tree, entries, kind, fields) else {
+            continue;
+        };
+        let (mut places, own, holds) = declared(tree, ground, thing, kind, fields, entry.as_ref());
+        if places.is_empty() {
+            continue;
+        }
+        let buildings = buildings.get_or_insert_with(|| town.buildings.clone());
+        let on = town.ground;
+        let view = town.view();
+        for p in &mut places {
+            let floor_y = p.point.y - p.place.height;
+            crate::places::stand_clear(&view, buildings, on, p, floor_y);
+        }
+        if !slots.follow(thing, places) {
+            continue;
+        }
+        slots.footprint(thing, own);
+        for (slot, line, grips) in holds {
+            slots.set_holds(thing, slot, line);
+            slots.set_grips(thing, slot, grips);
+        }
+        done.insert(thing);
+    }
+    done
+}
+
 impl Projection {
     /// Only changed subtrees are visited. Canonical slot parsing sees one affected thing, never the whole world.
     pub fn prepare(
@@ -180,51 +333,20 @@ impl Projection {
                 .handle(thing)
                 .and_then(|h| preview.tree().node(h))
             {
-                // The entry the thing names in field 27 (a Mars seat borrows `eden:chair`), else its kind's: a moved
-                // seat keeps its places as start-up gave them, at its own slots. A creator's kind (#6877), defined in
-                // the world or in this edit, gives its record's, as start-up reads it ([`crate::places::register`]).
-                let entry_kind = import_eden::entry_name(n.kind().as_str(), n.fields());
-                let record = entries
-                    .get(entry_kind)
-                    .is_none()
-                    .then(|| {
-                        replica::kinds::defined::entry_named(preview.tree(), n.kind().as_str())
-                    })
-                    .flatten();
-                if let Some(entry) = entries.get(entry_kind).or(record.as_ref()) {
-                    let slots = import_eden::body_slots_of(
-                        thing,
-                        n.kind().as_str(),
-                        n.fields(),
-                        &[(entry_kind.to_owned(), entry.clone())],
-                    );
-                    for slot in slots {
-                        let Some((floor, point, facing)) =
-                            on_floor(preview.tree(), ground, thing, slot.at)
-                        else {
-                            continue;
-                        };
-                        if own.is_empty() {
-                            own = crate::places::footprint(preview.tree(), thing, floor);
-                        }
-                        holds.push((slot.slot, slot.holds.clone(), slot.grips.clone()));
-                        places.push((
-                            PlaceAt {
-                                turns: slot.turns,
-                                thing,
-                                place: replica::moves::Place {
-                                    slot: slot.slot,
-                                    height: slot.at.y.max(0),
-                                    stand: [slot.stand.x - slot.at.x, slot.stand.z - slot.at.z],
-                                },
-                                point,
-                                facing,
-                                floor,
-                                more: slot.more,
-                            },
-                            named(floor),
-                        ));
-                    }
+                let (kind, fields) = (n.kind().as_str(), n.fields());
+                if let Some(entry) = entry_of(preview.tree(), entries, kind, fields) {
+                    let entry = entry.as_ref();
+                    let found = declared(preview.tree(), ground, thing, kind, fields, entry);
+                    own = found.1;
+                    holds = found.2;
+                    places = found
+                        .0
+                        .into_iter()
+                        .map(|p| {
+                            let floor = named(p.floor);
+                            (p, floor)
+                        })
+                        .collect();
                     // A balloon on its course ends its trips at home again (`places::ride_trips`, as at start-up).
                     if !places.is_empty()
                         && n.fields().contains_key(&replica::schedule::F_COURSE)

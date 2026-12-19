@@ -1913,6 +1913,8 @@ struct Clock {
     rows: Vec<Value>,
     effects: Vec<Effect>,
     parts: Vec<Arc<Part>>,
+    /// How many of this tick's `parts` [`Clock::places_follow`] has read (#8385).
+    places_followed: usize,
     bodies: Option<Bodies>,
     /// Move intents taken since the last tick, committed at the next (I4b).
     moving: Vec<(Id, Asked)>,
@@ -4762,6 +4764,54 @@ impl Clock {
         {
             let _ = tx.send(CheckJob::Release(kept));
         }
+    }
+
+    /// The places of things moved by ordinary acts follow them (#8385): each thing a part committed since the last call
+    /// gave a new parent or pose (a set-down from a hand, a carried or pushed thing's landing, a form's reparent) and
+    /// that has places registered has them registered again where it now rests, as a creator's move of it does
+    /// ([`crate::edit_places::follow`]); the sit by kind files it in the rooms it is now in, and its place classes are
+    /// judged again off the clock, as after an edit. Asked after the tick's set-downs and crews' parts, before its
+    /// forms and moves start, and again before the tick's parts are frozen, so no later tick reads a place where its
+    /// thing stood before. A part that moves no thing with places costs one lookup per change.
+    fn places_follow(&mut self) {
+        let from = std::mem::replace(&mut self.places_followed, self.parts.len());
+        let Some(b) = self.bodies.as_mut() else {
+            return;
+        };
+        let mut moved = BTreeSet::new();
+        for part in self.parts.iter().skip(from) {
+            for e in &part.effects {
+                match &e.body {
+                    Body::Transfer(TransferRec::Leave { node, .. }) => {
+                        moved.insert(*node);
+                    }
+                    Body::Changes(changes) => {
+                        moved.extend(changes.iter().filter_map(|c| match &c.change {
+                            Change::Reparent { node, .. } => Some(*node),
+                            _ => None,
+                        }));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if moved.is_empty() {
+            return;
+        }
+        let tree = self.replica.tree();
+        let again = crate::edit_places::follow(
+            &mut b.slots,
+            &mut b.town,
+            &b.runner.controller,
+            tree,
+            &self.boot,
+            &moved,
+        );
+        if again.is_empty() {
+            return;
+        }
+        b.file_seats(tree, again.iter().copied());
+        self.places_again(again);
     }
 
     /// The tick's checked undos and redos (#3694): each still open is written through the history at this tick, whose
@@ -9369,6 +9419,8 @@ impl Clock {
         self.set_downs(now);
         self.helds(now);
         self.crews_parts(now);
+        // #8385: the places of things this tick's commits moved, before a form or a move of this tick reads them.
+        self.places_follow();
         self.start_forms(now);
         self.start_moves(now);
         self.follow_orders(now);
@@ -9484,6 +9536,9 @@ impl Clock {
             self.unsealed = true;
         }
         at[6] = mark();
+        // #8385: and of things the tick's later commits moved (a form's, a landing set down on the clock).
+        self.places_follow();
+        self.places_followed = 0;
         // 6. The frozen copy, for the checkers and readers.
         let parts = std::mem::take(&mut self.parts);
         if !parts.is_empty() {
@@ -11232,6 +11287,7 @@ pub fn start<S: Storage + 'static>(
         rows: Vec::new(),
         effects: Vec::new(),
         parts: Vec::new(),
+        places_followed: 0,
         bodies: None,
         moving: Vec::new(),
         walks: BTreeMap::new(),
