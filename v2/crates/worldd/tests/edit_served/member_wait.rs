@@ -164,6 +164,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             }
         }
     }
+    fs::write(entries.join("yard_block.json"), BLOCK).unwrap();
     fs::copy(
         kinds.join("body/humanoid.json"),
         entries.join("humanoid.json"),
@@ -220,9 +221,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     // that way, and nearer than a body's radius. The body, 520 mm from it: clear of the part, within a body's room.
     let beside = blocked_by.map(|(b, way)| {
         way.beside(match b {
-            Blocker::Thing => 750_000,
-            // 1.42 m by 1.1 m: its nearer face 140 mm to 300 mm from the way.
-            Blocker::Fixed => 850_000,
+            Blocker::Thing | Blocker::Fixed => 750_000,
             Blocker::Body | Blocker::Approach => 520_000,
         })
     });
@@ -230,7 +229,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     if let (Some(b @ (Blocker::Thing | Blocker::Fixed)), Some(at)) = (blocker, beside) {
         let mut thing = ground(
             match b {
-                Blocker::Fixed => "eden:piano",
+                Blocker::Fixed => "yard:block",
                 _ => "mars:pallet_crates",
             },
             (at.x - x * 1000) / 1000,
@@ -784,6 +783,11 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     replayed_state(&w, &live);
     blocked_by.expect("a blocked build").1
 }
+
+/// A thing the size of the pallet of crates that no crew can carry: it has no grip, no take and no carrying crew.
+const BLOCK: &str = r#"{"format": "souls-entry/1", "kind": "yard:block", "owner": "thing",
+  "geometry": {"bounds_mm": [1000, 1100, 1200]},
+  "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 
 /// A later edit by the creator who staged the world (`place` used the first sequences).
 fn edit_more(w: &Seeded, socket: &Path, author: (Id, Actor), ops: &[Op]) {
