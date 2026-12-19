@@ -190,9 +190,15 @@ impl W {
         let town = self.checker.on(&copy, Some(self.ground), false);
         let known = Known::of(town.expect("the checker's town"));
         let ids = self.ids.clone();
-        let mut planned =
-            sim::edit::plan_classes(checked, &copy, Some(self.ground), Some(&known), CLASSES, ids)
-                .expect("planned");
+        let mut planned = sim::edit::plan_classes(
+            checked,
+            &copy,
+            Some(self.ground),
+            Some(&known),
+            CLASSES,
+            ids,
+        )
+        .expect("planned");
         let kept = planned.take_map().expect("the guard's ground");
         let as_planned = encode(&kept.part().to_value()).unwrap();
         let mut maps = PreparedMaps::prepare_classes(
@@ -266,7 +272,11 @@ impl W {
             self.history.undo(live, &self.world, actor, 9, &mut rule)
         };
         // As `answers` hands an undo on: with no ground for the checker's town, which cuts its own.
-        self.install(checked.maps.expect("maps"), done.expect("undone").part, None);
+        self.install(
+            checked.maps.expect("maps"),
+            done.expect("undone").part,
+            None,
+        );
         cuts
     }
 
@@ -281,8 +291,11 @@ impl W {
             let of = t.surfaces_for(size).expect("a prepared class");
             of.iter()
                 .map(|(n, s)| {
-                    // The pieces are numbered as they were cut: compared by what they are.
-                    let mut p: Vec<String> = s.pieces().iter().map(|p| format!("{p:?}")).collect();
+                    // The pieces are numbered as they were cut, and one cut away is left empty (`Surface::replace`):
+                    // compared by what they are, the empty ones aside.
+                    let real = s.pieces().iter().filter(|p| !p.vertices.is_empty());
+                    let mut p: Vec<String> = real.map(|p| format!("{p:?}")).collect();
+                    assert!(!p.is_empty(), "{size:?}: {n:?} has ground");
                     p.sort();
                     (*n, p)
                 })
@@ -297,10 +310,14 @@ impl W {
         let links = |t: &Town| -> BTreeSet<String> {
             let rows = t.map.links().into_iter().zip(t.map.link_pieces());
             rows.map(|(l, on)| {
-                let piece = |p: &u32| format!("{:?} {:?}", t.map.patch_of(*p).square, t.map.piece(*p));
+                let piece =
+                    |p: &u32| format!("{:?} {:?}", t.map.patch_of(*p).square, t.map.piece(*p));
                 let mut on: Vec<String> = on.iter().map(piece).collect();
                 on.sort();
-                format!("{:?} {:?} {} {:?} {:?} {on:?}", l.id, l.kind, l.door, l.blocked, l.ends)
+                format!(
+                    "{:?} {:?} {} {:?} {:?} {on:?}",
+                    l.id, l.kind, l.door, l.blocked, l.ends
+                )
             })
             .collect()
         };
@@ -321,7 +338,10 @@ fn an_undo_of_a_land_edit_cuts_the_ground_once_and_equals_the_whole() {
         let (cuts, [planned, prepared]) = w.land(SPOT, h, level);
         let differ = planned.iter().zip(&prepared).filter(|(a, b)| a != b);
         let differ = differ.count() + planned.len().abs_diff(prepared.len());
-        println!("{what}: {cuts} cuts; {} bytes planned, {differ} differ prepared", planned.len());
+        println!(
+            "{what}: {cuts} cuts; {} bytes planned, {differ} differ prepared",
+            planned.len()
+        );
         assert_eq!((cuts, differ), (1, 0), "{what}: one cut, one part");
         w.equals_the_whole(what);
         // Its undo.
@@ -331,7 +351,10 @@ fn an_undo_of_a_land_edit_cuts_the_ground_once_and_equals_the_whole() {
         let tiles = |t: &replica::tree::Tree| {
             t.node(t.handle(w.ground).unwrap()).unwrap().fields()[&F_TILES].clone()
         };
-        assert!(tiles(w.live.tree()) == tiles(&flat), "{what} undone: flat again");
+        assert!(
+            tiles(w.live.tree()) == tiles(&flat),
+            "{what} undone: flat again"
+        );
         w.equals_the_whole(&format!("{what} undone"));
         assert_eq!(cuts, 1, "{what} undone: the guard's cut is the maps'");
     }
@@ -355,6 +378,9 @@ fn an_undo_on_another_basis_than_its_guards_is_cut_again_and_equals_the_whole() 
         "the checker's town cut the undo's ground itself"
     );
     let cuts = w.undo(true, &source);
-    assert_eq!(cuts, 2, "the redo's ground is cut on the walkers' own basis");
+    assert_eq!(
+        cuts, 2,
+        "the redo's ground is cut on the walkers' own basis"
+    );
     w.equals_the_whole("a hill redone");
 }
