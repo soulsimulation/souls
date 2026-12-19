@@ -53,7 +53,7 @@ import { disposeSkeletons } from '../../lib/three-resources.ts';
 import { seatHeight } from './fixtures.ts';
 import {blendWaterFoot} from './water-foot-blend.ts';
 import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armsOf, clamp01, contact, curlHand, legTo, legsOf, palm, place, setWorldQuat, smooth, spineOf, swing, turn, type Arm, type Leg, type Spine } from './rig.ts';
-import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, kneelDrop, shoulderAt, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
+import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, kneelDrop, reachBend, reachTurn, shoulderAt, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
 import { groundFootLift } from './ground-foot-fit.ts';
 import { flightOf, gaitAt, stairFootTarget, type Flight, type Gait } from './stair-gait.ts';
 import {measureStairRigContact,stairContactEnvelope,stairBearingRotation,type StairRigContact} from './stair-rig-contact.ts';
@@ -334,6 +334,8 @@ type View = {
   restAgeAtWalk?: number;
   /** #8856: the rest clock when the reach under way (at a place the world names) began out of an idle stand; absent: no such reach. */
   restAgeAtReach?: number;
+  /** #8856: the reach that has just ended, or was cut short: where to, with which hand, and where (x, z) and which way the body stood then. */
+  prevReach?: { at: readonly [number, number, number]; hand: 'left' | 'right'; from: readonly [number, number]; yaw: number };
   partner?: string;
   partnerP?: THREE.Vector3;
   /** entry 35 (hand-games.ts): holding hands / an offered hand, and a rock-paper-scissors count; the tick drawn and the
@@ -510,6 +512,10 @@ export type SampledHuman = {
   restAgeAtWalk?: number;
   /** #8856: the rest clock when the reach under way (at a place the world names) began out of an idle stand; absent: no such reach. */
   restAgeAtReach?: number;
+  /** #8856: the reach that has just ended, or was cut short: where to, with which hand, and where (x, z) and which way the body stood then. */
+  prevReach?: { at: readonly [number, number, number]; hand: 'left' | 'right'; from: readonly [number, number]; yaw: number };
+  /** #8856: of a pose in or just after a reach that a fade starts from: `p` and `yaw` are where the body stood then, not where it is now. */
+  stood?: boolean;
 };
 export type { Hands };
 /** A gripped part's pose over the last two ticks (hand points follow the interpolated part). */
@@ -590,6 +596,11 @@ export const GESTURE_FADE = 1.4;
 /** #8856: an idle gesture playing when a reach at the world's place starts fades out over this long, s: gone before
  *  the hand is on its way back (take-gestures.ts), so the reach's end finds none to cut. */
 const GESTURE_REACH = 0.6;
+/** #8856: a body on its feet leans over for a thing beyond its arm, this far at most, rad (farther, it folds over the table
+ *  rather than leans); a near thing keeps the reach's own small lean (activity-poses.ts). A lean cut short straightens
+ *  over REACH_LEAN_OUT, s. */
+const REACH_LEAN = 0.12, REACH_LEAN_MAX = 50 * Math.PI / 180;
+export const REACH_LEAN_OUT = 0.5;
 /** #6871: through a seat glide, the share of it the right foot's step waits after the left's begins, a stepping foot's
  *  lift at mid-step (m), and the share of its step it rises (and lands) before (after) it moves along. */
 const SEAT_STEP_LAG = 0.25, SEAT_STEP_LIFT = 0.08, SEAT_STEP_RISE = 0.12;
@@ -1169,7 +1180,7 @@ export class HumanViews {
       v.restAge = f.restAge;
       v.walkAge = f.walkAge;
       v.restAgeAtWalk = f.restAgeAtWalk;
-      v.restAgeAtReach = f.restAgeAtReach;
+      v.restAgeAtReach = f.restAgeAtReach; v.prevReach = f.prevReach;
       v.prevAct = f.prevActivity ?? (spanBack ? span!.activity : undefined);v.prevInstrument=f.prevInstrument;
       v.prevDuration = spanOn && spanNow! >= span!.end && v.prevAct === span!.activity ? (span!.end - span!.start) / 1e6 : f.prevActivityDuration;
       v.prevWaveDuration=f.prevWaveDuration;v.waveRestAge=f.waveRestAge;v.waveSamples=spanOn?gestureWaves(f.waveSamples,span!,spanNow!):f.waveSamples;v.waveClock=f.waveClock;
@@ -1591,7 +1602,14 @@ export class HumanViews {
     const carryFeet = carryIdle && hasHands && freeBody && sitW === 0 && !water && !waterFrom && !lib.water && !gait && !fp && !runFallback
       && !lib.posture && !lib.still && !act?.lying && !v.handHold && !v.rps && !v.partner && !v.propWanted && !v.shore;
     const handGame = handGameActive(v) && freeBody && sitW === 0 && !hasHands && !gripping;
-    if (!(v.formPress || footFit || freeFootFit || runFallback || waterFrom || water || expression || Math.abs(gaze) > 1e-5 || sitW > 0 || warmW > 0 || gripping || hasHands || posed || gait || fp || proneW > 0 || act || lib.cur || lib.prev || wantProp || canonicalHeld || handGame || floorTransition || freeStandingContacts)) return;
+    // #8856: the lean of a reach, on top of everything else the body does: the bend its place asks for, by how far out the reach is
+    const leanTo = sitW === 0 && freeBody && !SEATED.has(v.base) && !posed && !gait && !fp && !gripping && !hasHands && proneW === 0 && v.dims && v.spine && !act?.lying
+      ? v.activity === 'reach' ? v.handAt && act0?.reach ? { at: v.handAt, hand: reachHand ?? 'right', from: [h.position.x, h.position.z] as const, yaw, k: act0.reach } : null
+        : v.prevReach && v.since !== undefined && v.since < REACH_LEAN_OUT ? { ...v.prevReach, k: (activityFrame('reach', 'idle', tSec, h.name, { since: v.prevDuration ?? 9 })?.reach ?? 0) * (1 - smooth(v.since / REACH_LEAN_OUT)) } : null : null;
+    const lean = leanTo && leanTo.k > 0 ? reachLean(v, leanTo) * leanTo.k : 0;
+    // (a walk draws no activity's frame: the reach's own small lean straightens here too)
+    const leanLeft = leanTo && v.activity !== 'reach' && !own ? REACH_LEAN * leanTo.k : 0;
+    if (!(lean > 0 || leanLeft > 0 || v.formPress || footFit || freeFootFit || runFallback || waterFrom || water || expression || Math.abs(gaze) > 1e-5 || sitW > 0 || warmW > 0 || gripping || hasHands || posed || gait || fp || proneW > 0 || act || lib.cur || lib.prev || wantProp || canonicalHeld || handGame || floorTransition || freeStandingContacts)) return;
     for (const s of v.saved) { s.p.copy(s.o.position); s.q.copy(s.o.quaternion); }
     v.layered = true;
     _fwd.set(Math.cos(yaw), 0, Math.sin(yaw)); // engine yaw 0 faces +x; holder.rotation.y = -yaw
@@ -1639,6 +1657,8 @@ export class HumanViews {
       if (footFit && !seatClip) fitGroundFeet(v, h);
       else if (freeFootFit && !seatClip) { const support = uprightLegs(v, h); if (support > 0) fitGroundFeet(v, h, support); }
       if (sitW <= 0 && pz.bend > 1e-4 && v.spine) bendTorso(v.spine, pz.bend);
+      if (lean > 0) leanOver(v, lean, leanTo!.hand);
+      if (leanLeft > 0) bendTorso(v.spine!, leanLeft);
     }
     if (keep) {
       v.saved.forEach((s, k) => (s.o.position.lerp(keep![k].p, proneW), s.o.quaternion.slerp(keep![k].q, proneW)));
@@ -2032,6 +2052,7 @@ export class HumanViews {
       if (act.lookYaw) head.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(UP.clone().applyQuaternion(parentQ), act.lookYaw));
       h.updateMatrixWorld(true);
     }
+    if (lean > 0) lookAtReach(v, leanTo!.at, lean + leanLeft + (act?.lean ?? 0) + (act?.look ?? 0), (leanTo!.hand === 'left' ? 1 : -1) * reachTurn(lean), smooth(lean / 0.35));
     if (canonicalHeld && v.prop) v.prop.obj.visible = false;
     if (wantProp && !canonicalHeld) {
       if (!v.prop || v.prop.kind !== wantProp) { if (v.prop) h.remove(v.prop.obj); v.prop = { kind: wantProp, obj: makeProp(wantProp) }; h.add(v.prop.obj); }
@@ -2186,9 +2207,12 @@ export class HumanViews {
     // the key, so a pose kept from an earlier frame is exactly the one this frame would work out
     const displayBoundary=Math.round((time-c.age)*1e6)/1e6;
     if(!origin){
+      // #8856: a reach is at a place in the world, so a pose in one is worked out where the body stood then, once: worked out
+      // where a body that has walked off and turned is now, its arm followed the thing round the body, and the elbow flipped
+      const stood=(s:SampledHuman)=>s.stood?{p:s.p,yaw:s.yaw}:{p:[...v.cur.p] as [number,number,number],yaw:v.cur.yaw};
       // #8653: all a pose is made from: its own moment and every one before it in the fade, so a pose is kept when the next
       // half-second window comes in the middle of a fade (twenty bodies worked theirs out again in that one frame)
-      const made=sources.map((s,i)=>JSON.stringify([s.at,s.hands,s.sample,displayBoundary-(c.at-s.at),i?s.age:0])),here=JSON.stringify([h.position.toArray(),v.cur.yaw,v.cur.p]);
+      const made=sources.map((s,i)=>JSON.stringify([s.at,s.hands,s.sample,displayBoundary-(c.at-s.at),i?s.age:0,stood(s.sample)])),here=sources.every(s=>s.sample.stood)?'':JSON.stringify([h.position.toArray(),v.cur.yaw,v.cur.p]);
       const key=(i:number)=>here+made.slice(i).join();
       let start=sources.length-1;
       for(let i=0;i<sources.length;i++){const found=cache.get(key(i));if(found){origin=found;start=i-1;break;}}
@@ -2204,7 +2228,7 @@ export class HumanViews {
           for(const projection of heldProjections(source.sample.heldEntries,source.sample.nativeHands)){
             const probe=this.heldPictureFactory?.(projection.entry,'probe');if(!probe)return;probe.dispose();
           }
-          const sample={...source.sample,id:h.name,p:[...v.cur.p] as [number,number,number],yaw:v.cur.yaw,heldArmKnown:true,
+          const sample={...source.sample,id:h.name,...stood(source.sample),heldArmKnown:true,
             heldArmOrigin:origin&&prior?{at:prior.at,age:prior.age,hands:[...new Set(sources.slice(i+1).flatMap(s=>s.hands))],sample:prior.sample,drawn:origin,context:c.context}:undefined};
           if(sample.bodyModel)evaluator.setBodyTemplates(new Map([[sample.bodyModel,v.rig.template]]));
           evaluator.setFrame([sample],displayBoundary-(c.at-source.at));evaluator.render(1);
@@ -3243,6 +3267,36 @@ function postureLegs(v: View, pz: Posture) {
     }
     legTo(l, v.ankle[i], goal, kp, 0.999, q);
   });
+}
+
+/** #8856: how much farther than the reach's own small lean this body, where it stands in a reach, bends for it, rad. */
+function reachLean(v: View, { at, hand, from, yaw }: NonNullable<SampledHuman['prevReach']>): number {
+  const c = Math.cos(yaw), s = Math.sin(yaw), x = at[0] - from[0], z = at[2] - from[1], lat = z * c - x * s;
+  const t: Target = { f: x * c + z * s, lat: hand === 'left' ? Math.min(lat, -0.01) : Math.max(lat, 0.01), up: at[1] - v.rig.holder.position.y };
+  return reachBend(v.dims!, t, REACH_LEAN, REACH_LEAN_MAX) - REACH_LEAN;
+}
+
+/** #8856: the body bent at the hips by `bend`: the hips go back to balance it and down only as far as the legs need to
+ *  stay on the feet, which stay where they are; the chest turns the reaching
+ *  shoulder forward; the arm that does not reach hangs. */
+function leanOver(v: View, bend: number, hand: 'left' | 'right') {
+  const d = v.dims!, back = shoulderAt(d, { ...NEUTRAL, bend }).back;
+  postureLegs(v, { ...NEUTRAL, bend, drop: Math.max(0, d.hipH - d.ankleH - Math.sqrt(Math.max(0, (0.998 * d.legLen) ** 2 - back * back))) * smooth(bend / 0.2) });
+  bendTorso(v.spine!, bend);
+  turn(v.spine!.torso, V().copy(UP).multiplyScalar(Math.cos(bend)).addScaledVector(_fwd, Math.sin(bend)), (hand === 'left' ? -1 : 1) * reachTurn(bend));
+  v.rig.holder.updateMatrixWorld(true);
+  dangle(v, bend, v.arms.map((_, i) => armSide(v, i) === hand ? 1 : 0), 0);
+  v.rig.holder.updateMatrixWorld(true);
+}
+
+/** #8856: a head that a lean has pitched by `pitch` and turned to the right by `turned` looks at the thing reached for, as far as a neck turns, by share `k`. */
+function lookAtReach(v: View, at: readonly [number, number, number], pitch: number, turned: number, k: number) {
+  const head = v.spine?.head; if (!head) return;
+  const to = V().set(at[0], at[1], at[2]).sub(head.getWorldPosition(V())), f = to.dot(_fwd), side = to.dot(_right), parentQ = head.parent!.getWorldQuaternion(new THREE.Quaternion()).invert();
+  const down = Math.max(-0.7, Math.min(0.5, Math.atan2(-to.y, Math.max(0.05, Math.hypot(f, side))) - pitch)), aside = Math.max(-0.6, Math.min(0.6, Math.atan2(side, Math.max(0.05, f)) - turned));
+  head.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(_right.clone().applyQuaternion(parentQ), -down * k));
+  head.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(UP.clone().applyQuaternion(parentQ), -aside * k));
+  v.rig.holder.updateMatrixWorld(true);
 }
 
 /** Foot pitch (rad about the right axis, − = toes down): pointed, the top of the foot on the deck — lying, and kneeling up from it. */

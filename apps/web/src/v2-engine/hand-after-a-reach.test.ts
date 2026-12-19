@@ -31,9 +31,9 @@ async function template(name: string) {
   return templateFromGltf(name, mesh);
 }
 
-/** A take or a put by a standing body: the hand (1 left, 2 right), how far ahead the thing is (mm), and what cuts the reach
+/** A take or a put by a standing body: the hand (1 left, 2 right), how far ahead and to the right the thing is (mm), and what cuts the reach
  *  short, µs after the world's moment: a walk, or another move. */
-type Reach = { mode: 'take' | 'put'; hand: 1 | 2; ahead?: number; walk?: number; move?: [name: string, after: number, lasts: number] };
+type Reach = { mode: 'take' | 'put'; hand: 1 | 2; ahead?: number; aside?: number; walk?: number; move?: [name: string, after: number, lasts: number] };
 function takesOf(r: Reach) {
   const b = new V2Bridge({ rulesVersion: 'hand-after-a-reach/1' }), rot = [Q, 0, 0, 0] as const;
   const node = (id: string, parent: string | null, kind: string, pos: number[], extra = {}) => ({ id, parent, kind, pos, slot: null as number | null, rot, at: null, ...extra });
@@ -41,7 +41,7 @@ function takesOf(r: Reach) {
   const to = r.mode === 'take' ? inHand : onTable;
   b.receive({ t: 'snapshot', s: { nodes: [node('w.0', null, 'souls:place@1', [0, 0, 0], { family }),
     node('k.1', null, 'souls:kind@1', [0, 0, 0], { defines: CUP, entry: enc({ owner: 'thing', points: { grip: { role: 'grip', at_mm: [0, 40, 0] } } }) }),
-    node('k.2', null, 'souls:kind@1', [0, 0, 0], { defines: TABLE, entry: enc({ owner: 'thing', slots: {} }) }), node('t.1', 'w.0', TABLE, [0, 0, 0], { slots: [[2, 0, 760, r.ahead ?? 450, 0, 1]] }),
+    node('k.2', null, 'souls:kind@1', [0, 0, 0], { defines: TABLE, entry: enc({ owner: 'thing', slots: {} }) }), node('t.1', 'w.0', TABLE, [0, 0, 0], { slots: [[2, r.ahead ?? 450, 760, r.aside ?? 0, 0, 1]] }),
     node('b.7', 'w.0', BODY, [0, 0, 0], { soul: 'fixture-soul' }), r.mode === 'put' ? { ...cup, parent: 'b.7', slot: r.hand } : cup], removed: [] } } as never);
   const moves = r.move ? [{ body: 'b.7', name: r.move[0], start: AT + r.move[1], ends: [AT + r.move[1] + r.move[2] / 2, AT + r.move[1] + r.move[2]], target: null, run: 'm' }] : [];
   for (let n = 0; n < 20; n++) {
@@ -79,7 +79,10 @@ function play(tpl: Awaited<ReturnType<typeof template>>, r: Reach, phase: number
 const ONE_FRAME = 0.12;
 const REACHES: [string, Reach][] = [['a take with the left hand', { mode: 'take', hand: 1 }], ['a take with the right hand', { mode: 'take', hand: 2 }], ['a put', { mode: 'put', hand: 1 }],
   ['a take a walk cuts short', { mode: 'take', hand: 1, walk: 100_000 }], ['a put a walk cuts short', { mode: 'put', hand: 1, walk: 400_000 }],
-  ['a take a wave cuts short', { mode: 'take', hand: 1, move: ['souls:wave', 400_000, 2_000_000] }], ['a nod just after a take', { mode: 'take', hand: 1, move: ['souls:nod', 900_000, 1_500_000] }]];
+  ['a take a wave cuts short', { mode: 'take', hand: 1, move: ['souls:wave', 400_000, 2_000_000] }], ['a nod just after a take', { mode: 'take', hand: 1, move: ['souls:nod', 900_000, 1_500_000] }],
+  // beyond the arm, the body leans over for it (below): in, out, and straightening when cut short
+  ['a far take', { mode: 'take', hand: 1, ahead: 900, aside: 350 }], ['a far put', { mode: 'put', hand: 2, ahead: 900, aside: 350 }], ['a far take a walk cuts short', { mode: 'take', hand: 1, ahead: 900, walk: 100_000 }],
+  ['a far take a wave cuts short', { mode: 'take', hand: 1, ahead: 900, move: ['souls:wave', 400_000, 2_000_000] }]];
 
 test('#8856: around a standing take or put neither hand jumps, whatever the body did before and does next, and the thing stays in the hand', async (t) => {
   setHumanGround(() => 0);
@@ -93,6 +96,45 @@ test('#8856: around a standing take or put neither hand jumps, whatever the body
           assert.deepEqual(far, [], `${phase} s into the idle turns`);
           for (const x of f) if (Math.abs(x.ms) > 1) assert.equal(x.holds, r.mode === 'take' ? x.ms > 0 : x.ms < 0, `${x.ms.toFixed(0)} ms: the thing in the hand or not`);
         }
+      });
+    }
+  } finally { setHumanGround(null); }
+});
+
+/** At one moment, in the body's own frame (m, rad): the palm from the thing's grip, how far the chest is bent forward, where the
+ *  head is and how far it looks from the thing, and the feet. */
+function stance(f: Frame, grip: THREE.Vector3) {
+  const v = [...(f.body as unknown as { views: Map<string, { spine: { body: THREE.Object3D; torso: THREE.Object3D; head: THREE.Object3D }; legs: { foot: THREE.Object3D }[] }> }).views.values()][0];
+  const at = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3()).sub(f.root.position), head = at(v.spine.head), hips = at(v.spine.body);
+  const faces = new THREE.Vector3(0, 0, 1).applyQuaternion(v.spine.head.getWorldQuaternion(new THREE.Quaternion()));
+  return { short: f.palm.left.distanceTo(grip), bent: Math.atan2(head.x - hips.x, head.y - hips.y), hips, looksOff: faces.angleTo(grip.clone().sub(head)), feet: v.legs.map((l) => at(l.foot)) };
+}
+const DEG = Math.PI / 180;
+test('#8856: a standing body leans over for a thing beyond its arm, its feet where they were and its eyes on it, and hardly for a near one', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      const lean = (ahead: number, aside: number) => {
+        const grip = new THREE.Vector3(ahead / 1000, 0.8, aside / 1000), seen: { ms: number; s: ReturnType<typeof stance> }[] = [];
+        play(tpl, { mode: 'take', hand: 1, ahead, aside }, 17.5, (f) => seen.push({ ms: f.ms, s: stance(f, grip) }));
+        const near = (ms: number) => seen.reduce((a, b) => (Math.abs(b.ms - ms) < Math.abs(a.ms - ms) ? b : a)).s;
+        return { before: near(-500), out: near(0), after: near(1_000), seen };
+      };
+      await t.test(`${name}: 0.97 m away`, () => {
+        const { before, out, after, seen } = lean(900, 350);
+        assert.ok(out.bent > 35 * DEG && out.bent < 60 * DEG, `bent ${(out.bent / DEG).toFixed(0)} degrees`);
+        assert.ok(out.short < 0.3, `the palm ${out.short.toFixed(2)} m short of it`); // 0.49 to 0.50 before: the rest is for the world, which lets a thing be taken from here
+        assert.ok(out.looksOff < 0.35, `the head looks ${(out.looksOff / DEG).toFixed(0)} degrees past it`);
+        assert.ok(out.hips.x < before.hips.x && before.hips.y - out.hips.y < 0.03, 'the hips go back, not down');
+        for (const { ms, s } of seen) s.feet.forEach((foot, i) => assert.ok(foot.distanceTo(before.feet[i]) < 0.02, `${ms.toFixed(0)} ms: a foot ${(foot.distanceTo(before.feet[i]) * 1000).toFixed(0)} mm from where it stood`));
+        for (let i = 1; i < seen.length; i++) assert.ok(Math.abs(seen[i].s.bent - seen[i - 1].s.bent) < 6 * DEG, `${seen[i].ms.toFixed(0)} ms: the body bends ${((seen[i].s.bent - seen[i - 1].s.bent) / DEG).toFixed(0)} degrees in one frame`);
+        assert.ok(Math.abs(after.bent - before.bent) < 3 * DEG, 'upright again');
+      });
+      await t.test(`${name}: within the arm`, () => {
+        const { out } = lean(350, -100);
+        assert.ok(out.short < 0.03, `the palm ${out.short.toFixed(2)} m from it`);
+        assert.ok(out.bent < 15 * DEG, `bent ${(out.bent / DEG).toFixed(0)} degrees`);
       });
     }
   } finally { setHumanGround(null); }

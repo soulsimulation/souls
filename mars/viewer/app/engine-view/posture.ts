@@ -123,6 +123,32 @@ function reachErr(d: Dims, p: Posture, ts: Target[], reach: number) {
   return { err, close };
 }
 
+/** #8856: the share of its length an arm reaches for a small thing with, and how far the chest turns to bring that arm's
+ *  shoulder forward, rad, fully from a lean of REACH_TURN_FULL beyond the least. */
+const REACH_ARM = 0.97, REACH_TURN = 30 * DEG, REACH_TURN_FULL = 25 * DEG;
+/** The turn of the chest (the reaching shoulder forward) in a lean `more` beyond the least. */
+export const reachTurn = (more: number) => { const k = Math.max(0, Math.min(1, more / REACH_TURN_FULL)); return REACH_TURN * k * k * (3 - 2 * k); };
+/** #8856: how far a body on its feet bends at the hips for one hand to reach `t`, rad: the least bend, from `least` on,
+ *  that brings the thing within the arm's reach, or, where none up to `most` does, the one that brings the shoulder
+ *  nearest to it. The knees stay as they are: a person leans over a table, they do not squat at it. */
+export function reachBend(d: Dims, t: Target, least: number, most: number): number {
+  const side = t.lat >= 0 ? 1 : -1;
+  const far = (bend: number) => {
+    const s = shoulderAt(d, { ...NEUTRAL, bend }), turn = reachTurn(bend - least), on = d.shHalf * Math.sin(turn);
+    return Math.hypot(t.f - s.f - on * Math.cos(bend), t.up - s.up + on * Math.sin(bend), t.lat - side * d.shHalf * Math.cos(turn)) - REACH_ARM * d.armLen;
+  };
+  const n = Math.max(1, Math.ceil((most - least) / DEG)), step = (most - least) / n;
+  let best = least, short = far(least), before = short;
+  if (short <= 0) return least;
+  for (let i = 1; i <= n; i++) {
+    const bend = least + i * step, now = far(bend);
+    if (now <= 0) return bend - step * now / (now - before);
+    if (now < short) [best, short] = [bend, now];
+    before = now;
+  }
+  return best;
+}
+
 /** Pelvis drop of a one-knee kneel for this rig: hip joints straight above a knee resting on the floor. */
 export const kneelDrop = (d: Dims) => Math.max(0, d.hipH - (KNEE_Y + d.thigh));
 
