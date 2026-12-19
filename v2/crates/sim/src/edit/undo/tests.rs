@@ -1204,3 +1204,67 @@ fn a_rows_edit_and_its_undo_and_redo_carry_only_the_rows_they_change() {
         Some(65)
     );
 }
+
+/// #8380: an edit that changes nothing is a batch of its own: its undo writes nothing and leaves the edit before it in
+/// place, also when another writer has since changed the node it read; the edit before it is undone by the next undo.
+#[test]
+fn an_edit_that_changed_nothing_is_undone_alone_and_never_blocks_the_undos_before_it() {
+    const ROWS: u64 = 90;
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, key, _) = w.furnish(None);
+    let row = |b: u8| {
+        Value::Array(vec![
+            Value::Uint(0),
+            Value::Uint(0),
+            Value::Bytes(vec![b; 64]),
+        ])
+    };
+    w.edit(
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: ROWS,
+            to: Value::Array(vec![row(1)]),
+        }],
+        None,
+    );
+    w.set(key, 7, None);
+    let same = vec![Op::Rows {
+        node: Ref::Node(cr),
+        field: ROWS,
+        rows: vec![row(1)],
+    }];
+    let state = w.state();
+    let c = w.edit(same, None);
+    assert!(c.part.effects.is_empty(), "nothing is written");
+    assert_eq!(w.state(), state);
+    // Another writer changes the node the edit read.
+    w.foreign(
+        cr,
+        Change::Set {
+            node: cr,
+            field: FIELD,
+            to: Value::Uint(5),
+            by: None,
+        },
+    );
+    let state = w.state();
+    let r = w.undo(&mut ok()).expect("the edit of nothing is undone");
+    assert!(r.part.effects.is_empty(), "its undo writes nothing");
+    assert_eq!(w.state(), state, "and leaves the edit before it in place");
+    let r = w.redo().expect("and redone");
+    assert!(r.part.effects.is_empty());
+    assert_eq!(w.state(), state);
+    w.undo(&mut ok()).expect("undone again");
+    let r = w.undo(&mut ok()).expect("then the edit before it");
+    assert_eq!(r.part.effects.len(), 1);
+    assert_ne!(w.state(), state);
+    let tree = w.live.tree();
+    let held = tree
+        .node(tree.handle(key).expect("the key"))
+        .expect("the key");
+    assert_eq!(
+        held.fields().get(&FIELD),
+        Some(&Value::Uint(0)),
+        "the key's value before it"
+    );
+}

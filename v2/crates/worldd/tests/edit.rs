@@ -2788,3 +2788,83 @@ fn i8380_a_hill_on_a_tile_is_written_whole_or_as_cells_by_the_switch() {
     let reread = w.close();
     assert_eq!(field(&reread), want, "kept across a restart");
 }
+
+/// #8380: rows that leave their field as it is write nothing: no set of the whole field, no effect at all. The edit
+/// is done, with nothing changed; other operations of its batch commit as written.
+#[test]
+fn i8380_rows_that_change_nothing_write_nothing() {
+    use replica::edit::cells;
+    const ROWS: u64 = 90;
+    let mut w = W::new();
+    let (_, cr, key) = w.furnish();
+    let row = i8380_rows(&mut w, cr, ROWS);
+    let arr = |v: Value| match v {
+        Value::Array(a) => a,
+        _ => panic!("a row"),
+    };
+    // A cells row of no amounts: made for a change, its numbers then set to 0.
+    let Value::Map(mut none) =
+        cells::write(&arr(row(2, 100)), &arr(row(2, 500))).expect("a cells row")
+    else {
+        panic!("a map")
+    };
+    none.insert(9, Value::Bytes(vec![0; 32 * 32]));
+    for (what, rows) in [
+        ("a whole row the field holds", vec![row(2, 100)]),
+        ("a cells row of no amounts", vec![Value::Map(none.clone())]),
+    ] {
+        let v = w.live.version();
+        let state = state_hash(w.live.tree()).expect("a hash");
+        let planned = i8380_planned(
+            &mut w,
+            v,
+            vec![Op::Rows {
+                node: Ref::Node(cr),
+                field: ROWS,
+                rows: rows.clone(),
+            }],
+        )
+        .expect("checked");
+        w.at += 1_000;
+        let c = commit(&mut w.live, &mut w.minter, &planned, &w.bodies, w.at)
+            .unwrap_or_else(|r| panic!("{what}: done, not refused: {r:?}"));
+        println!(
+            "i8380 {what}: part {} bytes, {} effects, version {v} to {}",
+            c.part.stored().len(),
+            c.part.effects.len(),
+            w.live.version()
+        );
+        assert!(c.part.effects.is_empty(), "{what}: no effect");
+        assert!(
+            c.part.stored().len() < 100,
+            "{what}: {} bytes",
+            c.part.stored().len()
+        );
+        assert_eq!(state_hash(w.live.tree()).expect("a hash"), state, "{what}");
+        // With another operation in the batch, that one commits and the rows add nothing to it.
+        let c = w
+            .edit(
+                w.creator(),
+                v,
+                vec![
+                    Op::Rows {
+                        node: Ref::Node(cr),
+                        field: ROWS,
+                        rows,
+                    },
+                    Op::Set {
+                        node: Ref::Node(key),
+                        field: FIELD,
+                        to: Value::Uint(v),
+                    },
+                ],
+            )
+            .unwrap_or_else(|r| panic!("{what}: the batch commits: {r:?}"));
+        assert!(
+            c.part.stored().len() < 1_000,
+            "{what}: {} bytes",
+            c.part.stored().len()
+        );
+    }
+    w.close();
+}

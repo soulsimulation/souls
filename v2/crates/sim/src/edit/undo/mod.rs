@@ -826,7 +826,13 @@ impl History {
     fn batch(&self, before: &Before, live: &Replica, part: &Part, step: Option<Step>) -> Batch {
         let tree = live.tree();
         let inverse = inverse(before, tree, part);
-        let mut touched: BTreeSet<Id> = before.nodes.keys().copied().collect();
+        // #8380: a batch that wrote nothing has nothing to take back, so a later change of a node it only read is no
+        // conflict: its undo is done, and the batches before it can be undone after it.
+        let mut touched: BTreeSet<Id> = if part.effects.is_empty() {
+            BTreeSet::new()
+        } else {
+            before.nodes.keys().copied().collect()
+        };
         for e in &part.effects {
             if let Body::Changes(cs) = &e.body {
                 for c in cs {

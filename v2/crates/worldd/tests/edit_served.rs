@@ -5550,8 +5550,236 @@ fn an_oversize_rows_edit_is_refused_by_name_and_the_world_keeps_answering() {
         (2, "edit.too-large"),
         "three writes of a 7 MB field in one batch"
     );
+    // #8380: a row the field already holds changes nothing: done, with no entry. The log still gains the intent as
+    // it was sent; what it gains is printed.
+    std::thread::sleep(Duration::from_secs(2));
+    let log = std::fs::metadata(w.dir.join("log")).unwrap().len();
+    let got = edit(vec![rows(vec![row(0, 7 << 20)])]);
+    assert_eq!(got.kind, 1, "rows that change nothing are done: {got:?}");
+    assert!(got.entries.is_empty(), "with nothing changed: {got:?}");
+    std::thread::sleep(Duration::from_secs(2));
+    let grew = std::fs::metadata(w.dir.join("log")).unwrap().len() - log;
+    println!(
+        "i8380 served: rows that change nothing of a 7 MB field: answer {got:?}, log +{grew} bytes"
+    );
     let got = edit(vec![wall(&w, -30 * M, 30 * M)]);
     assert_eq!(got.kind, 1, "the world still answers and edits: {got:?}");
+}
+
+/// The newest state of the public stream the world writes under `views/`, read by the normal public reader from its
+/// newest baseline through every part after it: the version it stands at. None while no part is published.
+fn public_version(w: &Seeded) -> Option<u64> {
+    use replica::stream::{Pointer, public::PublicPlayer};
+    let text = std::fs::read_to_string(w.dir.join("views/world.json")).ok()?;
+    let world = json::parse(&text).ok()?;
+    let stream = w.dir.join(world.get("stream").and_then(|v| v.str())?);
+    let pointer_bytes = std::fs::read(stream.join("pointer")).ok()?;
+    let pointer = Pointer::read(&pointer_bytes).unwrap();
+    let headers = stream.ancestors().nth(3).unwrap().join("headers");
+    let header = std::fs::read(headers.join(replica::encode::to_hex(&pointer.header))).unwrap();
+    let Value::Map(fields) = decode(&pointer_bytes).unwrap().value else {
+        panic!("the pointer is a map")
+    };
+    let Some(Value::Bytes(generation)) = fields.get(&8) else {
+        panic!("a public stream's pointer names its baseline")
+    };
+    let parts = stream.join("g").join(replica::encode::to_hex(generation));
+    let baseline = std::fs::read(parts.join("baseline")).unwrap();
+    let mut player = PublicPlayer::start(&header, &baseline).expect("the public reader");
+    for n in 0..=pointer.newest? {
+        let bytes = std::fs::read(parts.join(n.to_string())).expect("a published part");
+        player
+            .play(&bytes)
+            .unwrap_or_else(|r| panic!("the public reader plays part {n}: {r:?}"));
+    }
+    Some(player.version())
+}
+
+/// #8380: a creator's rows that change nothing, on a served world. The edit is answered done with no entries; its undo
+/// is done and leaves the edit before it in place, and the next undo takes that one back; the redos come back in the
+/// same order. The public stream plays through it, and a world killed with such an edit as its last starts again with
+/// its state, answers the same edit sent again as before, and takes the next edit and its undo.
+#[test]
+fn i8380_rows_that_change_nothing_are_answered_undone_alone_streamed_and_kept_across_a_restart() {
+    let d = scratch("rows-none");
+    let w = seed(&d, &testworld::generate(1, 0).unwrap().text, 1, (-40, 30));
+    let (id, actor) = creator(0xc3);
+    static_creator(&w, id);
+    let socket = d.join("s");
+    const FIELD: u64 = 90;
+    let row = |k: u64, b: u8| {
+        Value::Array(vec![
+            Value::Uint(k),
+            Value::Uint(0),
+            Value::Bytes(vec![b; 4096]),
+        ])
+    };
+    let connect = || {
+        let s = connect_socket(&socket);
+        s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+        s
+    };
+    let put = |world: &mut UnixStream, bytes: &[u8]| {
+        world
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        world.write_all(bytes).unwrap();
+        socket_answer(world)
+    };
+    // Planned against the newest version seen; asked again when the world changed under it. The intent's bytes too.
+    let (mut sequence, mut planned) = (0, 0);
+    let mut go = |world: &mut UnixStream, what: &str, asked: Asked| loop {
+        sequence += 1;
+        let bytes = asked_intent(&w, actor, sequence, planned, &asked);
+        let got = put(world, &bytes);
+        planned = planned.max(got.version);
+        if got.reason != "edit.stale" {
+            println!("i8380 served: {what}: {got:?}");
+            return (got, bytes);
+        }
+    };
+    let held = |thing: Id| {
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        let n = t
+            .node(t.handle(thing).expect("the wall"))
+            .expect("the wall");
+        n.fields().get(&FIELD).cloned()
+    };
+    // The creator's effects in the log since the last count. An undo's receipt lists no entries whatever it wrote (its
+    // effects name the batch it reverses as their cause, not the intent), so what it wrote is read here.
+    let mut counted = 0;
+    let mut wrote = || {
+        let log = std::fs::read(w.dir.join("log")).unwrap();
+        let n = sim::log::recover(&log)
+            .unwrap()
+            .records
+            .iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .flat_map(|r| replica::effects::Part::read(r).expect("a part").effects)
+            .filter(|e| e.envelope.actor == actor)
+            .count();
+        n - std::mem::replace(&mut counted, n)
+    };
+    let streamed = |version: u64, what: &str| {
+        let end = Instant::now() + Duration::from_secs(60);
+        while public_version(&w).is_none_or(|v| v < version) {
+            assert!(
+                Instant::now() < end,
+                "{what}: the public stream reaches version {version}"
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
+    let (one, two) = (
+        Value::Array(vec![row(0, 1), row(1, 1)]),
+        Value::Array(vec![row(0, 2), row(1, 1)]),
+    );
+
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 60);
+    let mut world = connect();
+    let (got, _) = go(
+        &mut world,
+        "a wall",
+        Asked::Batch(vec![wall(&w, -30 * M, 30 * M)], None),
+    );
+    assert_eq!(got.kind, 1, "{got:?}");
+    let thing = got.names[&1];
+    let set = |to: Value| {
+        Asked::Batch(
+            vec![Op::Set {
+                node: Ref::Node(thing),
+                field: FIELD,
+                to,
+            }],
+            None,
+        )
+    };
+    let rows = |rows: Vec<Value>| {
+        Asked::Batch(
+            vec![Op::Rows {
+                node: Ref::Node(thing),
+                field: FIELD,
+                rows,
+            }],
+            None,
+        )
+    };
+    let (got, _) = go(&mut world, "its rows set", set(one.clone()));
+    assert_eq!(got.kind, 1, "{got:?}");
+    assert_eq!(wrote(), 2, "the wall and its rows");
+    let (got, _) = go(&mut world, "a row changed", rows(vec![row(0, 2)]));
+    assert_eq!((got.kind, got.entries.len()), (1, 1), "{got:?}");
+    assert_eq!(wrote(), 1);
+    assert_eq!(held(thing).as_ref(), Some(&two));
+
+    let (got, _) = go(&mut world, "the same row again", rows(vec![row(0, 2)]));
+    assert_eq!(got.kind, 1, "rows that change nothing are done: {got:?}");
+    assert!(got.entries.is_empty(), "with no entry: {got:?}");
+    assert_eq!(wrote(), 0, "and nothing written");
+    assert_eq!(held(thing).as_ref(), Some(&two));
+
+    let (got, _) = go(&mut world, "undo of nothing", Asked::Undo);
+    assert_eq!(got.kind, 1, "its undo is done: {got:?}");
+    assert_eq!(wrote(), 0, "and writes nothing");
+    assert_eq!(held(thing).as_ref(), Some(&two), "the edit before it stays");
+    let (got, _) = go(&mut world, "undo of the row", Asked::Undo);
+    assert_eq!((got.kind, wrote()), (1, 1), "{got:?}");
+    assert_eq!(
+        held(thing).as_ref(),
+        Some(&one),
+        "the next undo takes it back"
+    );
+    let (got, _) = go(&mut world, "redo of the row", Asked::Redo);
+    assert_eq!((got.kind, wrote()), (1, 1), "{got:?}");
+    assert_eq!(held(thing).as_ref(), Some(&two));
+    let (got, _) = go(&mut world, "redo of nothing", Asked::Redo);
+    assert_eq!((got.kind, wrote()), (1, 0), "{got:?}");
+    let (got, _) = go(&mut world, "no redo left", Asked::Redo);
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, "undo.nothing-to-redo"),
+        "{got:?}"
+    );
+
+    // The stream's reader plays every part, through an edit after it.
+    let (got, _) = go(
+        &mut world,
+        "a wall after it",
+        Asked::Batch(vec![wall(&w, -25 * M, 30 * M)], None),
+    );
+    assert_eq!((got.kind, wrote()), (1, 1), "{got:?}");
+    streamed(got.version, "before the restart");
+
+    // Killed with an edit of nothing as the last one: its answer was sent, so it is on the disk.
+    let (last, bytes) = go(
+        &mut world,
+        "the last before the kill",
+        rows(vec![row(1, 1)]),
+    );
+    assert_eq!((last.kind, last.entries.len()), (1, 0), "{last:?}");
+    drop(world);
+    drop(s);
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 60);
+    let mut world = connect();
+    assert_eq!(held(thing).as_ref(), Some(&two), "kept across the restart");
+    let again = put(&mut world, &bytes);
+    println!("i8380 served: the same edit sent again after the restart: {again:?}");
+    assert_eq!((again.kind, again.entries.len()), (1, 0), "{again:?}");
+    assert_eq!(
+        wrote(),
+        0,
+        "neither it nor the restart wrote for the creator"
+    );
+    let (got, _) = go(&mut world, "a row after the restart", rows(vec![row(1, 3)]));
+    assert_eq!((got.kind, got.entries.len()), (1, 1), "{got:?}");
+    assert_eq!(wrote(), 1);
+    let (got, _) = go(&mut world, "its undo", Asked::Undo);
+    assert_eq!((got.kind, wrote()), (1, 1), "{got:?}");
+    assert_eq!(held(thing).as_ref(), Some(&two));
+    streamed(got.version, "after the restart");
 }
 
 /// The 0.132 release check's gesture (#1960): a Soul's wave on its own body in a served world, three times. Its run
