@@ -1113,27 +1113,34 @@ fn i8798_a_thing_is_put_down_only_within_reach() {
     again.stop();
 }
 
-/// #8798: [`world`] with a chair where the first birth's seat is, a table 1 m north of it and another 8 m north.
+/// [`world_chair`], its chair listing its seat's point, as a chair a creator places does.
 fn world_dining() -> Replica {
-    dining([1, 0, 450, 0])
+    dining(Some([1, 0, 450, 0]))
 }
 
 /// [`world_dining`], the seat's point 400 mm and 300 mm from the middle of its chair (#8813).
 fn world_wide_seat() -> Replica {
-    dining([1, 400, 450, 300])
+    dining(Some([1, 400, 450, 300]))
 }
 
-/// The world of [`world_dining`], its chair's one slot `slot` (`[n, x, y, z]`, mm).
-fn dining(slot: [u64; 4]) -> Replica {
+/// [`world_dining`], its chair listing its seat's point when `listed`; else nothing does, as its entry here gives none.
+fn world_chair(listed: bool) -> Replica {
+    dining(listed.then_some([1, 0, 450, 0]))
+}
+
+/// #8798: [`world`] with a chair where the first birth's seat is, a table 1 m north of it and another 8 m north. The
+/// chair's one slot is `slot` (`[n, x, y, z]`, mm), or it lists none.
+fn dining(slot: Option<[u64; 4]>) -> Replica {
     let mut r = world();
     let s = first_spot();
     let v = r.version();
     let seat = Vec3::new(s.x, 0, s.z - 300_000);
-    // The seat's point, as a world gives a placed chair of its entry: a body sits in slot 1, 450 mm up.
-    let slot = BTreeMap::from([(
-        sim::ground::scene::F_SLOTS,
-        Value::Array(vec![Value::Array(slot.map(Value::Uint).to_vec())]),
-    )]);
+    // The seat's point: a body sits in slot 1, 450 mm up.
+    let slot: BTreeMap<u64, Value> = slot
+        .map(|s| Value::Array(vec![Value::Array(s.map(Value::Uint).to_vec())]))
+        .map(|rows| (sim::ground::scene::F_SLOTS, rows))
+        .into_iter()
+        .collect();
     let table = |n: u64, node: u64, out: i64| {
         let at = Vec3::new(seat.x, 0, seat.z - out);
         create_with(v + n, id(node), RACK, ground(), at, crate_box())
@@ -1189,6 +1196,26 @@ fn i8798_a_seated_soul_reaches_the_table_in_front_and_not_one_across_the_room() 
     println!("#8798 from the seat: on {parent:?} at {p:?}");
     assert_ne!(parent, Some(body), "out of the hand");
     assert_eq!(p.y, 800_000, "on the table's top");
+    run.stop();
+}
+
+/// #8827: a Soul held in a place that neither its thing nor its thing's entry gives a point for (this world registers the
+/// place itself) is told in words that its place is not known and to stand up first, and keeps the thing in its hand.
+#[test]
+fn i8827_a_soul_whose_place_nothing_gives_is_told_to_stand_up_first() {
+    let built = || world_chair(false);
+    let (run, mut a, _b) = serve_built("i8827-seat", Mem::with(Vec::new()), None, built, false);
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    a.act("test:take", Some(vessel()), BTreeMap::new())
+        .expect("the take lands");
+    let held = at(&run.replay(), vessel());
+    a.act("eden:sit", Some(chair()), BTreeMap::new())
+        .expect("Ada sits");
+    let down = a.act(SET_DOWN, Some(vessel()), word("here"));
+    assert_eq!(down, Err("setdown.frame".to_owned()));
+    let words = REFUSED.with(|w| w.borrow().clone());
+    assert!(words.contains("stand up, then ask again"), "{words}");
+    assert_eq!(at(&run.replay(), vessel()), held, "still in the hand");
     run.stop();
 }
 
@@ -1257,7 +1284,7 @@ fn in_root(r: &Replica, node: Id) -> Vec3 {
         node: parent.expect("a parent"),
         slot,
     };
-    sim::setdown::body_in_root(r.tree(), frame, p).expect("in the tree")
+    sim::setdown::body_in_root(r.tree(), frame, p, &|_, _| None, 0).expect("in the tree")
 }
 
 /// Ada's body ends, by her own leave or, `retired`, by her owner's word in the directory's file (W11b).
@@ -2149,6 +2176,7 @@ mod makes {
             check_makes(
                 &a,
                 &self.copy,
+                &Json::Null,
                 Some(&mut self.town),
                 &self.rules,
                 &self.kinds,
@@ -2240,11 +2268,53 @@ mod makes {
     }
 
     impl Here {
+        /// The maker held in the rack's first place, in the tree as where it is judged.
+        fn seated(&mut self) -> Who {
+            let mut who = self.who();
+            who.pose.frame = Frame {
+                node: id(22),
+                slot: Some(1),
+            };
+            who.pose.position = Vec3::ZERO;
+            who.pose.support = Support::Slot;
+            let header = self.copy.header().clone();
+            let (n, next) = (self.mint.mint().unwrap(), self.copy.tree().next());
+            let everyone = Audience::Everyone;
+            let sat = sim::slots::hands::transfer(&header, maker(), everyone, who.pose.frame, n);
+            let part = sim::setdown::part(&header, next, 1, maker(), Cause::World, sat.to_vec())
+                .expect("the seating");
+            self.copy.apply(&part).expect("in its seat");
+            who
+        }
+
         /// The maker's set-down of the vessel where `word` and the rack say, checked with the maker `dx` µm west.
         fn put(
             &mut self,
             word: replica::kinds::place::Word,
             dx: i64,
+        ) -> Result<worldd::setdown::Checked, Refusal> {
+            self.put_among(word, dx, &[])
+        }
+
+        /// [`Here::put`], with `others` the other bodies there.
+        fn put_among(
+            &mut self,
+            word: replica::kinds::place::Word,
+            dx: i64,
+            others: &[Who],
+        ) -> Result<worldd::setdown::Checked, Refusal> {
+            let mut who = self.who();
+            who.pose.position.x -= dx;
+            self.put_from(word, who, others, &Json::Null)
+        }
+
+        /// [`Here::put_among`], the maker where `who` has it, the world's entries `entries`.
+        fn put_from(
+            &mut self,
+            word: replica::kinds::place::Word,
+            mut who: Who,
+            others: &[Who],
+            entries: &Json,
         ) -> Result<worldd::setdown::Checked, Refusal> {
             let ask = worldd::setdown::Ask {
                 id: id(99),
@@ -2257,21 +2327,158 @@ mod makes {
                 planned: 0,
                 at: 1_000_000,
             };
-            let mut who = self.who();
             // The world names a body's Soul by the body itself (`worldd::buildsafe`).
             who.soul = maker();
-            who.pose.position.x -= dx;
             worldd::setdown::check(
                 &ask,
                 &self.copy,
+                entries,
                 Some(&mut self.town),
                 &self.rules,
                 &mut self.mint,
-                &[who],
+                &[&[who], others].concat(),
                 &BTreeMap::new(),
                 Vec::new(),
             )
         }
+    }
+
+    /// #8827: who sat when a place was chosen and has left it since is told to walk nearer, never to stand at the point
+    /// its seat holds it at, where the seat stands. Who stood is told where it stood, as before.
+    #[test]
+    fn i8827_who_sat_is_never_sent_back_to_the_seat_as_a_place_to_stand() {
+        let here = replica::kinds::place::Word::Here;
+        let entries = parse(
+            r#"{ "test:rack": { "points": { "by": { "at_mm": [0, 0, 600] } },
+              "slots": { "spot": { "admits": "body", "at_mm": [0, 450, 0], "stand": "by" } } } }"#,
+        )
+        .unwrap();
+        let s = spot();
+        for sits in [true, false] {
+            let mut h = holding_by(s, BTreeMap::new());
+            let mut who = h.who();
+            if sits {
+                who = h.seated();
+            }
+            let c = h.put_from(here, who, &[], &entries);
+            let c = c.unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+            let off = Vec3::new(s.x + 4_000_000, 0, s.z);
+            let r = worldd::setdown::near(h.copy.tree(), &c, off).expect_err("it left");
+            println!("#8827 sat {sits}: {}", r.detail);
+            assert_eq!(r.detail.contains("next: walk nearer"), sits, "{}", r.detail);
+            assert_eq!(r.detail.contains("next: stand at ("), !sits, "{}", r.detail);
+        }
+    }
+
+    /// #8827: the shipped big wheel stands 3 minutes at each of its 16 stops, 14 of them with the gondola out of reach of
+    /// the platform. From the two where riders get off, and no other, a rider puts a thing down; up the wheel, the
+    /// refusal says where one gets off. Refused too while it turns.
+    #[test]
+    fn i8827_a_rider_sets_a_thing_down_only_at_the_stops_where_one_gets_off() {
+        use sim::courses::rides::seat_runs;
+        let here = replica::kinds::place::Word::Here;
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../content/kinds/rides/big_wheel.json"
+        );
+        let wheel = std::fs::read_to_string(file).unwrap();
+        let entries = parse(&format!(r#"{{ "test:rack": {wheel} }}"#)).unwrap();
+        let s = spot();
+        // The wheel where it stands, its first gondola's run as the world makes it, `t0` its clock.
+        let run = |t0: i64| {
+            let at = Vec3::new(0, 1_500_000, 0);
+            let place = sim::slots::PlaceAt {
+                thing: id(22),
+                place: replica::moves::Place {
+                    slot: 1,
+                    height: at.y,
+                    stand: [-2_000_000, 2_400_000],
+                },
+                point: at,
+                facing: Quat::IDENTITY,
+                floor: ground(),
+                more: Vec::new(),
+                turns: Vec::new(),
+            };
+            let entry = entries.get("test:rack").unwrap();
+            let one = BTreeMap::from([(1, place)]);
+            let runs = seat_runs(entry, &one, &|p| Some(p), &|_, _| Some(0), t0);
+            runs.into_iter().next().expect("the gondola's run")
+        };
+        let table = run(0).course.load().unwrap();
+        let stops: Vec<i64> = table
+            .legs
+            .iter()
+            .filter(|l| l.stop.is_some())
+            .map(|l| l.start + 1_000_000)
+            .collect();
+        assert_eq!(stops.len(), 16);
+        let gets_off: Vec<usize> = run(0).stops.iter().map(|(i, _)| *i).collect();
+        assert_eq!(gets_off.len(), 2, "the two by the platform");
+        // Its rider's set-down `t` into the wheel's lap, which the ask makes at world time 1 s.
+        let put = |t: i64| {
+            let course = run(1_000_000 - t).course.to_value();
+            let seats = Value::Map(BTreeMap::from([(1, course)]));
+            let fields = BTreeMap::from([(replica::schedule::F_SEAT_COURSES, seats)]);
+            let mut h = holding_by(s, fields);
+            let who = h.seated();
+            h.put_from(here, who, &[], &entries)
+        };
+        let off = format!("by ({}, {}) mm", s.x / 1000 - 2_000, s.z / 1000 + 2_400);
+        for (i, t) in stops.iter().enumerate() {
+            let up = table.at(*t).unwrap().0.y / 1000;
+            let got = put(*t).map(|_| ()).map_err(|r| (r.name, r.detail));
+            println!("#8827 stop {i}, {up} mm up: {got:?}");
+            match got {
+                Ok(()) => assert!(gets_off.contains(&i), "stop {i}, {up} mm up"),
+                Err((name, why)) => {
+                    assert!(!gets_off.contains(&i), "stop {i}: {why}");
+                    assert_eq!(name, "setdown.frame");
+                    assert!(why.contains(&off), "{why}");
+                }
+            }
+        }
+        // Between two stops, the second of them by the platform too.
+        let turning = stops[0] - 1_000_000 + sim::courses::rides::SEAT_STOP + 1_000_000;
+        assert_ne!(table.at(turning).unwrap().1, Vec3::ZERO);
+        let r = put(turning).map(|_| ()).expect_err("it turns");
+        assert_eq!(r.name, "setdown.frame", "{}", r.detail);
+    }
+
+    /// #8827: a body held in a place that neither its thing nor the thing's entry gives a point for is kept clear of at
+    /// the thing's own place, as before. The rack stands where the vessel would go, with nobody in it and then with
+    /// somebody in a place it says nothing of.
+    #[test]
+    fn i8827_a_body_whose_place_nothing_gives_is_kept_clear_of_where_its_thing_is() {
+        let here = replica::kinds::place::Word::Here;
+        let lies = |h: &mut Here, others: &[Who]| {
+            let c = h.put_among(here, 0, others);
+            let c = c.unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+            let q = c.outline[0];
+            [0, 1].map(|k| q.iter().map(|p| p[k]).sum::<i64>() / 4)
+        };
+        let free = lies(&mut holding(), &[]);
+        let at = Vec3::new(free[0], 0, free[1]);
+        let mut h = holding_by(at, BTreeMap::new());
+        let off = |p: [i64; 2]| (p[0] - at.x).abs().max((p[1] - at.z).abs());
+        let alone = lies(&mut h, &[]);
+        let mut who = h.who();
+        (who.soul, who.body) = (id(98), id(98));
+        who.pose.frame = Frame {
+            node: id(22),
+            slot: Some(9),
+        };
+        who.pose.position = Vec3::ZERO;
+        who.pose.support = Support::Slot;
+        let beside = lies(&mut h, &[who]);
+        println!(
+            "#8827 alone {} um off, beside {} um",
+            off(alone),
+            off(beside)
+        );
+        let body = Size::Standard.radius_mm() * 1000;
+        assert!(off(alone) < body, "nobody to keep clear of: {alone:?}");
+        assert!(off(beside) >= body, "clear of who is there: {beside:?}");
     }
 
     /// #8798: the reach is asked again as a set-down is written, against where the body is then. Chosen within reach,
@@ -2284,7 +2491,8 @@ mod makes {
             .put(replica::kinds::place::Word::Here, 0)
             .unwrap_or_else(|r| panic!("checked: {}: {}", r.name, r.detail));
         let tree = h.copy.tree();
-        worldd::setdown::still_near(tree, None, &c).expect("it still stands there");
+        worldd::setdown::still_near(tree, &Json::Null, None, &c, 1_000_000)
+            .expect("it still stands there");
         let s = spot();
         let off = Vec3::new(s.x + 3_000_000, 0, s.z);
         let r = worldd::setdown::near(tree, &c, off).expect_err("it walked away");
@@ -2306,9 +2514,10 @@ mod makes {
             .put(replica::kinds::place::Word::On, 0)
             .unwrap_or_else(|r| panic!("on the table: {}: {}", r.name, r.detail));
         assert_eq!(c.parent, id(22), "the table holds it");
-        worldd::setdown::still_near(h.copy.tree(), None, &c).expect("neither moved");
+        worldd::setdown::still_near(h.copy.tree(), &Json::Null, None, &c, 1_000_000)
+            .expect("neither moved");
         let moved = on_table(3_000_000);
-        let r = worldd::setdown::still_near(moved.copy.tree(), None, &c)
+        let r = worldd::setdown::still_near(moved.copy.tree(), &Json::Null, None, &c, 1_000_000)
             .expect_err("its place went with the table");
         println!("#8798 {}: {}", r.name, r.detail);
         assert_eq!(r.name, "out-of-reach");
@@ -2325,7 +2534,8 @@ mod makes {
             .put(word, 0)
             .unwrap_or_else(|r| panic!("at the edge: {}: {}", r.name, r.detail));
         let tree = h.copy.tree();
-        worldd::setdown::still_near(tree, None, &c).expect("it did not move");
+        worldd::setdown::still_near(tree, &Json::Null, None, &c, 1_000_000)
+            .expect("it did not move");
         let s = spot();
         let r = worldd::setdown::near(tree, &c, Vec3::new(s.x - 10, 0, s.z))
             .expect_err("10 um past the edge, as it is written");

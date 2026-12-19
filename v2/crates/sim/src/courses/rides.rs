@@ -203,6 +203,12 @@ fn mid(a: Vec3, b: Vec3) -> Vec3 {
     Vec3::new((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2)
 }
 
+/// Whether a seat `height` over the floor at its stand point, µm, is one riders get on and off: the rule that makes a
+/// station one of a [`SeatRun`]'s `stops`.
+pub fn in_reach(height: i64) -> bool {
+    (0..=STANDARD_REACH).contains(&height)
+}
+
 /// Where a thing's riders' slots run (see the module doc), from its entry `entry`, starting at world time `t0`.
 /// `registered`: each of its body slots as registered where the thing stands, by slot number (the entry's order, from
 /// 1), `to_floor`
@@ -355,7 +361,7 @@ pub fn seat_runs(
             .filter_map(|(i, (at, stand))| {
                 let p = to_floor(*at)?;
                 let height = p.y - floor_y(*stand)?;
-                if !(0..=STANDARD_REACH).contains(&height) {
+                if !in_reach(height) {
                     return None;
                 }
                 let offset = match (own_station(i), registered_stand, back) {
