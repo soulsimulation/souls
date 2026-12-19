@@ -314,7 +314,7 @@ export class V2Bridge {
     // Only a live part's nodes describe its end; a history bundle's nodes precede its motion.
     const sampleTimes = p.to > p.from ? new Map<string, number>() : undefined;
     if (sampleTimes) for (const [id, , , at] of p.samples) sampleTimes.set(id, Math.max(at, sampleTimes.get(id) ?? -Infinity));
-    const quick = quickTransfers(p.carryChanges), hands = this.handChanges(quick ?? p.carryChanges ?? [], !!quick);
+    const quick = quickTransfers(p.carryChanges, p.removed), hands = this.handChanges(quick ?? p.carryChanges ?? [], !!quick);
     const moved = this.nodesChanged(p.nodes, p.removed, p.from, p.to > p.from ? 'walk' : 'frame', sampleTimes, p.to, hands);
     this.reach(hands);
     for (const [id, frame, slot, at, x, y, z] of p.samples) this.sample(id, frame, slot, at, [x, y, z]);
@@ -383,7 +383,7 @@ export class V2Bridge {
     // the chunks run ahead of the parts, so `until` would fall in a chunk already made and no later one would carry its
     // `leaving` mark (takes.ts chunkOf). Any body that leaves the public stream is beamed; today that is a retire
     // (the world's life:leave).
-    for (const id of removed) { this.nodes.delete(id); const t = this.tracks.get(id); if (t) t.gone ??= Math.max(at, (this.view.takes.serverTick + this.chunk) * TICK_US); this.letGo(id, at); }
+    for (const id of removed) { this.nodes.delete(id); const t = this.tracks.get(id); if (t) t.gone ??= Math.max(at, (this.view.takes.serverTick + this.chunk) * TICK_US); this.letGo(id, observedAt); }
     // V5 (0.133): every record first, so a body listed before the seat or room it is in is placed in it (a history
     // bundle's state lists a seated body before its bench: it was drawn nowhere for the whole bundle)
     for (const n of nodes) {
@@ -432,7 +432,7 @@ export class V2Bridge {
     }
     // All records/body tracks must exist before deriving ownership: transfers are one observation, independent of
     // input order. Live nodes are observed at the part's end; n.at only dates motion, never contents changes.
-    if (removed.length || nodes.some(n => !isBody(n)) || [...this.tracks.values()].some(t => !t.heldEntries)) this.observeHeld(observedAt, new Map(hands.map((h) => [h.body, h.at])));
+    if (removed.length || nodes.some(n => !isBody(n)) || [...this.tracks.values()].some(t => !t.heldEntries)) this.observeHeld(observedAt, new Map(hands.filter((h) => !removed.includes(h.node)).map((h) => [h.body, h.at])));
     return moved;
   }
 
@@ -525,7 +525,7 @@ export class V2Bridge {
   /** #8364: the takes and puts of a part, by the world's own time of each (its transfer records), read before its
    *  records are in: a thing whose frame was or now is a body's hand, with where its holder's hand meets it. A take's
    *  thing is met where it rests until then; a put's is met where it rests from then (`landed`, once the records are in).
-   *  #8850 `steps`: a part in which a thing changes hands more than once (`quickTransfers`). The copy and what each body holds
+   *  #8850 `steps`: a part whose records do not say it all (`quickTransfers`). The copy and what each body holds
    *  follow each change at its own time, so every one is drawn, and met where the thing then is. One not in the copy (new,
    *  or back in the world) has no rest to be met at: only when it is in the hand. */
   private handChanges(changes: readonly CarryChange[], steps = false): HandChange[] {

@@ -129,7 +129,8 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       // time to Live: the reader the page's first phase started (early-stream.ts), with all it has read so far, else a new one
       // #5006: Build's catalogue reads the kinds the world pins from the header the reader reads (creator-build.ts)
       const read = streamReadUrl(stream, PAGE_CONFIG, location.search);
-      bridge.start(read, () => watchHeader(fromStream.watch(parts.watch(kinds.watch(found.watch(world.watch(watchCameraStream((claimEarlyReader(read, replica) as unknown as Worker | null) ?? makeReader(replica))))))), new URL(read, location.href).href));
+      // #8850: `parts` hears each message before the two that ask it what to keep (`keeps`)
+      bridge.start(read, () => watchHeader(fromStream.watch(kinds.watch(found.watch(world.watch(parts.watch(watchCameraStream((claimEarlyReader(read, replica) as unknown as Worker | null) ?? makeReader(replica))))))), new URL(read, location.href).href));
       // #6359: the reader pauses once the page has been hidden 30 s, and reads at once when it is shown; a pause the page
       // asked for is no stall, so the stream's life clock is held while it lasts and starts again from the return
       if (pausesWhenHidden(location.search)) unwatchHidden = watchHidden(document, () => { paused = true; bridge?.hidden(true); }, () => {

@@ -4,11 +4,11 @@
 // What is drawn is a function of the picture's time, so a picture that goes back shows the thing where it was then.
 import { TICK_US } from './tick.ts';
 
-/** The changes of a part in which some thing changes hands more than once, in order; null for every other part, whose
- *  records (one a thing, as at its end) say it all. */
-export function quickTransfers<T extends { at: number; node: string; pose?: unknown }>(changes: readonly T[] | undefined): T[] | null {
+/** The changes of a part in which some thing changes hands more than once, or changes and then leaves the world (`removed`),
+ *  in order; null for every other part, whose records (one a thing, as at its end) say it all. */
+export function quickTransfers<T extends { at: number; node: string; pose?: unknown }>(changes: readonly T[] | undefined, removed: readonly string[] = []): T[] | null {
   const posed = (changes ?? []).filter((c) => c.pose), seen = new Set<string>();
-  return posed.some((c) => seen.size === seen.add(c.node).size) ? posed.sort((a, b) => a.at - b.at) : null;
+  return posed.some((c) => seen.size === seen.add(c.node).size || removed.includes(c.node)) ? posed.sort((a, b) => a.at - b.at) : null;
 }
 
 /** Puts `x` into a list in order of time, after those of the same time. */

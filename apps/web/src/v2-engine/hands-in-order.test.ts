@@ -58,7 +58,7 @@ async function page(steps: Step[], { made = false, delay = 1.2, full = NaN } = {
   }
   const thing = node(ID, made ? ROLL : 'eden:cup@1', 't.1', [0, 0, 0], { slot: 1, ...(made ? {} : { origin: eid }) });
   const heard: ((e: MessageEvent) => void)[] = [], reader = { addEventListener: (_: 'message', fn: (e: MessageEvent) => void) => { heard.push(fn); } };
-  parts.watch(kinds.watch(world.watch(reader as never) as never));
+  kinds.watch(world.watch(parts.watch(reader as never)) as never); // the queue first, as the page has it (`keeps`)
   const read = (m: object) => { for (const fn of heard) fn({ data: m } as MessageEvent); bridge.receive(m as never); };
   const body = (id: string, x: number) => node(id, 'souls:body@1', 'w.0', [x, 0, 600_000], { soul: `fixture-${id}`, at: T0 });
   const copy = (...things: object[]) => read({ t: 'snapshot', s: { nodes: [node('w.0', 'souls:place@1', null, [0, 0, 0]), node('k.1', 'souls:kind@1', null, [0, 0, 0], { defines: ROLL, entry: ENTRY }),
@@ -104,7 +104,9 @@ async function page(steps: Step[], { made = false, delay = 1.2, full = NaN } = {
     }
     return wrong;
   };
-  return { play, draw, truth, parts, end: () => { setHandStep(null); layer.dispose(); } };
+  /** What body `id` is last said to hold (its prop). */
+  const prop = (id: string) => (bridge as unknown as { tracks: Map<string, { held: { prop: unknown }[] }> }).tracks.get(id)!.held.at(-1)?.prop ?? null;
+  return { play, draw, truth, parts, prop, end: () => { setHandStep(null); layer.dispose(); } };
 }
 
 const sorts = [['a thing of the captured world', false], ["a thing of a creator's kind", true]] as const;
@@ -143,6 +145,15 @@ for (const [what, made] of sorts) {
   test(`#8850: ${what} gone and back in a new full copy of the world is drawn from then on`, async () => {
     const p = await page(away(2).slice(0, 4), { made, full: 4 });
     try { assert.deepEqual(p.play(7).filter((w) => parseFloat(w) >= 4.5), []); } finally { p.end(); }
+  });
+
+  test(`#8850: ${what} taken, or taken, set down and taken, in the very part it leaves the world in is in the hand until then`, async () => {
+    const go: Step = { at: 3.999, to: 'gone' }, on: Step[] = [{ at: 2.3, to: 'b.7' }, { at: 3.1, to: 2 }];
+    for (const last of [[{ at: 3.55, to: 'b.8' }], [{ at: 3.55, to: 'b.7' }, { at: 3.65, to: 1 }, { at: 3.8, to: 'b.7' }], [{ at: 3.55, to: 'b.7' }, { at: 3.8, to: 1 }]] as Step[][]) {
+      const p = await page([...on, ...last, go], { made });
+      try { assert.deepEqual(p.play(6), []); for (const b of ['b.7', 'b.8']) assert.equal(p.prop(b), null, `${b} lets go of it as it leaves`); } finally { p.end(); }
+    }
+    assert.deepEqual((await run([{ at: 3.55, to: 'b.7' }, go, { at: 4.42, to: 2 }], 6)).wrong, [], 'its only change, and back later');
   });
 
   test(`#8850: ${what} that goes, comes back and goes again is drawn only while it is there`, async () => {

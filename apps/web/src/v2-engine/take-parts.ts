@@ -134,8 +134,13 @@ export class CarriedParts {
     const fromBody = new Set<string>();
     for (const n of nodes) { const old = this.nodes.get(n.id); if (old && old.parent !== n.parent && this.inBody(old)) fromBody.add(n.id); }
     const end = m.t === 'part' && 'p' in m ? (m.p as { to?: number }).to : undefined;
+    const changes = raw.t === 'part' ? raw.p.carryChanges : undefined, quick = quickTransfers(changes, removed);
     for (const id of removed) {
-      const old = this.nodes.get(id), h = this.hands.get(id);
+      let old = this.nodes.get(id);
+      // #8850: taken or set down in the very part it leaves in, which then has no record of it: each change at its own time
+      const own = old && !isBody(old) && end !== undefined ? quick?.filter((c) => c.node === id) ?? [] : [];
+      if (own.some((c) => this.inBody({ ...old!, ...c.pose })) || (own.length && this.inBody(old!))) for (const c of own) { this.change(id, c.at, { record: old!, inBody: this.inBody(old!) }); old = { ...old!, ...c.pose }; }
+      const h = this.hands.get(id);
       // #8850: one with changes the picture has not reached goes after them (world-state.ts and creator-kinds.ts keep it as
       // long: `keeps`)
       if (old && h && end !== undefined && this.keeps(id)) { h.line.add(end, { record: old, inBody: this.inBody(old) }); h.left = true; } else this.hands.delete(id);
@@ -146,7 +151,7 @@ export class CarriedParts {
     for (const n of nodes) {
       // #8850: one that had left, back before the picture reached its leaving: nowhere from then until it is back
       const h = this.hands.get(n.id);
-      if (h?.left) { h.left = false; h.line.add((raw.t === 'part' ? raw.p.carryChanges : undefined)?.find((c) => c.node === n.id && c.pose)?.at ?? end ?? 0, { record: { ...n, gone: true }, inBody: false }); }
+      if (h?.left) { h.left = false; h.line.add(changes?.find((c) => c.node === n.id && c.pose)?.at ?? end ?? 0, { record: { ...n, gone: true }, inBody: false }); }
       const old = this.nodes.get(n.id);
       if (old) before.set(n.id, old);
       this.nodes.set(n.id, n);
@@ -168,7 +173,7 @@ export class CarriedParts {
     // change; the page draws its carriers a little behind the newest part, so until then it is drawn as it was
     const to = end;
     if (typeof to !== 'number') return;
-    const changes = raw.t === 'part' ? raw.p.carryChanges : undefined, quick = quickTransfers(changes), done = new Set<string>();
+    const done = new Set<string>();
     // #8850: a thing that changes hands more than once in this part: each change at its own time
     for (const { node: id } of quick ?? []) {
       const own = quick!.filter((c) => c.node === id), n = this.nodes.get(id);
