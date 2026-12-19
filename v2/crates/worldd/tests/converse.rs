@@ -51,7 +51,8 @@ use worldd::words::SAY_REACH_MM;
 
 const LINEAGE: Scope = Scope([0xe2; 16]);
 const PLACE: &str = "souls:place";
-const WALKER: &str = "test:walker";
+/// A Soul's body: the kind the view tier follows (#8719).
+const WALKER: &str = "souls:body";
 
 fn name(s: &str) -> Name {
     Name::new(s).unwrap()
