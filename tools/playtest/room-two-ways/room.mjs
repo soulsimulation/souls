@@ -75,6 +75,12 @@ function where() {
   return out;
 }
 async function stand(label) { await sleep(700); const at = where(); rows.push({ part, who: 'page', command: label, at_s: (Date.now() - t0) / 1000, outcome: 'seen', where: at }); return at; }
+/** Waits until the stream has thing `k` back in `home` (the ground it stood on), its crew's hands off it. → ms since `since` */
+async function landed(k, home, since, limit = 15_000) {
+  const node = () => viewer.nodes.get(pageKey(ids[k])), seen = await viewer.until(() => node()?.parent === home, limit), ms = Date.now() - since;
+  if (!seen) throw new Error(`the stream did not show the ${k} on the ground in ${limit / 1000} s; it last had ${JSON.stringify(where()[k])} ${viewer.errors.join(' ')}`);
+  return ms;
+}
 const both = (...p) => Promise.all(p);
 
 async function meet(seats) {
@@ -171,6 +177,7 @@ async function carry() {
   for (const { is, at } of CARRIED) {
     part = `the ${is}`;
     const from = (await stand('before'))[is].at, refused = () => rows.filter((r) => r.part === part && r.outcome.startsWith('refused'));
+    const home = viewer.nodes.get(pageKey(ids[is])).parent;
     await both(ada(`carry grip @${is} front --wait`), bo(`carry grip @${is} back --wait`));
     const take = filmed && is === CARRIED[0].is ? await film(at) : null;
     ids.crew = (await ada('carry offer @bo --wait')).crew;
@@ -179,10 +186,13 @@ async function carry() {
     await stand('lifted');
     await ada(`carry to @crew ${at[0] + 8},${at[1]} --wait`);
     await ada('carry set-down @crew --wait');
+    const ms = landed(is, home, Date.now()); ms.catch(() => {});
     await both(ada('carry leave @crew --wait'), bo('carry leave @crew --wait'));
+    const late = await ms;
+    rows.push({ part, who: 'page', command: 'on the ground in the stream, ms after the set-down was answered', outcome: `${late}` });
     delete ids.crew;
     const to = (await stand('after'))[is], moved = Math.hypot(to.at[0] - from[0], to.at[2] - from[2]);
-    console.error(`${is}: ${moved.toFixed(2)} m, ${refused().length} refused, at rest ${to.at[1]} m up`);
+    console.error(`${is}: ${moved.toFixed(2)} m, ${refused().length} refused, at rest ${to.at[1]} m up, on the ground in the stream ${late} ms after the set-down's answer`);
     if (take) console.error(JSON.stringify(await take.stop()));
     if (refused().length || moved < 5 || to.at[1] !== from[1]) short.push(`${is}: ${moved.toFixed(2)} m, ${refused().map((r) => r.outcome).join(', ') || 'no refusal'}`);
   }

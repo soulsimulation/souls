@@ -20,7 +20,7 @@ import {KIT_ROLES} from '../../packages/generators/src/kit.ts';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const KINDS_DIR = join(ROOT, 'content/kinds');
 
-/** Kinds that stood without crew grips when the rule came (#8802), by name: the list only gets shorter. */
+/** Kinds that stood without crew grips when the rule came (#8802), by name: the list only gets shorter (its ceiling: motion.test.mjs). */
 const GRIPLESS = JSON.parse(readFileSync(new URL('./cases/no-crew-grips.json', import.meta.url), 'utf8'));
 export const NO_CREW_GRIPS = Object.freeze([...GRIPLESS.end_grips_to_come, ...GRIPLESS.taller_than_wide]);
 
