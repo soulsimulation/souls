@@ -2756,7 +2756,7 @@ impl Forms {
         tree: &Tree,
         controller: &Controller,
         mint: &mut Minter,
-        within_reach: &dyn Fn(Id) -> Option<bool>,
+        within_reach: &dyn Fn(Id) -> Option<(i64, i64)>,
         body_place: &dyn Fn(Id, u64) -> bool,
         used: &dyn Fn(&Controller) -> Vec<(Id, Id)>,
         pick: &dyn Fn(&form_runner::Effect) -> bool,
@@ -3025,7 +3025,7 @@ impl Forms {
                 Some(r) => Err(r),
                 None => {
                     let (geometry, body) = (w.geometry, fr.body);
-                    let within = move |thing: Id| geometry.within_reach(body, thing);
+                    let within = move |thing: Id| geometry.reach_gap(body, thing);
                     // #7898: the seats the world holds, which no thing is put or made into
                     let slots = w.places.as_ref().map(|p| &*p.slots);
                     let body_place = move |thing: Id, slot: u64| {
@@ -3365,7 +3365,7 @@ impl Forms {
                             ));
                             let (geometry, slots) =
                                 (w.geometry, w.places.as_ref().map(|p| &*p.slots));
-                            let within = move |thing: Id| geometry.within_reach(body, thing);
+                            let within = move |thing: Id| geometry.reach_gap(body, thing);
                             let body_place = move |thing: Id, slot: u64| {
                                 slots.is_some_and(|s| s.place_in(thing, slot).is_some())
                             };

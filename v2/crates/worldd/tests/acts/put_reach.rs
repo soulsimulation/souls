@@ -87,14 +87,14 @@ fn walker_at() -> Vec3 {
     let p = spot(4_000_000);
     Vec3::new(p.x - 800_000, p.y, p.z)
 }
-/// The two walkers, the first at `from` and the second 15 m from the place, in a town with a wall 40 mm thick and 2 m long
+/// The two walkers at `from`, in a town with a wall 40 mm thick and 2 m long
 /// whose middle is `wall` mm north or south of the place, when there is one.
-fn walkers(wall: Option<i64>, from: Vec3) -> Result<Bodies, replica::effects::Refusal> {
+fn walkers(wall: Option<i64>, from: (Vec3, Vec3)) -> Result<Bodies, replica::effects::Refusal> {
     let (town, ground) = match wall {
         Some(z) => walled(z),
         None => town(),
     };
-    bodies_on(town, ground, [(ground, from), (ground, at2())])
+    bodies_on(town, ground, [(ground, from.0), (ground, from.1)])
 }
 fn walled(z: i64) -> (Town, Id) {
     let mut facts = parse(&testworld::generate(1, 0).unwrap().text).unwrap();
@@ -136,12 +136,23 @@ fn put_world(put: &Put, at: At, wall: Option<i64>, tag: &str) -> (Run, Client, R
     put_world_from(put, at, wall, walker_at(), tag)
 }
 
-/// [`put_world`] with the first walker at `from`.
+/// [`put_world`] with the first walker at `from`, the second 15 m from the place.
 fn put_world_from(
     put: &Put,
     at: At,
     wall: Option<i64>,
     from: Vec3,
+    tag: &str,
+) -> (Run, Client, Replica) {
+    put_world_taken(put, at, wall, (from, at2()), tag)
+}
+
+/// [`put_world`] with the two walkers at `from`.
+fn put_world_taken(
+    put: &Put,
+    at: At,
+    wall: Option<i64>,
+    from: (Vec3, Vec3),
     tag: &str,
 ) -> (Run, Client, Replica) {
     let g = ground();
@@ -155,10 +166,12 @@ fn put_world_from(
     }
     let mut all = built();
     for (_, c) in &mut all {
-        if let Change::Create { node, pose, .. } = c
-            && *node == w1()
-        {
-            pose.position = from;
+        if let Change::Create { node, pose, .. } = c {
+            if *node == w1() {
+                pose.position = from.0;
+            } else if *node == w2() {
+                pose.position = from.1;
+            }
         }
     }
     all.extend([
@@ -243,12 +256,12 @@ fn i8744_a_thing_too_far_to_put_says_how_far_and_where_to_stand() {
             assert_eq!(
                 words,
                 format!(
-                    "{}: 9000 mm to {} from where it is put, reach {} mm less the 300 mm a walk may end short; next: \
+                    "{}: 9000 mm to {} from where it is put, reach {} mm less the 50 mm a walk may end short; next: \
                      bring it within {} mm of there, then stand at ({}, {}) mm and ask again",
                     put.arg,
                     replica::world_model::show(thing()),
                     put.reach,
-                    put.reach - 300,
+                    put.reach - 50,
                     stand.0,
                     stand.1
                 )
@@ -302,7 +315,7 @@ fn i8744_by_a_thin_wall_the_put_works_from_the_point_named() {
         s.spawn(move || {
             let (_, words) = told(40, "i8744-w2");
             assert!(
-                words.ends_with("; next: bring it within 2400 mm of there, then ask again"),
+                words.ends_with("; next: bring it within 2650 mm of there, then ask again"),
                 "{words}"
             );
         });
@@ -352,12 +365,12 @@ fn edge(put: &Put, behind: i64, off: i64, done: bool, tag: &str) {
         assert_eq!(got, Err("out-of-reach".to_owned()), "{case}");
         assert!(
             words.contains(&format!(
-                "{} mm to {} from where it is put, reach {} mm less the 300 mm a walk may end short; next: bring it \
+                "{} mm to {} from where it is put, reach {} mm less the 50 mm a walk may end short; next: bring it \
                  within {} mm of there, then ",
                 (off + 999) / 1_000,
                 replica::world_model::show(thing()),
                 put.reach,
-                put.reach - 300
+                put.reach - 50
             )),
             "{case}"
         );
@@ -370,9 +383,9 @@ fn edge(put: &Put, behind: i64, off: i64, done: bool, tag: &str) {
 }
 
 /// #8799: the edge of the reach. Asked on the stand point, a thing at exactly the reach is put, as before, and a
-/// micrometre past it refused. Asked 250 mm behind it, where the Soul has arrived and does not walk, the thing is put
-/// when it is in reach from there, and else refused at once: before, a thing 20 or 150 mm inside the reach was begun and
-/// then refused `not-held` at each ask. What the refusal names works: brought that near, the thing is put from there.
+/// micrometre past it refused. Asked 250 mm behind it, a thing in reach from there is put from there, one further off from
+/// the stand point, where the Soul first walks onto it, and one in the last 50 mm of the reach, or past it, refused
+/// before the walk: before, one 20 or 150 mm inside the reach was begun and then refused `not-held` at each ask.
 #[test]
 fn i8799_at_the_edge_of_the_reach_a_put_that_is_begun_is_done() {
     std::thread::scope(|s| {
@@ -386,11 +399,13 @@ fn i8799_at_the_edge_of_the_reach_a_put_that_is_begun_is_done() {
         let put = &PUTS[1];
         let reach = put.reach * 1_000;
         for (n, (off, done)) in [
-            (reach - 300_000, true),
             (reach - 250_000, true),
-            (reach - 249_999, false),
-            (reach - 150_000, false),
+            (reach - 249_999, true),
+            (reach - 150_000, true),
+            (reach - 50_000, true),
+            (reach - 49_999, false),
             (reach - 20_000, false),
+            (reach + 1, false),
         ]
         .into_iter()
         .enumerate()
@@ -400,23 +415,119 @@ fn i8799_at_the_edge_of_the_reach_a_put_that_is_begun_is_done() {
     });
 }
 
-/// At exactly the reach less what a walk may end short the put a Soul walks to is done, and a micrometre past it
-/// refused (#8799: it is never begun when where the walk ends may be out of reach); one in the hand is never measured.
+/// Where a body stands in `now`, µm.
+fn stands_at(now: &Replica, who: Id) -> Vec3 {
+    let t = now.tree();
+    t.node(t.handle(who).unwrap())
+        .unwrap()
+        .place()
+        .unwrap()
+        .position
+}
+
+/// #8799: the walk before a put ends where it did for a thing well within reach, and for one at the last of those: in
+/// the hand, beside the stand point, and 300 mm inside the reach, the Soul ends on the same spot. Further off it ends on the
+/// stand point.
 #[test]
-fn i8744_what_is_refused_out_of_reach_is_told_before_the_walk() {
+fn i8799_only_a_put_at_the_end_of_the_reach_walks_onto_the_stand_point() {
+    let put = &PUTS[1];
+    let stand = spot(put.stand * 1_000);
+    let reach = put.reach * 1_000;
+    // From 3 m behind the stand point.
+    let from = spot((put.stand - 3_000) * 1_000);
+    let ended = |at: At, tag: &str| {
+        let (run, mut a, made) = put_world_from(put, at, None, from, tag);
+        let (got, words) = ask(&mut a, put);
+        assert_eq!(got, Ok(()), "{at:?}: {words}");
+        let p = stands_at(&run.replay_on(made), w1());
+        run.stop();
+        let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+        let off = (d(p.x, stand.x) + d(p.z, stand.z)).isqrt();
+        println!("#8799 {at:?}: the Soul ends {off} µm from the stand point");
+        (p, off)
+    };
+    let usual = ended(At::Hand(w1()), "i8799-walk0");
+    assert!(usual.1 > i128::from(skills::route::AT_SPOT), "{usual:?}");
+    for (n, off) in [1_500_000, reach - 300_000].into_iter().enumerate() {
+        let tag = format!("i8799-walk1{n}");
+        assert_eq!(ended(At::Off(off), &tag), usual, "{off} µm off");
+    }
+    for (n, off) in [reach - 299_999, reach - 50_000].into_iter().enumerate() {
+        let (_, short) = ended(At::Off(off), &format!("i8799-walk2{n}"));
+        assert!(
+            short <= i128::from(skills::route::AT_SPOT),
+            "{off} µm off: {short}"
+        );
+    }
+}
+
+/// #8799: somebody stands on the stand point of a put that needs it: the walk ends by them in seconds, as any walk does,
+/// and the act is refused with how far the thing is from where the Soul stands and what to do. The thing brought that
+/// much nearer, the same ask is done with them still there.
+#[test]
+fn i8799_a_stand_point_taken_ends_the_walk_and_says_how_far() {
+    let put = &PUTS[1];
+    let reach = put.reach * 1_000;
+    let stand = spot(put.stand * 1_000);
+    let from = spot((put.stand - 3_000) * 1_000);
+    let taken = |off: i64, tag: &str| {
+        let (run, mut a, made) = put_world_taken(put, At::Off(off), None, (from, stand), tag);
+        let began = std::time::Instant::now();
+        let (got, words) = ask(&mut a, put);
+        let took = began.elapsed();
+        println!("#8799 a stand point taken, {off} µm off: {got:?} in {took:?}: {words}");
+        let now = run.replay_on(made);
+        run.stop();
+        assert!(
+            took.as_secs() < 30,
+            "never held to a walk's deadline: {took:?}"
+        );
+        assert_eq!(stands_at(&now, w2()), stand, "nobody moved them");
+        (got, words, stands_at(&now, w1()), parent(&now, thing()).0)
+    };
+    let off = reach - 50_000;
+    let (got, words, me, held) = taken(off, "i8799-taken0");
+    assert_eq!(got, Err("out-of-reach".to_owned()), "{words}");
+    assert_eq!(held, Some(ground()));
+    let t = spot(put.stand * 1_000 + off);
+    let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+    let square = d(me.x, t.x) + d(me.z, t.z);
+    let gap = square.isqrt() + i128::from(square.isqrt().pow(2) < square);
+    let reach = i128::from(reach);
+    assert!(gap > reach, "{gap}");
+    let nearer = (gap - reach + 999) / 1_000;
+    assert_eq!(
+        words,
+        format!(
+            "{} mm to {} from where the body stands, reach {} mm; next: bring it at least {nearer} mm nearer to the \
+             body, then ask again",
+            (gap + 999) / 1_000,
+            replica::world_model::show(thing()),
+            put.reach
+        )
+    );
+    let nearer = i64::try_from(nearer).unwrap() * 1_000;
+    let (got, words, _, held) = taken(off - nearer, "i8799-taken1");
+    assert_eq!((got, held), (Ok(()), Some(place())), "{words}");
+}
+
+/// At exactly the reach less the 50 mm a walk may end short of the stand point the put is done and a micrometre past it
+/// refused, as before but for those 50 mm (#8799); one in the hand is never measured.
+#[test]
+fn i8744_what_is_refused_out_of_reach_is_as_before() {
     each(
         "same",
         |put| {
-            let sure = (put.reach - 300) * 1_000;
-            [At::Off(sure), At::Hand(w1()), At::Off(sure + 1)]
+            let reach = (put.reach - 50) * 1_000;
+            [At::Off(reach), At::Hand(w1()), At::Off(reach + 1)]
         },
         |put, at, tag| {
             let (run, mut a, _) = put_world(put, at, None, tag);
             let (got, words) = ask(&mut a, put);
-            if at == At::Off((put.reach - 300) * 1_000 + 1) {
+            if at == At::Off((put.reach - 50) * 1_000 + 1) {
                 assert_eq!(got, Err("out-of-reach".to_owned()));
                 assert!(
-                    words.contains(&format!("{} mm to ", put.reach - 299)),
+                    words.contains(&format!("{} mm to ", put.reach - 49)),
                     "{words}"
                 );
             } else {

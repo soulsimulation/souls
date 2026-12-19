@@ -827,7 +827,7 @@ fn i8799_a_place_the_put_cannot_reach_from_is_passed_over_before_the_walk() {
             vec![tray(a, 0, 10_500_000)],
             Err(8_000),
         ),
-        // The nearer to the Soul, its stand point 1.56 m from the table, out of the sure 1.2 m; then one 1.08 m off.
+        // The nearer to the Soul, its stand point 1.56 m from the table, out of the reach; then one 1.08 m off.
         (
             "sort_tray",
             sorter(),
@@ -895,11 +895,11 @@ fn i8799_a_place_the_put_cannot_reach_from_is_passed_over_before_the_walk() {
                     Err((
                         "out-of-reach".to_owned(),
                         format!(
-                            "hook: {gap} mm to {} from where a body puts things on {}, reach {reach} mm less the 300 mm a \
+                            "hook: {gap} mm to {} from where a body puts things on {}, reach {reach} mm less the 50 mm a \
                              walk may end short; next: bring the two nearer, until that is {} mm or less, then ask again",
                             show(on),
                             show(a),
-                            reach - 300
+                            reach - 50
                         )
                     )),
                     "{n}"

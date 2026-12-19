@@ -2211,6 +2211,9 @@ pub struct Limits {
     /// The walk's free speed, µm a second, and the world's tick, µs (N7's walk needs both).
     pub speed: i64,
     pub tick: Micros,
+    /// Whether the run's walk right before a hand step ends on its point ([`crate::route::AT_SPOT`]), as one before a move
+    /// does (#8799): the world asks it when a hand reaches from there and might not from a walk's usual end.
+    pub on_spot: bool,
 }
 
 impl Default for Limits {
@@ -2220,7 +2223,26 @@ impl Default for Limits {
             step_move: 10_000_000,
             speed: 1_400_000,
             tick: 50_000,
+            on_spot: false,
         }
+    }
+}
+
+/// Why a hand does not get to `thing` from where the body stands (#8799): how far it is and the reach, µm, when the world
+/// measures them, and the step that works from where the body is.
+pub fn out_of_hand(thing: Id, measured: Option<(i64, i64)>) -> String {
+    let thing = replica::world_model::show(thing);
+    match measured {
+        Some((gap, reach)) => format!(
+            "{} mm to {thing} from where the body stands, reach {} mm; next: bring it at least {} mm nearer to the body, \
+             then ask again",
+            (gap + 999) / 1_000,
+            reach / 1_000,
+            (gap - reach + 999) / 1_000
+        ),
+        None => format!(
+            "{thing} is not within reach of where the body stands; next: bring it nearer to the body, then ask again"
+        ),
     }
 }
 
@@ -2612,10 +2634,11 @@ impl Runner {
                 // A walk right before a move ends on the point the move is reached from, as a walk to a granted
                 // standing spot does (0.135 E20): AT_GOAL short of it, the move's point can be out of its reach.
                 // An approach to a hand step's thing ends on its place too, so the body is within the world's reach
-                // ([`HAND_REACH`]); a form's own walk before a bare hand step arrives as it did.
+                // ([`HAND_REACH`]); a form's own walk before a bare hand step arrives as it did, but where the world
+                // asks it to end on its point ([`Limits::on_spot`], #8799).
                 let next = self.steps.get(self.at + 1);
                 if matches!(next, Some(Step::Move { .. }))
-                    || approach && matches!(next, Some(Step::Hand))
+                    || (approach || self.limits.on_spot) && matches!(next, Some(Step::Hand))
                 {
                     walk.arrive = crate::route::AT_SPOT;
                 }
@@ -2662,11 +2685,7 @@ impl Runner {
             // that found no way, a walk that stopped short, a thing moved meanwhile. Nothing is taken from afar.
             Step::Hand => {
                 if host.within_reach(self.node) == Some(false) {
-                    let words = format!(
-                        "{} is not within reach of where the body stands; next: stand nearer to it, or bring it nearer to \
-                         where the form is done, then ask again",
-                        replica::world_model::show(self.node)
-                    );
+                    let words = out_of_hand(self.node, host.reach_gap(self.node));
                     return self.end_saying(host, name("out-of-reach"), words);
                 }
                 if self.hand == Some(self.at) {

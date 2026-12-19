@@ -123,8 +123,12 @@ pub trait Geometry {
     fn reach_more(&self, _body: Id) -> i64 {
         0
     }
-    /// Whether `body` is within a hand's reach of `node` ([`Host::within_reach`], #4086); `None` by default.
-    fn within_reach(&self, _body: Id, _node: Id) -> Option<bool> {
+    /// Whether `body` is within a hand's reach of `node` ([`Host::within_reach`], #4086), by [`Geometry::reach_gap`].
+    fn within_reach(&self, body: Id, node: Id) -> Option<bool> {
+        self.reach_gap(body, node).map(|(gap, reach)| gap <= reach)
+    }
+    /// How far `node` is from `body` and how far its hand reaches to it, µm ([`Host::reach_gap`]); `None` by default.
+    fn reach_gap(&self, _body: Id, _node: Id) -> Option<(i64, i64)> {
         None
     }
     /// Where one surface step would put `body` ([`Host::step_position`]).
@@ -394,6 +398,11 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
     fn within_reach(&self, node: Id) -> Option<bool> {
         self.count();
         self.geometry.within_reach(self.body, node)
+    }
+
+    fn reach_gap(&self, node: Id) -> Option<(i64, i64)> {
+        self.count();
+        self.geometry.reach_gap(self.body, node)
     }
 
     fn reach_more(&self) -> i64 {

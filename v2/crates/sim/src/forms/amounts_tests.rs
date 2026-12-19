@@ -213,8 +213,9 @@ struct Near {
 }
 
 impl Geometry for Near {
-    fn within_reach(&self, _: Id, node: Id) -> Option<bool> {
-        self.beyond.map(|far| far != node)
+    fn reach_gap(&self, _: Id, node: Id) -> Option<(i64, i64)> {
+        self.beyond
+            .map(|far| (if far == node { 1_500_001 } else { 1_500_000 }, 1_500_000))
     }
     fn ask(&self, _: Id, q: &Ask) -> Option<Answer> {
         match q {
