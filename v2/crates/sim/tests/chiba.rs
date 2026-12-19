@@ -4,8 +4,8 @@
 //! left, which the importer closes, so the partitions' doorways join them. Its upper storey is a deck of floor pieces
 //! 150 mm apart, joined by short flights within the storey. Every piece of Chiba a body has room on is reached from
 //! the town, and a Soul on the open ground outside walks in, to both ground areas that were cut off, then up to the
-//! upper storey and across it to its far end. The stair up the middle of the hall's tiers keeps a whole body's room with
-//! the hall furnished (#8413). Needs the Mars campus's exported facts (from the repository root):
+//! upper storey and across it to its far end. The stair up the middle of the hall's tiers keeps a whole body's room
+//! with the hall furnished (#8413). Needs the Mars campus's exported facts (from the repository root):
 //! `node v2/tools/import-eden/export/export.ts --template worlds/templates/mars-two.json --map content/worlds/mars/map.json --out .local/import-eden/mars-two.facts.json`,
 //! then `cargo test -p sim --release --test chiba -- --ignored --nocapture`.
 
@@ -344,9 +344,9 @@ fn standing(t: &Town, who: Id, floor: Id, at: Vec3, build: Build) -> Option<Body
 }
 
 /// #8413: with the hall furnished as a new world is, the stair up the middle of the tiers keeps a whole body's room.
-/// For each size of body with ground on the tiers, every level has a flight to the next with nothing in the body's way, and the
-/// body walks from the hall's floor to each higher tier in turn and back, overlapping no solid at any tick. With the
-/// projector table across the foot of that stair, no size has a first flight.
+/// For each size of body with ground on the tiers, every level has a flight to the next with nothing in the body's
+/// way, and the body walks from the hall's floor to each higher tier in turn and back, overlapping no solid at any
+/// tick. With the projector table across the foot of that stair, no size has a first flight.
 #[test]
 #[ignore = "needs the Mars campus's exported facts file"]
 fn a_body_of_each_size_climbs_chibas_tiers_clear_of_everything_in_the_hall() {
