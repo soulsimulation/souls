@@ -1184,6 +1184,64 @@ fn i8798_a_seated_soul_reaches_the_table_in_front_and_not_one_across_the_room() 
     run.stop();
 }
 
+/// #8798: [`world`] with a low sheet 8 m square round the first birth, 10 mm high: walked over, but no thing is set
+/// down on the ground it covers.
+fn world_covered() -> Replica {
+    let mut r = world();
+    let sheet = [0u64, 0, 4_000, 4_000, 0, 0, 10].map(Value::Uint).to_vec();
+    let fields = BTreeMap::from([(
+        sim::ground::scene::F_SOLIDS,
+        Value::Array(vec![Value::Array(sheet)]),
+    )]);
+    let sheet = create_with(r.version(), id(33), RACK, ground(), first_spot(), fields);
+    let part = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(r.header().hash().to_bytes())),
+        (2, Value::Array(vec![sheet])),
+    ])))
+    .unwrap();
+    r.apply(&Part::read(&part).unwrap()).expect("the sheet");
+    r
+}
+
+/// #8798: where no thing can be set down, a Soul's own set-down is refused, a restart leaves the thing in its hand, and
+/// its leave still ends, the thing where it stood: the world's own set-down is never judged by the room or the reach.
+#[test]
+fn i8798_a_restart_and_a_leave_where_there_is_no_room_end_as_before() {
+    let (run, mut a, _b) = serve_built(
+        "i8798-room",
+        Mem::with(Vec::new()),
+        None,
+        world_covered,
+        false,
+    );
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    a.act("test:take", Some(vessel()), BTreeMap::new())
+        .expect("the take lands");
+    let held = at(&run.replay(), vessel());
+    assert_eq!(held.0, Some(body), "held by the body");
+    let down = a.act(SET_DOWN, Some(vessel()), word("here"));
+    assert_eq!(down, Err("setdown.no-room".to_owned()), "no room");
+    let (bytes, asked) = (run.bytes(), a.2);
+    run.stop();
+    let (run, mut a, _b) =
+        serve_built("i8798-room-2", Mem::with(bytes), None, world_covered, false);
+    a.2 = asked;
+    assert_eq!(at(&run.replay(), vessel()), held, "still in the hand");
+    let me = track(&run, body)
+        .last()
+        .copied()
+        .unwrap_or_else(|| at(&run.replay(), body).2);
+    a.act(worldd::answers::LEAVE, None, BTreeMap::new())
+        .expect("Ada leaves");
+    assert_eq!(run.body_of(ada()), None, "gone");
+    let (parent, slot, p) = at(&run.replay(), vessel());
+    println!("#8798 left at {me:?}, the thing on {parent:?} at {p:?}");
+    assert_eq!((parent, slot), (Some(ground()), None), "on the ground");
+    assert_eq!((p.x, p.z), (me.x, me.z), "where it stood");
+    run.stop();
+}
+
 /// `[[name, value], ...]`: a form's arguments by name.
 fn named(pairs: &[(&str, Value)]) -> BTreeMap<u64, Value> {
     let a = pairs

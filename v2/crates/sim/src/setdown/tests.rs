@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use import_eden::Import;
-use replica::effects::{Body, Cause, Change, Header, Part, Refusal, TransferRec, schema_hash};
+use replica::effects::{
+    Body, Cause, Change, ChangeRec, Header, Part, Refusal, Rest, TransferRec, schema_hash,
+};
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Hash, Id, Minter, Purpose, Scope};
 use replica::kinds::Kinds;
@@ -1794,6 +1796,76 @@ fn i8798_a_seated_body_reaches_from_its_seat() {
         )
         .expect_err("across the room");
     assert_eq!(r.name, "out-of-reach", "{}", r.detail);
+
+    // The same lying there: on its back, 100 mm above the seat's point.
+    let frame = Frame {
+        node: bench,
+        slot: Some(1),
+    };
+    let t = &e.town.tree;
+    let place = t.node(t.handle(sitter).unwrap()).unwrap().place().unwrap();
+    let support = place.support;
+    let [c, _, s, _] = Quat::from_yaw_mdeg(90_000).unwrap().parts();
+    let pose = Pose {
+        frame,
+        position: Vec3::new(0, 100_000, 0),
+        orientation: Quat::new(c, s, 0, 0).unwrap(),
+        support,
+    };
+    let part = e.world_part(vec![(
+        sitter,
+        Audience::Everyone,
+        Body::Changes(vec![ChangeRec {
+            change: Change::Reparent {
+                node: sitter,
+                from: frame,
+                pose,
+            },
+            rest: Rest::new(),
+        }]),
+    )]);
+    e.commit(part);
+    e.plan(sitter, What::Held(w), Word::On, Some(near), Facing::AsItWas)
+        .unwrap_or_else(|r| panic!("lying, on the table: {}: {}", r.name, r.detail));
+    let r = e
+        .plan(
+            sitter,
+            What::Held(w),
+            Word::On,
+            Some(across),
+            Facing::AsItWas,
+        )
+        .expect_err("lying, across the room");
+    assert_eq!(r.name, "out-of-reach", "{}", r.detail);
+}
+
+/// #8798: height is no part of the distance. A weight is put on the floor of an open box 600 mm deep by a body beside
+/// it, over its side.
+#[test]
+fn i8798_a_thing_is_put_into_a_deep_box_within_reach() {
+    let mut e = built();
+    e.reach = true;
+    let rows = [
+        [500, 500, 500, 500, 0, 0, 50],
+        [0, 500, 20, 500, 0, 50, 650],
+        [1_000, 500, 20, 500, 0, 50, 650],
+        [500, 0, 500, 20, 0, 50, 650],
+        [500, 1_000, 500, 20, 0, 50, 650],
+    ];
+    let (_, deep) = tiered(&mut e, lawn(), &rows, 50);
+    let p = e.pos(deep);
+    let body = e.on_ground(Vec3::new(p.x + 500_000, 0, p.z - 600_000));
+    let w = e.weight_for(body);
+    let (sd, _) = e
+        .plan(body, What::Held(w), Word::On, Some(deep), Facing::AsItWas)
+        .unwrap_or_else(|r| panic!("into the box: {}: {}", r.name, r.detail));
+    let at = e
+        .pos(sd.chosen.parent)
+        .plus(sd.chosen.pose.position)
+        .unwrap();
+    assert_eq!(at.y, p.y + 50_000, "on its floor");
+    let inside = |v: i64| (20_000..980_000).contains(&v);
+    assert!(inside(at.x - p.x) && inside(at.z - p.z), "{at:?}");
 }
 
 /// #8798: on a table longer than the reach, asked from its end, the place within reach nearest its middle is taken; one
