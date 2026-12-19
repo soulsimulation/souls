@@ -1053,12 +1053,8 @@ impl Cx<'_> {
             }
             Bound::Remove { what } => {
                 let thing = self.of(*what);
-                if let Some(t) = self.reserved.iter().find(|t| self.view.within(**t, thing)) {
-                    return refuse(
-                        "thing-reserved",
-                        format!("{} is held by another run", show(*t)),
-                    );
-                }
+                // #8725: nor one a body uses a place of, wherever it is held (a thing parked in this one's slot).
+                self.not_in_use(thing)?;
                 // The node the form is done at may remove itself (#6520: a loaf portioned where it lies), never with a
                 // body on or in it: its subtree goes with it.
                 if thing == self.node
@@ -1281,7 +1277,7 @@ impl Cx<'_> {
         }
     }
 
-    /// BUILDSAFE for a take or a put (C24): a thing another run reserves, or one holding such a thing (a seat a body
+    /// BUILDSAFE for a take, a put or a removal (C24): a thing another run reserves, or one holding such a thing (a seat a body
     /// uses, a bed it lies in), is refused `thing-reserved`, never moved from under it.
     ///
     /// #8725: so is one a body uses a place of, or one such a thing rests on (a seat, a bed, a join point, the same for

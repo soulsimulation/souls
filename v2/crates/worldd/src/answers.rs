@@ -4606,6 +4606,19 @@ impl Clock {
                 }
                 checked = Err(reason.into());
             }
+            // #8725: a body may have taken a place of what a crew lifts or takes since its check.
+            if checked.is_ok() {
+                let crew: Vec<Id> = members
+                    .iter()
+                    .flat_map(|m| m.holders.iter().copied())
+                    .collect();
+                if let Err(r) = self.still_free(&r.effects, &crew) {
+                    if let Ok(Some(pm)) = &mut checked {
+                        kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                    }
+                    checked = Err(r.into());
+                }
+            }
             // The walkers' map takes the part as they see it (`town_part`), the replica the whole part.
             let town = checked
                 .as_ref()
@@ -7739,7 +7752,7 @@ impl Clock {
             e.envelope.at = e.envelope.at.max(floor);
             floor = e.envelope.at;
         }
-        if !effects.is_empty() && self.commit_forms(effects.clone()).is_err() {
+        if !effects.is_empty() && self.commit_free(effects.clone()).is_err() {
             let mut groups: Vec<(Option<Id>, Vec<Effect>)> = Vec::new();
             for e in effects {
                 let of = match e.envelope.cause {
@@ -7752,7 +7765,7 @@ impl Clock {
                 }
             }
             for (of, group) in groups {
-                let Err(r) = self.commit_forms(group.clone()) else {
+                let Err(r) = self.commit_free(group.clone()) else {
                     continue;
                 };
                 self.group_refused(of, group, &r, false, now);
@@ -7880,6 +7893,15 @@ impl Clock {
                     kept.push(std::mem::take(&mut m.surfaces));
                 }
                 continue;
+            }
+            // #8725: taken by a body while the maps were prepared: refused, not prepared again.
+            if checked.is_ok()
+                && let Err(r) = self.still_free(&h.first, &[])
+            {
+                if let Ok(Some(m)) = &mut checked {
+                    kept.push(std::mem::take(&mut m.surfaces));
+                }
+                checked = Err(r);
             }
             let stale = match (&checked, &self.bodies) {
                 (Ok(Some(maps)), Some(b)) => b.check_map(maps).err().map(|r| Refusal {
@@ -8026,6 +8048,21 @@ impl Clock {
         }
         self.stop_put(id, now);
         self.end(id, |c| c.refused(actor, sequence, r));
+    }
+
+    /// #8725: whether what `effects` move is still free, asked where they are written ([`sim::slots::Slots::still_free`]):
+    /// a direct sit can commit between a take's check and its write.
+    fn still_free(&self, effects: &[Effect], by: &[Id]) -> R<()> {
+        self.bodies.as_ref().map_or(Ok(()), |b| {
+            b.slots
+                .still_free(&b.runner.controller, self.replica.tree(), effects, by)
+        })
+    }
+
+    /// [`Clock::commit_forms`] for what is still free ([`Clock::still_free`]).
+    fn commit_free(&mut self, effects: Vec<Effect>) -> R<()> {
+        self.still_free(&effects, &[])?;
+        self.commit_forms(effects)
     }
 
     /// `effects` numbered from the replica's next sequence and applied as one part, each handed to the forms as

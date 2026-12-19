@@ -2919,3 +2919,69 @@ fn i8632_each_effect_names_a_thing_gone_by_its_kind_or_says_it_never_was() {
     );
     assert_eq!(refused(&[], &none, Ask::MadeIn(never)), unknown);
 }
+
+/// #8725: a removal asks the same rule as a take and a put, wherever the thing is held: one a body uses a place of is
+/// refused `thing-in-use`, as the thing the form is done at and as a thing in its slot, and so is one such a thing
+/// rests in. One nobody uses is removed.
+#[test]
+fn i8725_a_removal_of_a_thing_in_use_is_refused_wherever_it_is_held() {
+    let mut b = Bench::new(2, 2, &[0]);
+    let entry = b.entry.clone();
+    let (b0, user, a, parked) = (id(2), id(3), id(100), id(101));
+    start(&mut b, &entry, b0, parked, "take", parked, &[], 1).expect("taken");
+    while !b.p.forms.is_empty() {
+        b.tick();
+        b.flush();
+    }
+    start(&mut b, &entry, b0, a, "put", parked, &[], 2).expect("put");
+    while !b.p.forms.is_empty() {
+        b.tick();
+        b.flush();
+    }
+    let at = b.tree.node(b.tree.handle(parked).expect("parked"));
+    assert_eq!(at.expect("a node").parent(), Some(a), "in the other's slot");
+
+    let limits = super::amounts::limits(&b.kinds);
+    let remove = |node: Id, used: &[(Id, Id)]| {
+        let args = BTreeMap::from([("other".to_owned(), parked)]);
+        let args = match node == a {
+            true => args,
+            false => BTreeMap::from([("other".to_owned(), node)]),
+        };
+        let effect = bind_effects_with(&b.entry, "remove", &args).expect("bound")[0].clone();
+        let cx = super::amounts::Cx {
+            view: View {
+                tree: &b.tree,
+                out: &[],
+            },
+            limits: &limits,
+            defs: &Default::default(),
+            header: Some(&b.header),
+            body: b0,
+            soul: b0,
+            hands: &[],
+            controller: &b.p.c,
+            node,
+            reserved: &[],
+            used,
+            now: 0,
+            stocks: &crate::forms::Stocks::new(),
+            timed: &Default::default(),
+            within_reach: &|_| None,
+            body_place: &|_, _| false,
+            kinds: &BTreeMap::new(),
+        };
+        cx.entries(&mut Minter::new(Scope([0xe5; 16])), &effect)
+            .map(|out| out.len())
+    };
+    // At the holder, of what is parked in its slot.
+    let why = remove(a, &[(parked, user)]).expect_err("in use");
+    assert_eq!(why.name, crate::slots::THING_IN_USE, "{}", why.detail);
+    assert!(why.detail.contains("next: ask"), "{}", why.detail);
+    let why = remove(a, &[(parked, b0)]).expect_err("its own");
+    assert!(why.detail.contains("next: leave it"), "{}", why.detail);
+    // At the thing itself.
+    let why = remove(parked, &[(parked, user)]).expect_err("in use");
+    assert_eq!(why.name, crate::slots::THING_IN_USE, "{}", why.detail);
+    assert_eq!(remove(a, &[(a, user)]).expect("the parked one is free"), 1);
+}

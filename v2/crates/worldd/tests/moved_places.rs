@@ -527,6 +527,15 @@ fn scenario(
     name: &str,
     play: impl FnOnce(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path),
 ) {
+    reopened(name, play, None::<fn(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path)>);
+}
+
+/// [`scenario`], the world killed after `play` and, with `again`, served again from its log for it.
+fn reopened(
+    name: &str,
+    play: impl FnOnce(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path),
+    again: Option<impl FnOnce(&mut Client, &mut Client, Id, Id, &import_eden::Import, &Path)>,
+) {
     let text = world();
     let im = import_eden::load(&text).expect("the world loads");
     let lineage = im.nodes["world"].scope();
@@ -565,9 +574,19 @@ fn scenario(
         assert_eq!(born.len(), 2, "two bodies");
         souls.set(Some((born[0], born[1])));
         play(&mut a, &mut b, born[0], born[1], &im, &dir);
+        let (first, second) = (a.2, b.2);
         drop(a);
         drop(b);
         drop(served);
+        if let Some(again) = again {
+            let served = serve(&dir);
+            let mut a = connect(&dir, 1, first, lineage);
+            let mut b = connect(&dir, 2, second, lineage);
+            again(&mut a, &mut b, born[0], born[1], &im, &dir);
+            drop(a);
+            drop(b);
+            drop(served);
+        }
     }));
     let (me, other) = souls.get().expect("both Souls were born");
     let things = ["chair", "table", "bench", "bicycle"].map(|n| im.nodes[n]);
@@ -734,4 +753,47 @@ fn a_thing_parked_in_a_resting_slot_is_used_where_it_is_parked() {
         b.form("ride", bicycle);
         b.form("stand", other);
     });
+}
+
+/// #8725, #8726 over a restart: a world killed with a chair in one Soul's hands and the other joined at a card table
+/// opens with the same of it. The chair offers no place and the table is in use, each said in the same words as before;
+/// both things are where they were. Then the chair is set down and sat on, the table is still not pushed from under
+/// its member, and the member leaves it. Every step stays under [`STEP`].
+#[test]
+fn a_thing_held_and_a_body_seated_are_the_same_when_the_world_is_opened_again() {
+    let before = std::cell::RefCell::new(None);
+    let asked = |a: &mut Client, me: Id, im: &import_eden::Import, dir: &Path| {
+        let (chair, table) = (im.nodes["chair"], im.nodes["table"]);
+        let sat = a.act("eden:sit", Some(chair), BTreeMap::new());
+        let pushed = a.act("eden:push", Some(me), thing_arg(table));
+        let why = sat.as_ref().expect_err("a sit on the held chair");
+        assert!(why.starts_with("thing-not-at-rest"), "{why}");
+        assert!(pushed.is_err(), "a push from under the member");
+        assert_eq!(placed(dir, chair).0, me, "in the first Soul's hands");
+        (sat, pushed, placed(dir, chair), placed(dir, table))
+    };
+    reopened(
+        "opened-again",
+        |a, b, me, _, im, dir| {
+            a.walk(im.nodes["chair"]);
+            a.done("eden:pick_up", me, thing_arg(im.nodes["chair"]));
+            b.walk(im.nodes["table"]);
+            b.form("sit_in", im.nodes["table"]);
+            *before.borrow_mut() = Some(asked(a, me, im, dir));
+        },
+        Some(
+            |a: &mut Client, b: &mut Client, me, _, im: &import_eden::Import, dir: &Path| {
+                let (chair, table) = (im.nodes["chair"], im.nodes["table"]);
+                let now = asked(a, me, im, dir);
+                assert_eq!(Some(now), before.take(), "the same after the restart");
+                a.done("hands:set-down", chair, word("here"));
+                a.form("sit", chair);
+                a.form("stand", me);
+                a.walk(table);
+                let pushed = a.act("eden:push", Some(me), thing_arg(table));
+                in_use("a push from under a member", &pushed);
+                b.form("leave", table);
+            },
+        ),
+    );
 }

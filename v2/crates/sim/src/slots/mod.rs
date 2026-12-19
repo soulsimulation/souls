@@ -74,7 +74,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use replica::bodies::{Class, SkillShape, Want};
-use replica::effects::Refusal;
+use replica::effects::{Body, Change, Effect, Refusal, TransferRec};
 use replica::encode::Name;
 use replica::ids::{Id, Minter};
 use replica::kinds::sizes::{Build, Size};
@@ -826,6 +826,20 @@ pub fn thing_in_use(by: Option<Id>, thing: Id, user: Id) -> Refusal {
             show(user),
             show(thing)
         ),
+    }
+}
+
+/// Refuses [`THING_IN_USE`] when one of `used` (a thing, its user) is `thing` or rests on it in `tree`.
+fn free_in(used: &[(Id, Id)], tree: &Tree, thing: Id, by: &[Id]) -> R<()> {
+    let on = |t: Id| {
+        let up = |n: &Id| tree.handle(*n).and_then(|h| tree.node(h)?.parent());
+        std::iter::successors(Some(t), up)
+            .take(64)
+            .any(|n| n == thing)
+    };
+    match used.iter().find(|(t, _)| on(*t)) {
+        Some(&(t, user)) => Err(thing_in_use(by.contains(&user).then_some(user), t, user)),
+        None => Ok(()),
     }
 }
 
@@ -1702,14 +1716,14 @@ impl Slots {
         self.withheld.contains(&thing)
     }
 
-    /// Refuses [`THING_NOT_AT_REST`] while `thing` is carried.
+    /// Refuses [`THING_NOT_AT_REST`] while `thing` is carried, or in another thing at no point of it.
     fn at_rest(&self, thing: Id) -> R<()> {
         if self.withheld(thing) {
             return refuse(
                 THING_NOT_AT_REST,
                 format!(
-                    "{} is being carried: its places are offered once it is set down; next: ask again once it is set \
-                     down",
+                    "{} is not at rest: it is in a hand, on a crew's frame or packed in another thing. Its places are \
+                     offered once it is set down; next: ask again once it is set down",
                     show(thing)
                 ),
             );
@@ -1741,18 +1755,53 @@ impl Slots {
         again
     }
 
-    /// #8725: refuses [`THING_IN_USE`] when a body uses a place of `thing` or of a thing that rests on it in `tree`.
-    pub fn not_in_use(&self, c: &Controller, tree: &replica::tree::Tree, thing: Id) -> R<()> {
-        let on = |t: Id| {
-            let up = |n: &Id| tree.handle(*n).and_then(|h| tree.node(h)?.parent());
-            std::iter::successors(Some(t), up)
-                .take(64)
-                .any(|n| n == thing)
-        };
-        match self.in_use(c).into_iter().find(|(t, _)| on(*t)) {
-            Some((t, user)) => Err(thing_in_use(None, t, user)),
-            None => Ok(()),
+    /// #8725: refuses [`THING_IN_USE`] when a body uses a place of `thing` or of a thing that rests on it in `tree`,
+    /// for `by`, the bodies that ask: one of them that uses it is told to leave it.
+    pub fn not_in_use(&self, c: &Controller, tree: &Tree, thing: Id, by: &[Id]) -> R<()> {
+        free_in(&self.in_use(c), tree, thing, by)
+    }
+
+    /// #8725: the rule asked again where `effects` are written, over `tree` as they find it. Their own check
+    /// (`forms::amounts`, the crew's lift) can be ticks older, a walkers' map prepared between, and a body may have
+    /// taken a place since: each thing they move or remove that a body uses a place of, or that such a thing rests on,
+    /// is refused [`THING_IN_USE`], nothing written. Whoever is written first has it.
+    ///
+    /// A thing already carried is passed over: its places are taken back ([`Slots::withhold`]), so nobody took one
+    /// since the check, and a crew's landing or a put is never held up in its hands. `by`: the bodies that ask, besides
+    /// whoever a thing goes to.
+    pub fn still_free(
+        &self,
+        c: &Controller,
+        tree: &Tree,
+        effects: &[Effect],
+        by: &[Id],
+    ) -> R<()> {
+        let mut moved: Vec<(Id, Option<Id>)> = Vec::new();
+        for e in effects {
+            match &e.body {
+                Body::Transfer(TransferRec::Leave { node, pose, .. }) => {
+                    moved.push((*node, Some(pose.frame.node)));
+                }
+                Body::Changes(changes) => moved.extend(changes.iter().filter_map(|c| {
+                    Some(match &c.change {
+                        Change::Reparent { node, pose, .. } => (*node, Some(pose.frame.node)),
+                        Change::Remove { node } => (*node, None),
+                        _ => return None,
+                    })
+                })),
+                _ => {}
+            }
         }
+        if moved.is_empty() {
+            return Ok(());
+        }
+        let mut used = self.in_use(c);
+        used.retain(|(t, _)| !self.withheld(*t));
+        for (thing, to) in moved {
+            let by: Vec<Id> = by.iter().copied().chain(to).collect();
+            free_in(&used, tree, thing, &by)?;
+        }
+        Ok(())
     }
 
     /// #8725: every thing a body uses a place of, with that body: in it, on its way into it, or climbing down its line

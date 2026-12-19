@@ -6761,8 +6761,6 @@ impl Engine {
             .handle(board)
             .and_then(|h| tree.node(h))
             .ok_or_else(|| refusal("lift-needs-a-thing", show(board)))?;
-        // #8725: never from under a body that uses a place of it, or of a thing that rests on it.
-        slots.not_in_use(c, tree, board)?;
         // 0.135 C4: only a load, a kind whose entry states its grips and crew, is carried (#7136: and reads).
         self.readable(plain(node.kind().as_str()))?;
         let mut load = *self.loads.for_kind(node.kind().as_str()).ok_or_else(|| {
@@ -6771,6 +6769,12 @@ impl Engine {
                 format!("{} ({})", show(board), plain(node.kind().as_str())),
             )
         })?;
+        // #8725: never from under a body that uses a place of it, or of a thing that rests on it.
+        let by: Vec<Id> = [front, back]
+            .into_iter()
+            .chain(sides.iter().map(|s| s.0))
+            .collect();
+        slots.not_in_use(c, tree, board, &by)?;
         let pose = |e| refusal("carry-pose", format!("{e:?}"));
         load = for_ends(load, c, front, back)?;
         // Its middle, wherever its origin is (a laid-flat upright's is at its end).
@@ -10654,7 +10658,8 @@ mod joint_tests {
     }
 
     /// #8725: a crew's lift of a thing a body uses a place of is refused by the same rule as one body's take, naming the
-    /// user and the way out, before anything else of the load is read; once the user has left, the lift is judged on.
+    /// user and the way out: another's is asked to leave, a carrier's own is told to leave it. Once the user has left,
+    /// the lift is judged on. A thing that is no load is said so first.
     #[test]
     fn i8725_a_crew_never_lifts_a_thing_in_use() {
         let (town, ground) = crate::testbodies::town().expect("the test world");
@@ -10707,20 +10712,31 @@ mod joint_tests {
 
         let mut mint = Minter::new(Scope([6; 16]));
         let (front, back) = (mint.mint().unwrap(), mint.mint().unwrap());
-        let e = engine();
-        let lift = |c: &Controller, slots: &Slots| {
+        let mut e = engine();
+        let lift = |e: &Engine, c: &Controller, slots: &Slots, front: Id| {
             let ends = ((front, at(-37_000_000)), (back, at(-35_000_000)));
-            match e.lift_check(c, &town.tree, slots, ground, ends, &[], 2, thing) {
-                Err(why) => why,
-                Ok(_) => panic!("no load of this engine's"),
-            }
+            e.lift_check(c, &town.tree, slots, ground, ends, &[], 2, thing)
+                .map_or_else(|why| why, |_| refusal("lifted", String::new()))
         };
-        let why = lift(&c, &slots);
+        let why = lift(&e, &c, &slots, front);
+        assert_eq!(why.name, "lift-not-a-load", "{}", why.detail);
+        let kind = town
+            .tree
+            .handle(thing)
+            .and_then(|h| town.tree.node(h))
+            .map(|n| plain(n.kind().as_str()).to_owned())
+            .expect("its kind");
+        e.loads.insert(kind, Load::board());
+        let why = lift(&e, &c, &slots, body);
+        assert_eq!(why.name, sim::slots::THING_IN_USE, "{}", why.detail);
+        assert!(why.detail.contains("next: leave it"), "{}", why.detail);
+        let why = lift(&e, &c, &slots, front);
         assert_eq!(why.name, sim::slots::THING_IN_USE, "{}", why.detail);
         assert!(why.detail.contains(&show(body)), "{}", why.detail);
         assert!(why.detail.contains("next: ask"), "{}", why.detail);
         slots.release_body(body);
-        assert_ne!(lift(&c, &slots).name, sim::slots::THING_IN_USE, "free");
+        let why = lift(&e, &c, &slots, front);
+        assert_ne!(why.name, sim::slots::THING_IN_USE, "free");
     }
 
     /// An engine with no kinds.
