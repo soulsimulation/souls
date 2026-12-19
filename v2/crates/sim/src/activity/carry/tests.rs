@@ -999,9 +999,9 @@ mod from_entry {
         assert!(!held(&at(-950, 431, wide), &at(950, 431, wide)));
         // No authored hands.
         assert!(!held(r#""at_mm":[-950,990,-431]"#, &at(950, 431, wide)));
-        // Hands 20 mm either side: the four hands' outline is 17 mm wide at the middle, under the margin.
+        // Hands 20 mm either side: the middle is 8 mm inside the four hands' outline, under the margin.
         let narrow = r#""hand_offsets_mm":[[-20,0,0],[20,0,0]]"#;
-        assert!(SIDE_SUPPORT > 17_000);
+        assert_eq!(SIDE_SUPPORT, 50_000);
         assert!(!held(&at(-950, -431, narrow), &at(950, 431, narrow)));
         // Refused as before: measured to the long axis, told to stand off its end.
         let (load, names) = with(&at(500, -431, wide), &at(950, 431, wide));
