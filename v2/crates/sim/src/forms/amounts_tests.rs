@@ -2750,7 +2750,7 @@ fn i8219_remove_held_takes_its_own_and_holding_none_changes_nothing() {
 
 /// #8854: an amount moved out of what the actor holds of a kind (`"from": {"held": <kind>}`), here the grams in vessels,
 /// nothing of a game. Two held count as one amount, drawn in order of their ids; another body's and one lying loose are
-/// not touched. An ordinary form is refused when none is held or when there is no room, with nothing written; a leave
+/// not touched. An ordinary form is refused when none is held or when there is no room, with no amount written; a leave
 /// (it takes the actor out of its one role) moves what fits, never over the node's most, in one part with the removal of
 /// what was held, and with none held is done and moves nothing.
 #[test]
@@ -2785,7 +2785,11 @@ fn i8854_an_amount_out_of_what_the_actor_holds_moves_whole_or_not_at_all_and_nev
                 .flat_map(Effect::changes)
                 .map(|c| c.change.clone())
                 .collect();
-            if !part.is_empty() {
+            // The link that says who is at the thing while a form runs comes and goes; all else is counted.
+            if !part
+                .iter()
+                .all(|c| matches!(c, Change::Link { .. } | Change::Unlink { .. }))
+            {
                 parts.push(part);
             }
         }
@@ -2803,10 +2807,12 @@ fn i8854_an_amount_out_of_what_the_actor_holds_moves_whole_or_not_at_all_and_nev
     let all = |b: &Bench| b.things().values().sum::<i64>();
 
     // None held: the ordinary form is refused by name and writes nothing; the leave is done and moves nothing.
+    let was = b.things();
     let (how, parts) = run(&mut b, body, "give_back");
-    assert_eq!((how.as_str(), parts.len()), ("not-held", 0));
+    assert_eq!((how.as_str(), &parts[..]), ("not-held", &[][..]));
     let (how, parts) = run(&mut b, body, "go");
-    assert_eq!((how.as_str(), parts.len()), ("done", 0));
+    assert_eq!((how.as_str(), &parts[..]), ("done", &[][..]));
+    assert_eq!(b.things(), was);
 
     // Two in its own hands (70 and 40), one in another body's (30).
     for (who, amount) in [(body, 70), (body, 40), (other, 30)] {
@@ -2833,7 +2839,7 @@ fn i8854_an_amount_out_of_what_the_actor_holds_moves_whole_or_not_at_all_and_nev
 
     // 20 held, room for 10: refused whole, nothing written.
     let (how, parts) = run(&mut b, body, "give_back");
-    assert_eq!((how.as_str(), parts.len()), ("no-room", 0));
+    assert_eq!((how.as_str(), &parts[..]), ("no-room", &[][..]));
     assert_eq!(b.things(), now);
 
     // The leave takes the 10 that fit, never over the most, and removes both in the same part.
