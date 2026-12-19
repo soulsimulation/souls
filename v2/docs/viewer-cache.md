@@ -69,8 +69,9 @@ price are the owner's (C4 on #2636).
    says how many parts the generation before had (`legacyNext`). When the next part's number is that count, the page
    asks the origin for the pointer instead of the part, at a random moment in the 200 ms that end a quarter second
    before the part is due: one request a viewer, at most four more, spread, while it still names the old generation
-   (1,000 viewers: about 1,000 a change, some two minutes apart; it was up to 5,000). Where the count is not known or
-   does not hold, that read stands for the third of the five asks. A line too slow
+   (1,000 viewers: about 1,000 a change, some two minutes apart; it was up to 5,000). In a world's first generation no pointer gives a count, and the page takes the
+   writer's 240 (`GENERATION_PARTS`). Where the count does not hold, that read stands for the third of the five asks.
+   No part is asked for while the origin is read, so it has one second; then the edge's pointer says what comes next. A line too slow
    for one ask at a time goes back to the pointer for 4 s, then 8, 16 and 30 while it stays slow. A cache that does keep a 404 hides
    that part from its readers for as long: the page then stops asking ahead until it is loaded again, and counts it
    (`askFallbacks`). The words of a part got this way may not be there yet: their 404 is final only once the pointer
