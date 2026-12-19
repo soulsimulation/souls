@@ -39,17 +39,21 @@ const preload = join(dir, 'force.mjs');
 writeFileSync(preload, `import net from 'node:net';
 import { appendFileSync, readFileSync } from 'node:fs';
 const { DRAWS, FORCE, A1, A2 } = process.env;
-const listen = net.Server.prototype.listen;
+const listen = net.Server.prototype.listen, bind = net.Server.prototype._listen2;
 let on1 = 0, on2 = 0;
 net.Server.prototype.listen = function (port, host, ...rest) {
   if (port === 0 && host === A2 && ++on2 === Number(FORCE)) {
     port = Number(readFileSync(DRAWS, 'utf8').split('\\n').find((l) => l.startsWith('3 ')).split(' ')[1]);
     appendFileSync(DRAWS, 'forced ' + port + '\\n');
-  } else if (port === 0 && host === A1) {
-    const draw = ++on1;
-    this.once('listening', () => appendFileSync(DRAWS, draw + ' ' + this.address().port + '\\n'));
-  }
+  } else if (port === 0 && host === A1) this.draw = ++on1;
   return listen.call(this, port, host, ...rest);
+};
+// Recorded when the port is bound, not on 'listening': a helper that closes its servers in the first 'listening'
+// callback (main's one-line ports()) never lets the later ones emit it.
+net.Server.prototype._listen2 = function (...args) {
+  const bound = bind.apply(this, args);
+  if (this.draw && this._handle) appendFileSync(DRAWS, this.draw + ' ' + this.address().port + '\\n');
+  return bound;
 };
 `);
 
