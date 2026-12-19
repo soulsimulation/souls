@@ -312,7 +312,8 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                                     _ => None,
                                 }
                             });
-                            let kept = kept.unwrap_or_else(|| panic!("event {n} keeps no field: {e:?}"));
+                            let kept =
+                                kept.unwrap_or_else(|| panic!("event {n} keeps no field: {e:?}"));
                             if wait.name.is_empty() {
                                 assert!(kept.is_empty(), "{kept:?}");
                                 cleared |= blocked.is_some();
@@ -380,7 +381,10 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
                 assert_eq!(wait.name, "part.out-of-reach", "{wait:?}");
                 assert!(wait.words.contains("not fed from here"), "{wait:?}");
-                assert_eq!(wait.tested, None, "this refusal states no fact yet: {wait:?}");
+                assert_eq!(
+                    wait.tested, None,
+                    "this refusal states no fact yet: {wait:?}"
+                );
                 assert_eq!((wait.body, wait.thing), (None, None), "{wait:?}");
                 // Leave is accepted during the wait: the third member, who holds nothing, is out at once.
                 let got = crew[2].act("activity:leave", parent, BTreeMap::new());
@@ -415,12 +419,21 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             }
         }
     }
-    assert!(walked >= 2, "the unrelated actor kept walking: {walked} walks");
+    assert!(
+        walked >= 2,
+        "the unrelated actor kept walking: {walked} walks"
+    );
     let live = served_copy(&w).0;
     let Some(blocker) = blocker else {
         // Nothing in the way: the build never waits for its way, and the part is seated.
-        assert!(fitted, "{tag}: the part is seated with nothing in the way: {said:?}");
-        assert!(said.iter().all(|w| w.name != "part.way-blocked"), "{said:?}");
+        assert!(
+            fitted,
+            "{tag}: the part is seated with nothing in the way: {said:?}"
+        );
+        assert!(
+            said.iter().all(|w| w.name != "part.way-blocked"),
+            "{said:?}"
+        );
         assert_eq!(in_slot(live.tree(), site, target), Some(stock));
         let from = fit_from.expect("the set-in began");
         let walker = usize::from(flat(from[1], feet[1]) > flat(from[0], feet[0]));
@@ -430,7 +443,10 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             other: feet[1 - walker],
         };
         eprintln!("{tag}: carrier {walker} walked {way:?}");
-        assert!(flat(way.from, way.to) >= 500_000, "a walk beside the part: {way:?}");
+        assert!(
+            flat(way.from, way.to) >= 500_000,
+            "a walk beside the part: {way:?}"
+        );
         replayed_state(&w, &live);
         return way;
     };

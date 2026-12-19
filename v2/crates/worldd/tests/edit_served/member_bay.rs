@@ -134,7 +134,12 @@ pub(super) fn staging(slots: &Slots, root: &Path, deck: bool) -> Vec<(String, i6
         .collect()
 }
 
-pub(super) fn place(w: &Seeded, socket: &Path, author: (Id, Actor), ops: &[Op]) -> BTreeMap<u64, Id> {
+pub(super) fn place(
+    w: &Seeded,
+    socket: &Path,
+    author: (Id, Actor),
+    ops: &[Op],
+) -> BTreeMap<u64, Id> {
     let mut maker = connect_socket(socket);
     maker
         .set_read_timeout(Some(Duration::from_secs(60)))

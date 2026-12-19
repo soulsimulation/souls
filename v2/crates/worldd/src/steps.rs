@@ -2589,9 +2589,9 @@ impl Engine {
             detail: String::new(),
         };
         self.activities.next = tree.next();
-        if let Err(r) = self
-            .activities
-            .member_wait(tree, activity, now, why.unwrap_or(&none), None, false)
+        if let Err(r) =
+            self.activities
+                .member_wait(tree, activity, now, why.unwrap_or(&none), None, false)
         {
             eprintln!("worldd: why a leave waits was not said: {r}");
         }

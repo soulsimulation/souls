@@ -120,10 +120,10 @@ use replica::pose::{Frame, HandOff, Owner, Pose, Quat, Support, Vec3};
 use replica::time::Micros;
 use replica::tree::{Rules, Tree};
 use replica::world_model::{Audience, show};
-use sim::activity::{Activities, Tested};
 use sim::activity::carry::grips::{self, Grip};
 use sim::activity::carry::{Carry, Fixed, GRIP_REACH, HEIGHT, Load, between, yaw_toward};
 use sim::activity::seating::{Seating, Target};
+use sim::activity::{Activities, Tested};
 use sim::ground::scene::{slot_points, xform_to};
 use sim::structure::Structure;
 
@@ -3716,10 +3716,17 @@ impl Assembly {
                                 let met = met_at_rest(tree, ground, w.from, w.to, radius);
                                 let what = match met {
                                     Some((thing, true)) => {
-                                        format!("{} is in its way and can be carried away", show(thing))
+                                        format!(
+                                            "{} is in its way and can be carried away",
+                                            show(thing)
+                                        )
                                     }
-                                    Some((thing, false)) => format!("{} is in its way", show(thing)),
-                                    None => "the ground or a thing at rest is in its way".to_owned(),
+                                    Some((thing, false)) => {
+                                        format!("{} is in its way", show(thing))
+                                    }
+                                    None => {
+                                        "the ground or a thing at rest is in its way".to_owned()
+                                    }
                                 };
                                 way_blocked(
                                     Some(Tested::AtRest {
@@ -3734,7 +3741,9 @@ impl Assembly {
                                 format!("{walker} needs room to pass {}", show(o.id)),
                             ),
                             // The bodies round it could not be read: no fact is stated.
-                            (false, None) => way_blocked(None, format!("{walker} needs room to pass")),
+                            (false, None) => {
+                                way_blocked(None, format!("{walker} needs room to pass"))
+                            }
                         };
                         return Err(Self::state(&mut self.stated, activity, stated));
                     }
@@ -4541,9 +4550,21 @@ mod tests {
         // File (from `v2/crates`), how many literals, and what its conversion waits for.
         let listed = [
             ("worldd/src/assembly.rs", 1, "the constant itself"),
-            ("worldd/src/engine.rs", 2, "#8305: a set-in stopped for a body, a step aside with no ground"),
-            ("worldd/src/engine/fit_room.rs", 2, "#8305: the room of a set-in, judged tick by tick"),
-            ("sim/src/activity/carry/mod.rs", 1, "part 2: the load's sweep, once fixed geometry keeps what each box is"),
+            (
+                "worldd/src/engine.rs",
+                2,
+                "#8305: a set-in stopped for a body, a step aside with no ground",
+            ),
+            (
+                "worldd/src/engine/fit_room.rs",
+                2,
+                "#8305: the room of a set-in, judged tick by tick",
+            ),
+            (
+                "sim/src/activity/carry/mod.rs",
+                1,
+                "part 2: the load's sweep, once fixed geometry keeps what each box is",
+            ),
         ];
         let literal = format!("\"{WAY_BLOCKED}\"");
         let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -4601,8 +4622,18 @@ mod tests {
         let read = Assembly::stated_with;
         assert_eq!(read(&kept, crew, &said), Some(Tested::Body(body)));
         assert_eq!(read(&kept, other, &said), None);
-        assert_eq!(read(&kept, crew, &refusal(WAY_BLOCKED, "other words")), None);
-        assert_eq!(read(&kept, crew, &refusal("part.out-of-reach", said.detail.clone())), None);
+        assert_eq!(
+            read(&kept, crew, &refusal(WAY_BLOCKED, "other words")),
+            None
+        );
+        assert_eq!(
+            read(
+                &kept,
+                crew,
+                &refusal("part.out-of-reach", said.detail.clone())
+            ),
+            None
+        );
         // A later refusal that states nothing takes the earlier fact away.
         Assembly::state(&mut kept, crew, way_blocked(None, "a needs room to pass"));
         assert_eq!(read(&kept, crew, &said), None);
