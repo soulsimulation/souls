@@ -5,13 +5,13 @@
 //! the table changes hands: a hand that cannot reach (told where to stand), a thing over it, a destination, a turn.
 //!
 //! The table is not a rack's part: 2.4 m by 0.9 m and 0.75 m high, held under its top 0.7 m either side of its
-//! middle, one hold on each long side, hands 0.2 m either side of each hold. It stands in the yard at (3, -24) m, its
+//! middle, one hold on each long side, hands 0.2 m either side of each hold. It stands in the yard at (12, -24) m, its
 //! length along x. The entry is the test world's own copy of a carried kind, with this geometry and these holds.
 use super::grips::{crew_at, serve_again};
 use super::*;
 
 /// Where the table stands, µm.
-const AT: [i64; 2] = [3_000_000, -24_000_000];
+const AT: [i64; 2] = [12_000_000, -24_000_000];
 /// Each hold from the table's middle, and where its carrier stands beside it: 450 mm off the table's side.
 const HOLD: [i64; 2] = [700_000, 450_000];
 const STAND: [i64; 2] = [700_000, 900_000];
@@ -269,21 +269,17 @@ async fn side_holds_a_crew_of_two_lifts_walks_and_sets_down_from_both_directions
             "it rose: {} µm",
             last.position.y - first.position.y
         );
-        // Walk it 4 m east, each carrier to its own place there.
-        let east = |p: Vec3| Vec3::new(p.x + 4 * M, 0, p.z);
-        y.souls[0]
-            .send("eden:walk", y.ground, point(east(places[0])))
+        // The front walks 4 m the way it leads; the crew goes with it.
+        let to = Vec3::new(places[0].x + sign * 4 * M, 0, places[0].z);
+        let walked = y.souls[0]
+            .act_detail("eden:walk", y.ground, point(to))
             .await;
-        y.souls[1]
-            .send("eden:walk", y.ground, point(east(places[1])))
-            .await;
-        let (wa, wb) = (y.souls[0].answer().await, y.souls[1].answer().await);
         println!(
-            "side holds: the walks answered {wa:?} and {wb:?}; broke off {:?}",
+            "side holds: the walk answered {walked:?}; broke off {:?}",
             broke(&y.dir)
         );
-        wa.expect("the front walks it 4 m");
-        wb.expect("the back walks it 4 m");
+        walked.expect("the front walks it 4 m");
+        still(&y.dir, &y.bodies).await;
         y.souls[1]
             .act("carry:set-down", carry, BTreeMap::new())
             .await
@@ -306,8 +302,9 @@ async fn side_holds_a_crew_of_two_lifts_walks_and_sets_down_from_both_directions
         assert_eq!(down.frame.node, y.ground, "at rest on the ground");
         assert_eq!(down.position.y, 0, "on the ground, not in it or over it");
         assert!(
-            (down.position.x - AT[0] - 4 * M).abs() < M && (down.position.z - AT[1]).abs() < M,
-            "about 4 m east of where it stood: {:?}",
+            (down.position.x - AT[0] - sign * 4 * M).abs() < M
+                && (down.position.z - AT[1]).abs() < M,
+            "about 4 m from where it stood, the way its front led: {:?}",
             down.position
         );
         // As they held it: the crew's line swings as it walks and the table with it, each carrier still beside its
@@ -448,9 +445,6 @@ async fn side_holds_a_restart_mid_carry_sets_the_load_down_where_its_node_is_at_
     let east = |p: Vec3| Vec3::new(p.x + 8 * M, 0, p.z);
     y.souls[0]
         .send("eden:walk", y.ground, point(east(places[0])))
-        .await;
-    y.souls[1]
-        .send("eden:walk", y.ground, point(east(places[1])))
         .await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     drop(y.served);
