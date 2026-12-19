@@ -3824,12 +3824,10 @@ mod on_its_own_floor {
             down.set_down(&im.tree, 2, im.nodes[node], f, b, None, transfer)
                 .unwrap();
             let (_, rest, _) = down.hoist.take().expect("on its way down").rest;
-            let (p, q) = down.track[0].1.y.checked_sub(down.load.carried).map_or(
-                (Vec3::ZERO, Quat::IDENTITY),
-                |floor| (Vec3::new(3 * M, floor, 3 * M), down.track[0].2),
-            );
+            let (at, q): (Vec3, Quat) = (down.track[0].1, down.track[0].2);
+            let floor = Vec3::new(at.x, at.y - down.load.carried, at.z);
             assert_eq!(
-                rest.y - down.load.resting(p, q).unwrap().0.y,
+                rest.y - down.load.resting(floor, q).unwrap().0.y,
                 300_000,
                 "on {node}"
             );
