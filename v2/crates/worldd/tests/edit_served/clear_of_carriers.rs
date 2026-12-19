@@ -553,3 +553,20 @@ fn i8486_control_a_lying_beam_taken_from_beside_it_stays_clear_of_its_carriers()
         How::Take,
     );
 }
+
+/// No way to hold it: the rail's crew 720 mm west of it, beyond a hand's reach of it straight above its place, and
+/// on the line it would be brought to. Refused before it moves, with where to stand.
+#[test]
+fn i8486_a_seated_rail_out_of_reach_above_its_place_is_refused_before_it_moves() {
+    released(
+        "i8486-rail-far",
+        true,
+        Some(Beside {
+            across: -720,
+            along: 1_400,
+            flip: false,
+            small: false,
+        }),
+        How::Unseat,
+    );
+}

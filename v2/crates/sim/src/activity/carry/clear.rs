@@ -132,7 +132,11 @@ mod tests {
         let across = meets(&load, node(0, 0, 0), node(0, 1_050_000, 450_000), &[beside]).unwrap();
         let (who, deep) = across.expect("it meets the body");
         assert_eq!(who, beside.body);
-        assert_eq!(deep, 280_000 + 150_000, "the body's radius and half the board's width");
+        assert_eq!(
+            deep,
+            280_000 + 150_000,
+            "the body's radius and half the board's width"
+        );
     }
 
     #[test]
@@ -140,9 +144,19 @@ mod tests {
         let load = Load::board();
         let under = holder(0, 0);
         // Wholly above the body: 2 m up, moved along over its head.
-        let over = meets(&load, node(-500_000, 2_000_000, 0), node(500_000, 2_000_000, 0), &[under]);
+        let over = meets(
+            &load,
+            node(-500_000, 2_000_000, 0),
+            node(500_000, 2_000_000, 0),
+            &[under],
+        );
         assert_eq!(over.unwrap(), None);
-        let down = meets(&load, node(0, 2_000_000, 0), node(0, 1_050_000, 0), &[under]);
+        let down = meets(
+            &load,
+            node(0, 2_000_000, 0),
+            node(0, 1_050_000, 0),
+            &[under],
+        );
         assert!(down.unwrap().is_some(), "down onto the body under it");
     }
 
@@ -154,9 +168,19 @@ mod tests {
         assert_eq!(depth(&load, node(0, 500_000, 0), &close).unwrap(), 180_000);
         let up = meets(&load, node(0, 500_000, 0), node(0, 1_050_000, 0), &[close]);
         assert_eq!(up.unwrap(), None, "straight up: no deeper");
-        let away = meets(&load, node(0, 500_000, 0), node(0, 500_000, -300_000), &[close]);
+        let away = meets(
+            &load,
+            node(0, 500_000, 0),
+            node(0, 500_000, -300_000),
+            &[close],
+        );
         assert_eq!(away.unwrap(), None, "away from it");
-        let nearer = meets(&load, node(0, 500_000, 0), node(0, 500_000, 100_000), &[close]);
+        let nearer = meets(
+            &load,
+            node(0, 500_000, 0),
+            node(0, 500_000, 100_000),
+            &[close],
+        );
         assert!(nearer.unwrap().is_some(), "further in");
     }
 }
