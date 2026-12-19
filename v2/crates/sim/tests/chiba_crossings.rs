@@ -404,7 +404,12 @@ fn sweep(t: &sim::walk::town::Town, what: &str) -> usize {
                         slabs.len(),
                         slabs
                             .iter()
-                            .map(|&(k, below)| (k, all[k].y0 / 1000, all[k].y1 / 1000, below / 1000))
+                            .map(|&(k, below)| (
+                                k,
+                                all[k].y0 / 1000,
+                                all[k].y1 / 1000,
+                                below / 1000
+                            ))
                             .collect::<Vec<_>>()
                     );
                 }
@@ -484,7 +489,11 @@ fn risen_through(line: &[Vec3], solids: &[Solid]) -> Vec<(usize, i64)> {
             for &k in &hit {
                 let s = &solids[k];
                 // Over the outline, at whatever height: asked with the feet just under a step below its top.
-                let over = !clear(&[Vec3::new(p.x, s.y1 - 221_000, p.z)], &solids[k..=k], CENTRE);
+                let over = !clear(
+                    &[Vec3::new(p.x, s.y1 - 221_000, p.z)],
+                    &solids[k..=k],
+                    CENTRE,
+                );
                 if over && p.y < s.y0 {
                     let below = out.entry(k).or_default();
                     *below = (*below).max(s.y0 - p.y);
