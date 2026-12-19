@@ -1184,8 +1184,7 @@ impl Town {
             if size != Size::Standard && !self.classes.contains_key(&size) {
                 crate::commit::off_clock();
                 let room = self.basis.room;
-                let g =
-                    Self::assemble_for(&self.tree, self.ground, &self.versions, size, 1, room)?;
+                let g = Self::assemble_for(&self.tree, self.ground, &self.versions, size, 1, room)?;
                 self.classes.insert(size, Geometry::from(g, self.ground));
             }
         }

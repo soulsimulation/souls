@@ -127,7 +127,10 @@ fn chiba_crossings_against_chibas_solids() {
     // Read by its crossings' ends, as worlds are while `links::WHOLE_BODY` is off: the walks go through what stands
     // in the approaches (printed). Read with room: no walk is planned up or down.
     for room in [false, true] {
-        println!("\n==== the town read {} ====", if room { "with room" } else { "by ends" });
+        println!(
+            "\n==== the town read {} ====",
+            if room { "with room" } else { "by ends" }
+        );
         chiba_trace(room);
     }
 }
@@ -243,7 +246,10 @@ fn chiba_trace(room: bool) {
             .flat_map(|b| &b.links)
             .filter(|l| l.blocked == Some("link-no-room"))
             .count();
-        assert_eq!(shut, 0, "read by ends, the town refuses none of Chiba's crossings for room");
+        assert_eq!(
+            shut, 0,
+            "read by ends, the town refuses none of Chiba's crossings for room"
+        );
     }
     if room {
         for n in &no_room {

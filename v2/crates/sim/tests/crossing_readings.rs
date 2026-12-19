@@ -85,14 +85,26 @@ fn a_town_reads_its_buildings_as_the_switch_says_and_with_room_only_when_asked()
         assert!(!default.is_empty(), "{what}: it has crossings");
         assert_eq!(
             default,
-            if sim::links::WHOLE_BODY { room.clone() } else { ends.clone() },
+            if sim::links::WHOLE_BODY {
+                room.clone()
+            } else {
+                ends.clone()
+            },
             "{what}: a town reads as the switch says"
         );
         let no_room = |c: &[(String, Option<&'static str>, Vec<Vec3>)]| {
             c.iter().filter(|l| l.1 == Some("link-no-room")).count()
         };
-        assert_eq!(no_room(&ends), 0, "{what}: read by ends, none is refused for room");
-        assert_eq!(no_room(&room), usize::from(differs), "{what}: read with room");
+        assert_eq!(
+            no_room(&ends),
+            0,
+            "{what}: read by ends, none is refused for room"
+        );
+        assert_eq!(
+            no_room(&room),
+            usize::from(differs),
+            "{what}: read with room"
+        );
         assert_eq!(ends == room, !differs, "{what}: the two readings");
     }
 }

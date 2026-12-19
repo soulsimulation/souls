@@ -813,8 +813,18 @@ impl Map {
         }
         let cuts = open.cut_all(1);
         let room = crate::links::WHOLE_BODY;
-        let map =
-            Map::build_cut(tree, ground, size, version, &open, tops.as_ref(), &cuts, 1, room)?.0;
+        let map = Map::build_cut(
+            tree,
+            ground,
+            size,
+            version,
+            &open,
+            tops.as_ref(),
+            &cuts,
+            1,
+            room,
+        )?
+        .0;
         Ok((map, tops))
     }
 
