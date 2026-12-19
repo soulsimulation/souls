@@ -21,8 +21,8 @@ use replica::tree::{Handle, Tree};
 use replica::world_model::plain;
 use sim::ground::scene::{Solid, solids_under, xform_to};
 use sim::host::Runner;
-use sim::links::Kind;
 use sim::links::swept::met;
+use sim::links::{Kind, back};
 use sim::routes::Map;
 use sim::walk::node_of;
 use std::collections::BTreeMap;
@@ -341,8 +341,16 @@ fn chiba_trace(room: bool) {
                         "{name} {dir}: the walk leaves Chiba's floors for {frame:?}"
                     );
                     outdoors += usize::from(frame == t.ground);
-                    let x = xform_to(&t.tree, t.tree.handle(frame).unwrap(), ch).unwrap();
-                    tally.add(&all, x.point(b.pose.position).unwrap());
+                    let h = t.tree.handle(frame).unwrap();
+                    // In Chiba's own frame, from a floor of it or from the ground it stands on.
+                    let at = if frame == t.ground {
+                        let x = xform_to(&t.tree, ch, h).unwrap();
+                        back(&x, b.pose.position).unwrap()
+                    } else {
+                        let x = xform_to(&t.tree, h, ch).unwrap();
+                        x.point(b.pose.position).unwrap()
+                    };
+                    tally.add(&all, at);
                 }
                 on = *c.controller.body(id(who)).unwrap();
                 let arrived = arrived(&c, id(who)).map(|a| (a - began) / 1000);
