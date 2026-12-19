@@ -5021,6 +5021,8 @@ fn serve(args: &[String]) -> R<()> {
         born,
         looks,
     });
+    // #8513: a walk never goes to, measures to or turns to a thing in a closed container.
+    let walk_closed = Arc::new(closed_kinds.clone());
     cfg.built_bodies = Some(Box::new(move |placed: &Placed, builds| {
         let b = bodies(
             town,
@@ -5045,6 +5047,7 @@ fn serve(args: &[String]) -> R<()> {
                 b.slots.set_holds(*thing, *slot, line.clone());
                 b.slots.set_grips(*thing, *slot, grips.clone());
             }
+            b.closed = Arc::clone(&walk_closed);
             b
         });
         stamp("places to sit registered");
@@ -9417,6 +9420,16 @@ mod s10c_lockstep {
 
     impl Lock {
         fn start(facts: &str, entries: &[(String, Json)], creator: Id) -> Lock {
+            Lock::start_with(facts, entries, creator, |_| {})
+        }
+
+        /// [`Lock::start`] with its config as `more` leaves it.
+        fn start_with(
+            facts: &str,
+            entries: &[(String, Json)],
+            creator: Id,
+            more: impl FnOnce(&mut Config),
+        ) -> Lock {
             let mut kinds = entries.to_vec();
             let built = build(facts, &kinds).unwrap();
             replica::kinds::entry::family_forms(&mut kinds, plain(&built.body_kind));
@@ -9458,6 +9471,7 @@ mod s10c_lockstep {
             cfg.built_bodies = Some(Box::new(move |placed: &Placed, builds| {
                 bodies(town, planner, ground, entry, placed, places, runs, builds)
             }));
+            more(&mut cfg);
             let world = answers::start(initial.frozen(), rules, store.clone(), cfg).unwrap();
             Lock {
                 world,
@@ -9826,6 +9840,113 @@ mod s10c_lockstep {
         let b = run(&facts, &entries, &slots);
         println!("S10c: logs of {} and {} bytes", a.len(), b.len());
         assert_eq!(sha256(&a), sha256(&b), "the same inputs write the same log");
+    }
+
+    /// The place classes file of one of #8788's worlds, by its creator.
+    #[cfg(debug_assertions)]
+    fn judged_file(creator: Id) -> std::path::PathBuf {
+        let (pid, n) = (std::process::id(), creator.counter());
+        std::env::temp_dir().join(format!("i8788-{pid}-{n}.json"))
+    }
+
+    /// #8788's world: the lockstep yard with the place classes served (a fact that judges no class: what is tested is
+    /// when it is answered), `judged` called on the edit checker's thread before each answer.
+    #[cfg(debug_assertions)]
+    fn judging(creator: Id, judged: impl Fn() + Send + 'static) -> Lock {
+        let (facts, entries, _) = yard();
+        Lock::start_with(&facts, &entries, creator, |cfg| {
+            cfg.place_classes = Some(worldd::place_classes::Served {
+                fact: worldd::place_classes::PlaceClasses::default(),
+                path: judged_file(creator),
+                kinds: Vec::new(),
+                dirty: false,
+            });
+            cfg.test_places_judged(judged);
+        })
+    }
+
+    /// The creator's place of an upright on the yard's open ground, `x` µm along it.
+    #[cfg(debug_assertions)]
+    fn place_upright(w: &mut Lock, creator: Id, x: i64) -> Receiver<Vec<u8>> {
+        let (g, planned) = (w.built.ground, w.replay().version());
+        let kinds = &w.built.rules.kinds;
+        let upright = kinds.keys().find(|k| k.starts_with("mars:rack_upright@"));
+        let op = Op::Place {
+            name: 1,
+            kind: Name::new(upright.unwrap()).unwrap(),
+            parent: Ref::Node(g),
+            at: Spot {
+                slot: None,
+                position: Vec3::new(x, 0, -30_000_000),
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: g,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let who = (Actor::Creator(creator), creator);
+        w.send(who, VERB, None, parameters(&[op]), planned)
+    }
+
+    /// #8788: a lockstep clock waits for the place classes judged again after an edit, as for every job off it. The
+    /// checker is held between judging and answering: the clock does not report its ticks run until it is let go.
+    /// Before, the job was not counted: the ticks ran with the answer out, which was then taken at whatever tick the
+    /// threads' speed gave, a different one in each run.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn i8788_a_lockstep_tick_waits_for_the_place_classes_judged_again() {
+        let long = std::time::Duration::from_secs(120);
+        let creator = Id::new(Scope([0x5c; 16]), 8788).unwrap();
+        let (held, judged) = channel();
+        let (go, release) = channel::<()>();
+        let mut w = judging(creator, move || {
+            let _ = held.send(());
+            let _ = release.recv();
+        });
+        let edit = place_upright(&mut w, creator, 50_000_000);
+        let (done, ran) = channel();
+        w.tick += 20;
+        let run = answers::Event::RunTo { tick: w.tick, done };
+        w.world.events.send(run).unwrap();
+        judged.recv_timeout(long).expect("the edit's places judged");
+        let early = ran.recv_timeout(std::time::Duration::from_secs(1)).is_ok();
+        // Let go, now and for good.
+        drop(go);
+        assert!(!early, "the ticks ran with the judging still out");
+        ran.recv_timeout(long)
+            .expect("the ticks run once it is back");
+        assert_eq!(read(&edit.recv_timeout(long).unwrap()).kind, 1);
+        w.bytes();
+        let _ = std::fs::remove_file(judged_file(creator));
+    }
+
+    /// #8788: a checker's thread that panics with a job counted does not hold a lockstep clock for ever: what it had
+    /// is written off, the ticks run, and the next edit is refused by name.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn i8788_a_checker_that_ends_with_a_job_holds_no_lockstep_tick() {
+        let long = std::time::Duration::from_secs(120);
+        let creator = Id::new(Scope([0x5c; 16]), 8789).unwrap();
+        let mut w = judging(creator, || panic!("a test's panic in the edit checker"));
+        let first = place_upright(&mut w, creator, 50_000_000);
+        let run = |w: &mut Lock| {
+            let (done, ran) = channel();
+            w.tick += 20;
+            let run = answers::Event::RunTo { tick: w.tick, done };
+            w.world.events.send(run).unwrap();
+            ran.recv_timeout(long).expect("the ticks run");
+        };
+        run(&mut w);
+        assert_eq!(read(&first.recv_timeout(long).unwrap()).kind, 1);
+        let next = place_upright(&mut w, creator, 54_000_000);
+        run(&mut w);
+        let got = read(&next.recv_timeout(long).unwrap());
+        assert_eq!((got.kind, got.reason.as_str()), (2, "edit.no-checker"));
+        w.bytes();
+        let _ = std::fs::remove_file(judged_file(creator));
     }
 
     /// N2's test world built as `serve` builds it, with its building's floor and that floor's door end: the shape of

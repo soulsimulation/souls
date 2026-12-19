@@ -27,7 +27,7 @@ export default async function init() {}
 export const readPointer = (b) => text(b);
 export const historyTimeline = undefined;
 export class StreamPlayer {
-  static fromBaseline(h, b) { const p = new StreamPlayer(); p.v = b[b.length - 1]; return p; }
+  static fromBaseline(h, b) { const p = new StreamPlayer(); const l = b.length; p.v = b[l - 1] + (b[l - 3] === 0x19 ? b[l - 2] << 8 : 0); return p; }
   constructor() { this.n = 0; this.v = 0; this.copy = globalThis.__copies = (globalThis.__copies ?? 0) + 1; }
   next() { return BigInt(this.n); }
   play(b) {
@@ -95,7 +95,7 @@ type Plan = {
   disagree?: boolean;
   /** The stream is read from the page's own origin, with no edge. */
   own?: boolean;
-  /** How long the site's own origin takes to answer with its pointer (180 ms on 18 Dec, #8085). */
+  /** How long the site's own origin takes to answer with its pointer (180 ms on 18 Dec, #8085); Infinity: it never does. */
   origin?: number;
   /** What each answer takes more or less, ms, and a time before which none comes (a gap in the viewer's line). */
   vary?: () => number;
@@ -147,7 +147,7 @@ async function watch(plan: Plan) {
       ...(h ? { legacyVersion: h.v, legacyNext: h.count, legacyHash: `d${h.v}`, handoffFrom: h.from.id } : {}) });
   };
   // the clock
-  const real = { fetch: globalThis.fetch, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, setInterval: globalThis.setInterval, dateNow: Date.now, perf: performance.now, random: Math.random,
+  const real = { fetch: globalThis.fetch, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, setInterval: globalThis.setInterval, dateNow: Date.now, perf: performance.now, random: Math.random, limit: AbortSignal.timeout,
     self: (globalThis as { self?: unknown }).self, crypto: Object.getOwnPropertyDescriptor(globalThis, 'crypto') };
   let now = 0, id = 0, seed = plan.seed ?? 7;
   const queue = new Map<number, { at: number; fn: () => void }>();
@@ -189,6 +189,7 @@ async function watch(plan: Plan) {
     Object.defineProperty(globalThis, 'crypto', { configurable: true, value: {} });
     Date.now = () => ZERO + now + (plan.skew?.(now) ?? 0);
     performance.now = () => now;
+    AbortSignal.timeout = (ms) => { const c = new AbortController(); later(ms, () => c.abort(new DOMException('the read took too long', 'TimeoutError'))); return c.signal; };
     Math.random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
     Object.assign(globalThis, {
       setTimeout: (fn: () => void, ms = 0) => later(ms, fn),
@@ -197,8 +198,8 @@ async function watch(plan: Plan) {
       __refuses: plan.refuses && ((r: { v: number }, copy: number) => plan.refuses!(r.v, copy - copies)), __drifted: plan.drifted && ((copy: number) => plan.drifted!(copy - copies)), __shown: (v: number) => { read = v; },
       fetch: async (input: string | URL, init?: RequestInit) => {
         most = Math.max(most, ++out);
-        const { status, body } = await answer(new URL(String(input)).pathname, new URL(String(input)).origin === SITE);
-        out--;
+        const late = new Promise<never>((_, no) => init?.signal?.addEventListener('abort', () => no(init.signal!.reason as Error)));
+        const { status, body } = await Promise.race([answer(new URL(String(input)).pathname, new URL(String(input)).origin === SITE), late]).finally(() => { out--; });
         const bytes = typeof body === 'string' ? new TextEncoder().encode(body) : body ?? new Uint8Array();
         const isBaseline = String(input).endsWith('/baseline'), ranged = !!init?.headers;
         if (isBaseline && ranged) baselineBytes += 16;
@@ -232,7 +233,7 @@ async function watch(plan: Plan) {
     }
   } finally {
     Object.assign(globalThis, { fetch: real.fetch, setTimeout: real.setTimeout, clearTimeout: real.clearTimeout, setInterval: real.setInterval, self: real.self, __refuses: undefined, __drifted: undefined, __shown: undefined });
-    Date.now = real.dateNow; performance.now = real.perf; Math.random = real.random;
+    Date.now = real.dateNow; performance.now = real.perf; Math.random = real.random; AbortSignal.timeout = real.limit;
     if (real.crypto) Object.defineProperty(globalThis, 'crypto', real.crypto);
   }
   return { looks, reads, shown, formats, steps, baselineBytes, asks, words, pointers, played, errors, told, snapshots, parts, view: bridge.view, most };
@@ -625,4 +626,29 @@ test('#8096 a new generation in a format this page cannot read plays nothing, an
   assert.equal(r.played.filter((p) => p.t >= bad.at && p.t < next.at).length, 0);
   const back = r.played.find((p) => p.t >= next.at)!;
   assert.ok(back && back.t - next.at < 12_000, `${back?.t - next.at} ms after it began`);
+});
+
+test('#8096 an origin that never answers holds nothing up for long: at a change, and away from one', async () => {
+  const change = await watch({ seconds: 340, generation: 60, origin: Infinity }), all = turns(change);
+  whole(change, 340);
+  assert.ok(all.every((t) => t.gap < 2500), `at a change: ${all.map((t) => t.gap).join(', ')} ms between two parts`);
+  assert.ok(change.looks.length >= 10 && all.length >= 10, `${change.looks.length} reads, ${all.length} changes`);
+  // one part in thirty comes 0.7 s late, so that the origin is asked in place of its third ask
+  const away = await watch({ seconds: 110, origin: Infinity, late: (end) => (end % 15_000 === 0 ? 700 : 0) }), apart = gaps(away, SETTLED);
+  whole(away, 110);
+  assert.ok(Math.max(...apart) < 2500, `away from one: ${Math.max(...apart)} ms between two parts`);
+  assert.ok(away.looks.length >= 4, `${away.looks.length} reads`);
+});
+
+test('#8096 a world\'s first change of generation is on time too, though no pointer has said where it comes', async () => {
+  const r = await watch({ seconds: 150, generation: 240 }), [first] = turns(r);
+  whole(r, 150);
+  assert.ok(first!.late <= 250 && first!.gap < EVEN, `${first!.gap} ms after the part before, ${first!.late} after it was written`);
+  assert.ok(first!.origin <= 2, `${first!.origin} requests at the origin`);
+  assert.equal(r.view.lateTurns, 0);
+  // the guess is wrong: one read of the origin's pointer, and the parts go on as they did
+  const on = await watch({ seconds: 150 });
+  whole(on, 150);
+  assert.equal(on.looks.length, 1);
+  assert.ok(Math.max(...gaps(on, SETTLED)) < EVEN);
 });

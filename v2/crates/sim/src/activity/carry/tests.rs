@@ -825,6 +825,20 @@ fn trace(out: &str, fixed: &Fixed, path: &[Xz], carry: &Carry, walkers: &[(Xz, X
 }
 
 /// 0.135 C2: a load read from its kind's entry, and its checks before the lift.
+/// A carry of nothing on no tree, for what a carry computes without writing: B9's board, ids of its own.
+fn retake_carry() -> Carry {
+    let mut mint = replica::ids::Minter::new(replica::ids::Scope([0x58; 16]));
+    let root = mint.mint().unwrap();
+    Carry::new(
+        mint.mint().unwrap(),
+        mint.mint().unwrap(),
+        mint.mint().unwrap(),
+        Audience::Everyone,
+        header(root),
+        Rules::default(),
+    )
+}
+
 mod from_entry {
     use replica::rules::json::parse;
 
@@ -873,6 +887,225 @@ mod from_entry {
         }
         let generator = Load::of(&entry("generator.json")).expect("the generator");
         assert_eq!(generator.reach(), [REACH; 2], "a load that blocks a walker");
+    }
+
+    /// A long part with two opposed side holds (#8446's): 2.6 m long, 0.9 m across, each hold 0.95 m along from its
+    /// middle on its own side, 431 mm off its long axis, hands 180 mm either side along it.
+    const SIDE_HELD: &str = r#"{
+        "geometry":{"bounds_mm":[2600,1980,900]},
+        "points":{
+            "low":{"role":"grip","at_mm":[-950,990,-431],"hand_offsets_mm":[[-180,0,0],[180,0,0]]},
+            "high":{"role":"grip","at_mm":[950,990,431],"hand_offsets_mm":[[-180,0,0],[180,0,0]]}
+        }
+    }"#;
+    /// Not a rack's part: a long table, 2.4 m by 0.9 m and 0.75 m high, held under its top at two opposite sides.
+    const TABLE: &str = r#"{
+        "geometry":{"bounds_mm":[2400,750,900]},
+        "points":{
+            "near":{"role":"grip","at_mm":[-700,700,-450],"hand_offsets_mm":[[-200,0,0],[200,0,0]]},
+            "far":{"role":"grip","at_mm":[700,700,450],"hand_offsets_mm":[[-200,0,0],[200,0,0]]}
+        }
+    }"#;
+
+    /// #8446: a crew of two beside a lying load with two opposed side holds is measured to those holds, from either
+    /// direction, and one too far is told to stand beside its own hold; the same on a table. Without the rule (main)
+    /// each was measured to the load's long axis, 915 mm off, and refused.
+    #[test]
+    fn e202_two_side_holds_are_reached_from_beside_them_from_either_direction() {
+        use super::super::grips;
+        for (text, hold, stand, across) in [
+            (SIDE_HELD, [950_000, 431_000], [950, 900], 915_000),
+            (TABLE, [700_000, 450_000], [700, 900], 900_000),
+        ] {
+            let entry = parse(text).unwrap();
+            let load = Load::of(&entry).unwrap();
+            let names = grips::grips_of(&entry).unwrap();
+            assert_eq!(
+                load.side_holds(&names).unwrap(),
+                Some([[-hold[0], -hold[1]], hold]),
+                "its two side holds, in its own order"
+            );
+            for sign in [1, -1] {
+                let l = match sign {
+                    1 => load,
+                    _ => load.reversed().unwrap(),
+                };
+                let (f, b) = (
+                    [sign * hold[0], sign * across],
+                    [-sign * hold[0], -sign * across],
+                );
+                let axis = [sign * 1_300_000, 0];
+                let check = |f: [i64; 2]| l.check_lift(2, f, b, [0, 0], Some(axis), &names);
+                check(f).expect("beside its hold, within reach of it");
+                assert_eq!(
+                    l.side_stations(&names, [0, 0], axis).unwrap(),
+                    Some([
+                        [-sign * stand[0] * 1000, -sign * stand[1] * 1000],
+                        [sign * stand[0] * 1000, sign * stand[1] * 1000]
+                    ]),
+                    "the back's place, then the front's"
+                );
+                // 700 mm is the reach: 269 mm off the hold's side is 700 mm from it; a millimetre more is beyond.
+                let edge = sign * (hold[1] + GRIP_REACH);
+                check([f[0], edge]).expect("at its reach");
+                let far = check([f[0], edge + sign * 1_000]).unwrap_err();
+                assert_eq!(far.name, "carry-grip-out-of-reach");
+                assert!(
+                    far.detail.contains(&format!(
+                        "next: stand at ({}, {}) mm",
+                        sign * stand[0],
+                        sign * stand[1]
+                    )),
+                    "{}",
+                    far.detail
+                );
+                // On the wrong side of it, across from its hold: out of reach, and told where.
+                let wrong = check([f[0], -f[1]]).unwrap_err();
+                assert_eq!(wrong.name, "carry-grip-out-of-reach");
+                // A crew of three is not a side lift: measured to the long axis, as before.
+                let three = l
+                    .check_lift(3, f, b, [0, 0], Some(axis), &names)
+                    .unwrap_err();
+                assert_eq!(three.name, "carry-grip-out-of-reach");
+                assert!(!three.detail.contains(&format!("{}) mm", sign * stand[1])));
+            }
+        }
+    }
+
+    /// #8446 rule 7: two side holds bear a load only when its middle lies inside its four hand points on the plan by
+    /// [`SIDE_SUPPORT`]. Both holds at one end, both on one side, or hands so narrow that their line passes beside
+    /// the middle: no side lift, and the crew is measured to the long axis as before.
+    #[test]
+    fn e202_side_holds_that_do_not_bear_the_load_are_not_a_side_lift() {
+        use super::super::{SIDE_SUPPORT, grips};
+        let with = |low: &str, high: &str| {
+            let entry = parse(&format!(
+                r#"{{"geometry":{{"bounds_mm":[2600,1980,900]}},"points":{{
+                    "low":{{"role":"grip",{low}}},"high":{{"role":"grip",{high}}}}}}}"#
+            ))
+            .unwrap();
+            let load = Load::of(&entry).unwrap();
+            let names = grips::grips_of(&entry).unwrap();
+            (load, names)
+        };
+        let wide = r#""hand_offsets_mm":[[-180,0,0],[180,0,0]]"#;
+        let held = |low: &str, high: &str| {
+            let (load, names) = with(low, high);
+            load.side_holds(&names).unwrap().is_some()
+        };
+        let at = |x: i64, z: i64, hands: &str| format!(r#""at_mm":[{x},990,{z}],{hands}"#);
+        assert!(held(&at(-950, -431, wide), &at(950, 431, wide)));
+        // Both at one end: the middle is outside the four hands.
+        assert!(!held(&at(500, -431, wide), &at(950, 431, wide)));
+        // Both on one side.
+        assert!(!held(&at(-950, 431, wide), &at(950, 431, wide)));
+        // No authored hands.
+        assert!(!held(r#""at_mm":[-950,990,-431]"#, &at(950, 431, wide)));
+        // Hands 20 mm either side: the middle is 8 mm inside the four hands' outline, under the margin.
+        let narrow = r#""hand_offsets_mm":[[-20,0,0],[20,0,0]]"#;
+        assert_eq!(SIDE_SUPPORT, 50_000);
+        assert!(!held(&at(-950, -431, narrow), &at(950, 431, narrow)));
+        // Refused as before: measured to the long axis, told to stand off its end.
+        let (load, names) = with(&at(500, -431, wide), &at(950, 431, wide));
+        let r = load
+            .check_lift(
+                2,
+                [950_000, 915_000],
+                [500_000, -915_000],
+                [0, 0],
+                Some([1_300_000, 0]),
+                &names,
+            )
+            .unwrap_err();
+        assert_eq!(r.name, "carry-grip-out-of-reach");
+    }
+
+    /// #8446 rule 6: the whole rise of a side-held load, straight up from where it lies, against fixed things: a box
+    /// over it that it would rise into stops it, wherever between its lying and its held height the box is; one above
+    /// its top as it is held, one beside it, the ground it lies on and a box it already lies in do not.
+    #[test]
+    fn a_rise_straight_up_is_stopped_by_what_is_over_the_load_and_by_nothing_else() {
+        use super::super::{Carry, rise_way};
+        use replica::pose::{Quat, Vec3};
+        let load = Load::of(&parse(TABLE).unwrap()).unwrap();
+        // It lies at (10, 20) m turned 30 degrees; its node there, and straight up at carrying height.
+        let lay = (
+            Vec3::new(10 * M, 0, 20 * M),
+            Quat::from_yaw_mdeg(30_000).unwrap(),
+        );
+        let from = load.lying(lay).unwrap();
+        let hands = Carry::pose_at(
+            Vec3::new(11 * M, 0, 21 * M),
+            Vec3::new(9 * M, 0, 19 * M),
+            load.carried,
+        )
+        .unwrap();
+        let up = Carry::straight_up(from, hands);
+        assert_eq!((up.0.x, up.0.z, up.1), (from.0.x, from.0.z, from.1));
+        let top = up.0.y + load.above + load.half.y;
+        assert!(top > 750_000, "it rises: its top at {top}");
+        let square = |x: i64, z: i64, h: i64| {
+            [
+                [x - h, z - h],
+                [x + h, z - h],
+                [x + h, z + h],
+                [x - h, z + h],
+            ]
+        };
+        let rise = |q, band: [i64; 2]| {
+            rise_way(
+                &Fixed::with_heights(vec![q], vec![band]),
+                &load,
+                from,
+                up,
+                0,
+            )
+            .map_err(|r| r.name)
+        };
+        let over = square(10 * M, 20 * M, 100_000);
+        assert_eq!(
+            rise(over, [top - 1_000, top + 100_000]),
+            Err("carry-load-blocked")
+        );
+        assert_eq!(rise(over, [760_000, 800_000]), Err("carry-load-blocked"));
+        assert_eq!(
+            rise(over, [top, top + 100_000]),
+            Ok(()),
+            "above its top as held"
+        );
+        assert_eq!(rise(over, [-100_000, 0]), Ok(()), "what it lies on");
+        assert_eq!(rise(over, [0, 300_000]), Ok(()), "a box it already lies in");
+        assert_eq!(
+            rise(square(13 * M, 20 * M, 100_000), [0, 3 * M]),
+            Ok(()),
+            "beside it"
+        );
+        // Read from its carriers' floor: the same box 3 m up, a floor 3 m up.
+        let lift = |v: (Vec3, Quat)| (Vec3::new(v.0.x, v.0.y + 3 * M, v.0.z), v.1);
+        let upstairs = Fixed::with_heights(vec![over], vec![[760_000, 800_000]]);
+        assert_eq!(
+            rise_way(&upstairs, &load, lift(from), lift(up), 3 * M).map_err(|r| r.name),
+            Err("carry-load-blocked")
+        );
+    }
+
+    /// #8446 rule 2: a node held turned off its carriers' line is a side-held load's; a take's node, held off its
+    /// carriers' middle but turned as their line is, is not.
+    #[test]
+    fn a_node_held_across_its_carriers_line_is_known_from_a_takes() {
+        use super::super::Carry;
+        use replica::pose::{Quat, Vec3};
+        let mut carry = super::retake_carry();
+        let hands = Carry::pose_at(Vec3::new(M, 0, M), Vec3::new(-M, 0, -M), 1_050_000).unwrap();
+        let lying = (Vec3::new(100_000, 0, 0), Quat::IDENTITY);
+        let rest = (carry.ground, lying.0, lying.1);
+        carry.take_up(0, lying, hands, 2 * M, rest, false).unwrap();
+        assert!(carry.held_across(), "45 degrees off their line");
+        let along = (Vec3::new(100_000, 0, 0), hands.1);
+        carry.take_up(0, along, hands, 2 * M, rest, false).unwrap();
+        assert!(carry.held.is_some() && !carry.held_across());
+        carry.take_up(0, along, hands, 2 * M, rest, true).unwrap();
+        assert!(!carry.held_across());
     }
 
     /// E202 (#5424): every load in `content/kinds` has its end grips at most 0.36 m in from its ends, so an end carrier

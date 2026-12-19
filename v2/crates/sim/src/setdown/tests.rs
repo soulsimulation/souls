@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use import_eden::Import;
-use replica::effects::{Body, Cause, Change, Header, Part, Refusal, TransferRec, schema_hash};
+use replica::effects::{
+    Body, Cause, Change, ChangeRec, Header, Part, Refusal, Rest, TransferRec, schema_hash,
+};
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Hash, Id, Minter, Purpose, Scope};
 use replica::kinds::Kinds;
@@ -23,7 +25,9 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{Audience, parse_kinds, plain, show};
 
-use super::{Ask, Chosen, SetDown, What, World, judge, judge_on, part, plan, rest_on, root_of};
+use super::{
+    Ask, Chosen, Reach, SetDown, What, World, judge, judge_on, part, plan, rest_on, root_of,
+};
 use crate::edit::safety::{Known, Who};
 use crate::ground::scene::Scene;
 use crate::ground::{HUMAN_RADIUS, OpenGround};
@@ -88,6 +92,8 @@ struct Eden {
     sizes: BTreeMap<Id, Size>,
     /// The planner as it was before #6320: every body kept clear by the standard class's radius.
     cleared_as_standard: bool,
+    /// Whether a set-down is judged by its body's reach (#8798); the checks of where a thing fits are not.
+    reach: bool,
     spare: Vec<Id>,
     /// The tree as imported, and every part committed since.
     start: Tree,
@@ -185,6 +191,7 @@ fn eden_of(text: &str) -> Eden {
         souls: BTreeMap::new(),
         sizes: BTreeMap::new(),
         cleared_as_standard: false,
+        reach: false,
         spare,
         start,
         log: Vec::new(),
@@ -396,6 +403,25 @@ impl Eden {
         (whos, at)
     }
 
+    /// How far `body` reaches, when set-downs are judged by it (#8798): the world's 1.5 m and its class's more.
+    fn reach_of(&self, body: Id) -> Option<Reach> {
+        if !self.reach {
+            return None;
+        }
+        let t = &self.town.tree;
+        let n = t.node(t.handle(body)?)?;
+        let frame = Frame {
+            node: n.parent()?,
+            slot: n.slot(),
+        };
+        let size = self.sizes.get(&body).copied().unwrap_or(Size::Standard);
+        Some(Reach {
+            from: super::body_in_root(t, frame, n.place()?.position).expect("where it is"),
+            um: NEAR + size.reach_more_mm() * 1000,
+            size,
+        })
+    }
+
     /// Plans a set-down by `body`'s Soul, as one part.
     fn plan(
         &mut self,
@@ -416,6 +442,7 @@ impl Eden {
             anchor,
             facing,
             bodies: &at,
+            reach: self.reach_of(body),
         };
         let (kinds, by_plain) = (&self.kinds, &self.by_plain);
         let outline = |k: &Name| outline(kinds, by_plain, k);
@@ -1521,4 +1548,382 @@ fn a_place_is_not_taken_where_the_thing_would_rest_in_a_box_under_its_footprint(
     );
     let low = [top, b(-600, -600, 600, 600, 1000, 1030)];
     assert!(!taken(&low, 0, 0), "under a board lower than it is tall");
+}
+
+/// The world's reach of a standard body for a put, µm (`worldd`'s `acts::reach_um`).
+const NEAR: i64 = 1_500_000;
+
+/// Open ground west of the test world's square, by its entry.
+fn lawn() -> Vec3 {
+    Vec3::new(-39_000_000, 0, 30_000_000)
+}
+
+/// A free point of the open ground about 15 m from `p`.
+fn far_from(e: &Eden, p: Vec3) -> Vec3 {
+    [(0, 15), (15, 0), (0, -15), (-15, 0)]
+        .into_iter()
+        .map(|(x, z)| Vec3::new(p.x + x * 1_000_000, 0, p.z + z * 1_000_000))
+        .find(|p| e.town.map.spot(e.ground, *p).is_some())
+        .expect("open ground 15 m away")
+}
+
+/// The point a refusal names to stand at, µm on the plan.
+fn named_point(r: &Refusal) -> [i64; 2] {
+    let at = r
+        .detail
+        .split("stand at (")
+        .nth(1)
+        .and_then(|w| w.split(')').next());
+    let at = at.unwrap_or_else(|| panic!("a point to walk to: {}", r.detail));
+    let v: Vec<i64> = at
+        .split(", ")
+        .map(|n| n.parse::<i64>().expect("whole mm") * 1000)
+        .collect();
+    [v[0], v[1]]
+}
+
+/// #8798: every word that names a place, asked from 15 m away, is refused `out-of-reach`; from the point the refusal
+/// names the same words choose the same place, within reach, and the thing is put down. For a carry weight by and on a
+/// table, for one in the middle of a room asked from outside it, and for a hopscotch made beside the table.
+#[test]
+fn i8798_a_place_past_the_reach_is_refused_and_names_a_point_it_is_reached_from() {
+    let room = {
+        let e = built();
+        let t = &e.town.tree;
+        let mut found = None;
+        let mut stack = vec![t.root()];
+        while let Some(h) = stack.pop() {
+            let n = t.node(h).unwrap();
+            if n.fields().contains_key(&crate::ground::scene::F_OUTLINE)
+                && super::admits_things(&e.town.doors.rules, t, h)
+                && n.id() != e.ground
+            {
+                found.get_or_insert(n.id());
+            }
+            stack.extend(t.children(h).unwrap_or(&[]).iter().copied());
+        }
+        found.expect("a room")
+    };
+    let words = [
+        (Word::NextTo, false, false),
+        (Word::Against, false, false),
+        (Word::InFrontOf, false, false),
+        (Word::Behind, false, false),
+        (Word::In, false, false),
+        (Word::On, false, false),
+        (Word::NextTo, false, true),
+        (Word::In, true, false),
+        (Word::Middle, true, false),
+    ];
+    for (word, in_room, made) in words {
+        let mut e = built();
+        let case = format!("{} (room {in_room}, made {made})", word.name());
+        let (near, table) = tiered(&mut e, lawn(), &[LOW_TOP], 760);
+        let anchor = if in_room { room } else { table };
+        let start = if in_room {
+            lawn()
+        } else {
+            far_from(&e, e.pos(table))
+        };
+        let far = if in_room { near } else { e.on_ground(start) };
+        let hop = What::Make(e.names[1].clone());
+        let w = e.weight_for(far);
+        let what = if made { hop.clone() } else { What::Held(w) };
+        let ask = |e: &mut Eden, b: Id, what: &What| {
+            e.plan(b, what.clone(), word, Some(anchor), Facing::AsItWas)
+        };
+        // Where it goes when nothing asks how far the body is, as on main.
+        let (as_before, _) = ask(&mut e, far, &what).expect("a place");
+        let jump = {
+            let p = e.pos(as_before.chosen.parent);
+            let at = as_before.chosen.pose.position.plus(p).unwrap();
+            flat(at, start)
+        };
+        assert!(jump > 3_000_000, "{case}: far from the body, {jump}");
+        e.reach = true;
+        let r = ask(&mut e, far, &what).expect_err("too far");
+        println!("{case}: {}: {}", r.name, r.detail);
+        assert_eq!(r.name, "out-of-reach", "{case}");
+        let [x, z] = named_point(&r);
+        // Another Soul at the point named, on the floor the thing goes to, asks the same.
+        let c = as_before.chosen;
+        let floor = match word {
+            Word::On => e.ground,
+            _ => c.parent,
+        };
+        let fx = root_of(&e.town.tree, floor).unwrap();
+        let at = super::into(&fx, Vec3::new(x, fx.pos.y, z)).unwrap();
+        let there = e.body(
+            floor,
+            Vec3::new(at.x, 0, at.z),
+            if word == Word::On { floor } else { c.surface },
+        );
+        let what = if made {
+            hop
+        } else {
+            What::Held(e.weight_for(there))
+        };
+        let (sd, _) = ask(&mut e, there, &what)
+            .unwrap_or_else(|r| panic!("{case} from there: {}: {}", r.name, r.detail));
+        assert_eq!(sd.chosen.parent, c.parent, "{case}: the same parent");
+        assert!(
+            flat(sd.chosen.pose.position, c.pose.position) < super::PITCH / 2,
+            "{case}: the same place: {:?}, {:?}",
+            sd.chosen.pose.position,
+            c.pose.position
+        );
+        e.set_down(there, what, word, Some(anchor), Facing::AsItWas)
+            .unwrap_or_else(|r| panic!("{case} put down: {}: {}", r.name, r.detail));
+    }
+}
+
+/// #8798: each size class puts a weight on a post with room for one place just inside its own reach (the world's and
+/// its class's more, from its middle to the weight's nearest edge), and is refused 10 mm past it. The post's height
+/// changes nothing: its top is 2.1 m up.
+#[test]
+fn i8798_each_size_reaches_as_far_as_its_own_class() {
+    for size in Size::ALL {
+        let mut e = built();
+        e.reach = true;
+        let (_, post) = tiered(&mut e, lawn(), &[[0, 0, 200, 130, 0, 0, 2_100]], 2_100);
+        let edge = NEAR + size.reach_more_mm() * 1000 + 190_000;
+        let p = e.pos(post);
+        for (off, done) in [(-10_000, true), (10_000, false)] {
+            let body = e.on_ground(Vec3::new(p.x - edge - off, 0, p.z));
+            e.sizes.insert(body, size);
+            let w = e.weight_for(body);
+            let r = e.plan(body, What::Held(w), Word::On, Some(post), Facing::AsItWas);
+            assert_eq!(r.is_ok(), done, "{size:?}, {off} um past its reach");
+            if let Err(r) = r {
+                assert_eq!(r.name, "out-of-reach", "{size:?}: {}", r.detail);
+            }
+        }
+    }
+}
+
+/// #8798: a point is named only to a body known to stand there. The way to a post runs 500 mm beside a wall: a standard
+/// body is sent along it, and a giant, whose own ground ends further from the wall, is told to walk nearer.
+#[test]
+fn i8798_a_giant_is_not_sent_to_a_point_beside_a_wall() {
+    for size in [Size::Standard, Size::Giant] {
+        let mut e = built();
+        e.reach = true;
+        let (_, post) = tiered(&mut e, lawn(), &[[0, 0, 200, 130, 0, 0, 800]], 800);
+        let p = e.pos(post);
+        let (kind, g) = (e.names[3].clone(), e.ground);
+        let wall = [0u64, 0, 4_000, 100, 0, 0, 2_500].map(Value::Uint).to_vec();
+        let wall = BTreeMap::from([(
+            crate::ground::scene::F_SOLIDS,
+            Value::Array(vec![Value::Array(wall)]),
+        )]);
+        e.create_with(kind, g, Vec3::new(p.x, 0, p.z - 600_000), g, wall);
+        let body = e.on_ground(Vec3::new(p.x - 9_000_000, 0, p.z));
+        e.sizes.insert(body, size);
+        let w = e.weight_for(body);
+        let r = e
+            .plan(body, What::Held(w), Word::On, Some(post), Facing::AsItWas)
+            .expect_err("9 m off");
+        println!("{size:?}: {}: {}", r.name, r.detail);
+        assert_eq!(r.name, "out-of-reach");
+        if size == Size::Standard {
+            let [_, z] = named_point(&r);
+            let gap = z - (p.z - 500_000);
+            let giant = Size::Giant.radius_mm() * 1000;
+            assert!(
+                gap < giant,
+                "a giant does not fit there: {gap} um of {giant}"
+            );
+        } else {
+            assert!(!r.detail.contains("stand at"), "{}", r.detail);
+            assert!(r.detail.contains("next: walk nearer"), "{}", r.detail);
+        }
+    }
+}
+
+/// #8798: the distance to a thing's outline: to its nearest edge, 0 in it, and to the point itself for a thing that
+/// gives no outline (a lamp with neither boxes nor a kind's footprint), never 0 because a point has no inside.
+#[test]
+fn i8798_a_thing_with_no_outline_is_measured_as_a_point() {
+    let point = [[0, 0]; 4];
+    assert_eq!(super::to_outline([3_000, 4_000], &point), 5_000);
+    assert_eq!(super::to_outline([0, 0], &point), 0);
+    let line = [[-10, 0], [10, 0], [10, 0], [-10, 0]];
+    assert_eq!(super::to_outline([25, 0], &line), 15, "past its end");
+    assert_eq!(super::to_outline([5, 0], &line), 0, "on it");
+    let square = [[-10, -10], [10, -10], [10, 10], [-10, 10]];
+    assert_eq!(super::to_outline([0, 0], &square), 0);
+    assert_eq!(super::to_outline([30, 0], &square), 20);
+}
+
+/// #8798: a body that sits or lies reaches from its place, not from the origin of what it sits in: its seat is 4 m from
+/// that origin, with a table 1.2 m before it and another 5 m off.
+#[test]
+fn i8798_a_seated_body_reaches_from_its_seat() {
+    let mut e = built();
+    e.reach = true;
+    let (_, near) = tiered(&mut e, lawn(), &[LOW_TOP], 760);
+    let p = e.pos(near);
+    let sitting_at = Vec3::new(p.x - 1_200_000, 0, p.z);
+    let g = e.ground;
+    let slots = Value::Array(vec![Value::Array(
+        [1, 4_000, 450, 0, 0, 9].map(Value::Uint).to_vec(),
+    )]);
+    let bench = e.create_with(
+        e.holder.clone(),
+        g,
+        Vec3::new(sitting_at.x - 4_000_000, 0, sitting_at.z),
+        g,
+        BTreeMap::from([(crate::ground::scene::F_SLOTS, slots)]),
+    );
+    let sitter = e.on_ground(Vec3::new(sitting_at.x, 0, sitting_at.z - 2_000_000));
+    e.take(bench, sitter);
+    let w = e.weight_for(sitter);
+    e.plan(sitter, What::Held(w), Word::On, Some(near), Facing::AsItWas)
+        .unwrap_or_else(|r| panic!("on the table in front: {}: {}", r.name, r.detail));
+    let (_, across) = tiered(
+        &mut e,
+        Vec3::new(sitting_at.x - 3_000_000, 0, sitting_at.z + 5_000_000),
+        &[LOW_TOP],
+        760,
+    );
+    let r = e
+        .plan(
+            sitter,
+            What::Held(w),
+            Word::On,
+            Some(across),
+            Facing::AsItWas,
+        )
+        .expect_err("across the room");
+    assert_eq!(r.name, "out-of-reach", "{}", r.detail);
+
+    // The same lying there: on its back, 100 mm above the seat's point.
+    let frame = Frame {
+        node: bench,
+        slot: Some(1),
+    };
+    let t = &e.town.tree;
+    let place = t.node(t.handle(sitter).unwrap()).unwrap().place().unwrap();
+    let support = place.support;
+    let [c, _, s, _] = Quat::from_yaw_mdeg(90_000).unwrap().parts();
+    let pose = Pose {
+        frame,
+        position: Vec3::new(0, 100_000, 0),
+        orientation: Quat::new(c, s, 0, 0).unwrap(),
+        support,
+    };
+    let part = e.world_part(vec![(
+        sitter,
+        Audience::Everyone,
+        Body::Changes(vec![ChangeRec {
+            change: Change::Reparent {
+                node: sitter,
+                from: frame,
+                pose,
+            },
+            rest: Rest::new(),
+        }]),
+    )]);
+    e.commit(part);
+    e.plan(sitter, What::Held(w), Word::On, Some(near), Facing::AsItWas)
+        .unwrap_or_else(|r| panic!("lying, on the table: {}: {}", r.name, r.detail));
+    let r = e
+        .plan(
+            sitter,
+            What::Held(w),
+            Word::On,
+            Some(across),
+            Facing::AsItWas,
+        )
+        .expect_err("lying, across the room");
+    assert_eq!(r.name, "out-of-reach", "{}", r.detail);
+}
+
+/// #8798: height is no part of the distance. A weight is put on the floor of an open box 600 mm deep by a body beside
+/// it, over its side.
+#[test]
+fn i8798_a_thing_is_put_into_a_deep_box_within_reach() {
+    let mut e = built();
+    e.reach = true;
+    let rows = [
+        [500, 500, 500, 500, 0, 0, 50],
+        [0, 500, 20, 500, 0, 50, 650],
+        [1_000, 500, 20, 500, 0, 50, 650],
+        [500, 0, 500, 20, 0, 50, 650],
+        [500, 1_000, 500, 20, 0, 50, 650],
+    ];
+    let (_, deep) = tiered(&mut e, lawn(), &rows, 50);
+    let p = e.pos(deep);
+    let body = e.on_ground(Vec3::new(p.x + 500_000, 0, p.z - 600_000));
+    let w = e.weight_for(body);
+    let (sd, _) = e
+        .plan(body, What::Held(w), Word::On, Some(deep), Facing::AsItWas)
+        .unwrap_or_else(|r| panic!("into the box: {}: {}", r.name, r.detail));
+    let at = e
+        .pos(sd.chosen.parent)
+        .plus(sd.chosen.pose.position)
+        .unwrap();
+    assert_eq!(at.y, p.y + 50_000, "on its floor");
+    let inside = |v: i64| (20_000..980_000).contains(&v);
+    assert!(inside(at.x - p.x) && inside(at.z - p.z), "{at:?}");
+}
+
+/// #8798: on a table longer than the reach, asked from its end, the place within reach nearest its middle is taken; one
+/// whose middle is within reach takes the place it took before the reach was asked. `here` never goes past the reach: with the ground covered 2 m round the body there is no room, though
+/// there is further off.
+#[test]
+fn i8798_on_and_here_take_only_places_within_reach() {
+    let mut e = built();
+    e.reach = true;
+    let (_, long) = tiered(&mut e, lawn(), &[[0, 0, 600, 3_000, 0, 0, 760]], 760);
+    let p = e.pos(long);
+    let end = e.on_ground(Vec3::new(p.x, 0, p.z - 3_400_000));
+    let w = e.weight_for(end);
+    let (sd, _) = e
+        .plan(end, What::Held(w), Word::On, Some(long), Facing::AsItWas)
+        .unwrap_or_else(|r| panic!("from its end: {}: {}", r.name, r.detail));
+    let at = e
+        .pos(sd.chosen.parent)
+        .plus(sd.chosen.pose.position)
+        .unwrap();
+    let d = flat(at, e.pos(end));
+    // To the weight's middle, whose corner is at most 225 mm nearer.
+    assert!(d <= NEAR + 225_000, "within reach of its end: {d}");
+    assert!(
+        d > NEAR,
+        "the nearest to the middle of those within it: {d}"
+    );
+
+    // Within reach of the middle, from the far side of a wide table: the middle, as before.
+    let mut e = built();
+    let (_, wide) = tiered(&mut e, lawn(), &[LOW_TOP], 760);
+    let p = e.pos(wide);
+    let side = e.on_ground(Vec3::new(p.x, 0, p.z - 1_300_000));
+    let w = e.weight_for(side);
+    let on = |e: &mut Eden| {
+        e.plan(side, What::Held(w), Word::On, Some(wide), Facing::AsItWas)
+            .unwrap_or_else(|r| panic!("from its side: {}: {}", r.name, r.detail))
+            .0
+            .chosen
+    };
+    let before = on(&mut e);
+    e.reach = true;
+    assert_eq!(on(&mut e), before, "the place it took before");
+
+    let mut e = built();
+    let spot = far_from(&e, lawn());
+    let body = e.on_ground(spot);
+    let w = e.weight_for(body);
+    let sheet = [0u64, 0, 2_000, 2_000, 0, 0, 10].map(Value::Uint).to_vec();
+    let (kind, g) = (e.names[3].clone(), e.ground);
+    let fields = BTreeMap::from([(
+        crate::ground::scene::F_SOLIDS,
+        Value::Array(vec![Value::Array(sheet)]),
+    )]);
+    e.create_with(kind, g, spot, g, fields);
+    let here = |e: &mut Eden| e.plan(body, What::Held(w), Word::Here, None, Facing::AsItWas);
+    here(&mut e).expect("further off there is room");
+    e.reach = true;
+    let r = here(&mut e).expect_err("none within reach");
+    assert_eq!(r.name, "setdown.no-room", "{}", r.detail);
 }

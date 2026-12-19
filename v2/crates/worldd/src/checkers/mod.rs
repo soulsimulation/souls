@@ -377,10 +377,24 @@ pub fn start(
                         Some(v) => publisher.wait_for(v, RECHECK_WAIT),
                         None => publisher.latest(),
                     };
-                    if let Some(s) = act.spot.as_mut() {
-                        s.resolve(copy.tree(), act.body);
-                    }
-                    let checks = check(&*copy, &rules, &act);
+                    // A panic in one act's check refuses that act (no candidate stands); the thread goes on, and the
+                    // clock, which in lockstep waits for it, is answered (#8788).
+                    let checks = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        #[cfg(test)]
+                        assert_ne!(act.id, tests::PANICS, "a test's panic in a check");
+                        if let Some(s) = act.spot.as_mut() {
+                            s.resolve(copy.tree(), act.body);
+                        }
+                        check(&*copy, &rules, &act)
+                    }))
+                    .unwrap_or_else(|_| Checks {
+                        act: act.id,
+                        cause: act.cause,
+                        actor: act.actor,
+                        version: copy.version(),
+                        rechecked: act.recheck.is_some(),
+                        candidates: Vec::new(),
+                    });
                     if out.send((act, checks)).is_err() {
                         break;
                     }
