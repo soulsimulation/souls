@@ -21,10 +21,12 @@ fn humanoid() -> Family {
 /// The closed container's entry: only the world's creator sees in.
 const BOX: &str = r#"{"closed": {"audience": {"rule": "creator"}, "fields": []}}"#;
 
-/// N2's test world with, after its own things: a table that is on the walking map too when `mapped`, a small thing on the
-/// open ground, a box of a closed kind with a small thing in it, and two points where bodies stand, one with a small thing as its
-/// child (in its hand).
-fn facts(mapped_only: bool) -> String {
+/// N2's test world with, after its own things: a table, a small thing on the open ground, a box of a closed kind with
+/// a small thing in it, and two marks where the bodies stand, each with a small thing. `live` is the world as it is
+/// now; without it, the world as the walking map last heard of it: the small thing on the ground somewhere else, and
+/// the two the bodies hold still lying on the ground. Both list the same things in the same order, so each has the
+/// same id in both.
+fn facts(live: bool) -> String {
     let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
     let Json::Obj(top) = &mut f else {
         panic!("facts")
@@ -56,14 +58,17 @@ fn facts(mapped_only: bool) -> String {
             ("kinds", Json::Arr(a)) => a.extend(["table", "small", "box", "mark"].map(kind)),
             ("things", Json::Arr(a)) => {
                 a.push(thing("table", "table", None, (4_000, 18_000)));
-                if !mapped_only {
-                    a.push(thing("made", "small", None, (16_000, 31_000)));
-                    a.push(thing("box", "box", None, (-8_000, 31_000)));
-                    a.push(thing("inside", "small", Some("box"), (0, 0)));
-                    a.push(thing("walker", "mark", None, (0, 26_000)));
-                    a.push(thing("holder", "mark", None, (10_000, 20_000)));
+                a.push(thing("moved", "small", None, if live { NOW } else { WAS }));
+                a.push(thing("box", "box", None, (-8_000, 31_000)));
+                a.push(thing("inside", "small", Some("box"), (0, 0)));
+                a.push(thing("walker", "mark", None, (0, 26_000)));
+                a.push(thing("holder", "mark", None, (10_000, 20_000)));
+                if live {
                     a.push(thing("held", "small", Some("holder"), (0, 0)));
                     a.push(thing("mine", "small", Some("walker"), (0, 0)));
+                } else {
+                    a.push(thing("held", "small", None, (20_000, 20_000)));
+                    a.push(thing("mine", "small", None, (22_000, 20_000)));
                 }
             }
             _ => {}
@@ -72,9 +77,13 @@ fn facts(mapped_only: bool) -> String {
     f.to_json()
 }
 
-/// The bodies on a walking map that has the table only, the world's tree with everything, and its names.
+/// Where the small thing on the ground was when the walking map last heard of it, and where the world has it, mm.
+const WAS: (i64, i64) = (16_000, 31_000);
+const NOW: (i64, i64) = (-14_000, 10_000);
+
+/// The bodies on the walking map built from the world as it was, the world as it is now, and its closed kinds.
 fn bench() -> (Bodies, import_eden::Import, crate::closed::Closed) {
-    let im = import_eden::load(&facts(true)).expect("the map's world");
+    let im = import_eden::load(&facts(false)).expect("the map's world");
     let ground = im.nodes["ground"];
     let root = im.nodes["world"];
     let v = Value::Map(BTreeMap::from([
@@ -93,15 +102,15 @@ fn bench() -> (Bodies, import_eden::Import, crate::closed::Closed) {
     ]));
     let header = replica::effects::Header::read(&replica::encode::encode(&v).unwrap()).unwrap();
     let next = im.tree.to_state().next;
+    let names = im.nodes;
     let town = Town::new(
         im.tree,
         ground,
         sim::links::Doors::new(header, im.rules, next),
     )
     .expect("the map");
-    let live = import_eden::load(&facts(false)).expect("the world");
-    assert_eq!(live.nodes["ground"], ground, "one ground in both");
-    assert_eq!(live.nodes["table"], im.nodes["table"], "one table in both");
+    let live = import_eden::load(&facts(true)).expect("the world");
+    assert_eq!(live.nodes, names, "each thing has one id in both");
     let placed: Vec<Moved> = [("walker", (0, 26)), ("holder", (10, 20))]
         .into_iter()
         .map(|(name, (x, z))| {
@@ -122,7 +131,7 @@ fn bench() -> (Bodies, import_eden::Import, crate::closed::Closed) {
     for m in placed {
         bodies.add_body(humanoid(), m).expect("added");
     }
-    let closed = crate::closed::Closed::of(&[("core:box".to_owned(), json::parse(BOX).unwrap())]);
+    let closed = crate::closed::Closed::of(&[("eden:box".to_owned(), json::parse(BOX).unwrap())]);
     (bodies, live, closed)
 }
 
@@ -130,38 +139,41 @@ fn level(a: Vec3, b: Vec3) -> i64 {
     ((i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt()) as i64
 }
 
-/// A thing made after the walking map was built is in the world's tree only: a walk to it is sent to where it is, it
-/// is there for the check a client runs, and the distance told is the distance to it. With the map's tree alone (as
-/// before the fix) there is no such node.
+/// A thing moved since the walking map last heard of it: a walk to it is sent to where the world has it, and the
+/// distance told is the distance to there. With the map's tree alone (as before the fix) it goes to the old place.
 #[test]
-fn a_thing_made_after_the_map_was_built_is_walked_to_where_the_world_has_it() {
+fn a_thing_moved_since_the_map_heard_of_it_is_walked_to_where_the_world_has_it() {
     let (mut b, live, closed) = bench();
-    let (walker, made, ground) = (
+    let (walker, moved, ground) = (
         live.nodes["walker"],
-        live.nodes["made"],
+        live.nodes["moved"],
         live.nodes["ground"],
     );
     let world = World {
         tree: &live.tree,
         closed: &closed,
     };
-    let ask = Ask::Walk {
-        node: made,
-        point: None,
-        gait: None,
-    };
-    assert!(b.goal(None, walker, made, None).is_err(), "not on the map");
-    assert!(!b.seen(None, walker, &ask).has);
-    let to = b.goal(Some(&world), walker, made, None).expect("a goal");
-    let at = Vec3::new(16 * M, 0, 31 * M);
-    assert!(to.node == ground && level(to.point(), at) < 1_000, "{to:?}");
-    assert!(b.seen(Some(&world), walker, &ask).has);
-    assert_eq!(b.thing_spot(Some(&world), made), Some((ground, to.point())));
-    let far = level(Vec3::new(0, 0, 26 * M), at) / 1000;
+    let (was, now) = (
+        Vec3::new(WAS.0 * 1_000, 0, WAS.1 * 1_000),
+        Vec3::new(NOW.0 * 1_000, 0, NOW.1 * 1_000),
+    );
+    let old = b.goal(None, walker, moved, None).expect("the map's goal");
+    assert!(level(old.point(), was) < 1_000, "the map alone: {old:?}");
+    let to = b.goal(Some(&world), walker, moved, None).expect("a goal");
+    assert!(
+        to.node == ground && level(to.point(), now) < 1_000,
+        "{to:?}"
+    );
     assert_eq!(
-        b.gap_of(Some(&world), made, walker),
+        b.thing_spot(Some(&world), moved),
+        Some((ground, to.point()))
+    );
+    let far = level(Vec3::new(0, 0, 26 * M), now) / 1000;
+    assert_eq!(
+        b.gap_of(Some(&world), moved, walker),
         u64::try_from(far).ok()
     );
+    assert_ne!(b.gap_of(None, moved, walker), u64::try_from(far).ok());
 }
 
 /// A thing in a closed container is, for a walk, a node that is not there: the same name and words as an id the
