@@ -282,3 +282,10 @@ test('straight stairs: a body keeps its room from every wall and rail all along 
   assert.equal(turned, sizes.length * 2);
   assert.ok(met > 0, 'the revisions without it keep the line that met the wall');
 });
+
+test('straight stairs: a building too small for its flight keeps its line too when it has no stairTurn (#8772)', () => {
+  // 4 x 3 m: the flight runs past the room, so the floor beyond its end is less than none. The lines as they always were.
+  const line = (w: number, d: number, front: string) => buildingPhysics({ w, d, floors: 2, front }, { style: 'cottage', doorThings: 2 }).links!.map((l) => l.path);
+  assert.deepEqual(line(4, 3, 'e'), [[[-0.58, 0.73], [-1.405, 1.28], [-1.405, -1.32], [-0.685, -0.73]]]);
+  assert.deepEqual(line(3, 4, 's'), [[[-0.73, -0.58], [-1.28, -1.405], [1.32, -1.405], [0.73, -0.685]]]);
+});

@@ -2,7 +2,7 @@
 //! line turns clear of the wall. One goes up and one comes down, to where the other set out; the second sets out at ten
 //! moments from before the first to after it. Both arrive, and neither comes nearer than the walk lets one pass a body
 //! that gives way to it: one personal radius and the slack. Held head-on they do come that near, on the line before the
-//! turn as on this one; how often is printed, and the walk's way round is #8875's.
+//! turn as on this one: no more often than on that line ([`CLOSE`]). The walk's way round is #8875's.
 //!
 //! `cargo test -p sim --release --test stair_meeting -- --ignored --nocapture`, with Eden's exported facts file.
 
@@ -26,6 +26,9 @@ const TICK: i64 = 50_000; // µs
 /// for its rounding (`skills::route`).
 const ROOM: i64 = 2 * skills::route::ROOM + skills::route::SLACK - 1_000;
 const PASSING: i64 = skills::route::ROOM + skills::route::SLACK - 1_000;
+/// How many of the 110 meetings of standard bodies came inside [`ROOM`] on the line before the turn. Not a goal: #8875 is
+/// to bring it to none.
+const CLOSE: usize = 71;
 /// How many ticks after the one going up the one coming down sets out, every second: before it, so that they meet at the
 /// foot, to after it, at the top.
 const STARTS: [i64; 10] = [-80, -60, -40, -20, 0, 20, 40, 60, 80, 100];
@@ -48,8 +51,14 @@ fn frame(node: Id) -> Frame {
     Frame { node, slot: None }
 }
 
-/// Every meeting of two bodies of `size` in `cottage`, one for each of [`STARTS`]: what goes wrong.
-fn meetings(text: &str, (what, x, z): (&str, i64, i64), size: Size) -> Vec<String> {
+/// Every meeting of two bodies of `size` in `cottage`, one for each of [`STARTS`]: what goes wrong. `close` counts those
+/// that come inside [`ROOM`].
+fn meetings(
+    text: &str,
+    (what, x, z): (&str, i64, i64),
+    size: Size,
+    close: &AtomicUsize,
+) -> Vec<String> {
     let mut out = Vec::new();
     for (n, start) in STARTS.into_iter().enumerate() {
         let im = import_eden::load(text).expect("Eden loads");
@@ -141,6 +150,7 @@ fn meetings(text: &str, (what, x, z): (&str, i64, i64), size: Size) -> Vec<Strin
             inside * TICK / 1000,
             ticks * TICK / 1_000_000
         );
+        close.fetch_add(usize::from(inside > 0), Ordering::Relaxed);
         if met < PASSING || both != [true; 2] {
             out.push(format!(
                 "{what}, {size:?}, {start} ticks: {} mm apart at the nearest, arrived {both:?}, {:?}",
@@ -163,7 +173,7 @@ fn i8772_two_bodies_meet_on_a_cottages_stair() {
     let jobs: Vec<_> = (COTTAGES.iter())
         .flat_map(|&c| [Size::Standard, Size::Medium].map(|s| (c, s)))
         .collect();
-    let next = AtomicUsize::new(0);
+    let (next, close) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let out: Vec<String> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..8)
             .map(|_| {
@@ -172,7 +182,7 @@ fn i8772_two_bodies_meet_on_a_cottages_stair() {
                     while let Some(&(cottage, size)) =
                         jobs.get(next.fetch_add(1, Ordering::Relaxed))
                     {
-                        out.extend(meetings(&text, cottage, size));
+                        out.extend(meetings(&text, cottage, size, &close));
                     }
                     out
                 })
@@ -183,4 +193,10 @@ fn i8772_two_bodies_meet_on_a_cottages_stair() {
             .collect()
     });
     assert!(out.is_empty(), "{out:#?}");
+    let close = close.into_inner();
+    println!("CLOSE {close}");
+    assert!(
+        close <= CLOSE,
+        "{close} meetings inside the room, {CLOSE} on the line before"
+    );
 }
