@@ -206,11 +206,12 @@ fn put_from(put: &Put, at: (i64, i64), wall: Option<i64>, tag: &str) {
 
 /// Each put of [`PUTS`] with each of `ats`, every world on a thread of its own: the helpers count one progress answer
 /// an act by thread, and each world's first act has the same number.
-fn each<const N: usize>(ats: fn(&Put) -> [At; N], check: fn(&Put, At, &str)) {
+/// `name` is the caller's own: a world's socket is named by it, and tests run at the same time.
+fn each<const N: usize>(name: &str, ats: fn(&Put) -> [At; N], check: fn(&Put, At, &str)) {
     std::thread::scope(|s| {
         for (k, put) in PUTS.iter().enumerate() {
             for (n, at) in ats(put).into_iter().enumerate() {
-                s.spawn(move || check(put, at, &format!("i8744-{N}{k}{n}")));
+                s.spawn(move || check(put, at, &format!("i8744-{name}{k}{n}")));
             }
         }
     });
@@ -219,6 +220,7 @@ fn each<const N: usize>(ats: fn(&Put) -> [At; N], check: fn(&Put, At, &str)) {
 #[test]
 fn i8744_a_thing_too_far_to_put_says_how_far_and_where_to_stand() {
     each(
+        "far",
         |_| [At::Off(9_000_000)],
         |put, at, tag| {
             let (run, mut a, _) = put_world(put, at, None, tag);
@@ -241,6 +243,7 @@ fn i8744_a_thing_too_far_to_put_says_how_far_and_where_to_stand() {
         },
     );
     each(
+        "near",
         |_| [At::Off(0)],
         |put, _, tag| {
             put_from(
@@ -296,6 +299,7 @@ fn i8744_by_a_thin_wall_the_put_works_from_the_point_named() {
 #[test]
 fn i8744_a_thing_too_far_off_in_anothers_hand_is_said_to_be_held() {
     each(
+        "held",
         |_| [At::Hand(w2())],
         |put, at, tag| {
             let (run, mut a, _) = put_world(put, at, None, tag);
@@ -320,6 +324,7 @@ fn i8744_a_thing_too_far_off_in_anothers_hand_is_said_to_be_held() {
 #[test]
 fn i8744_what_is_refused_out_of_reach_is_as_before() {
     each(
+        "same",
         |put| {
             let reach = put.reach * 1_000;
             [At::Off(reach), At::Hand(w1()), At::Off(reach + 1)]
