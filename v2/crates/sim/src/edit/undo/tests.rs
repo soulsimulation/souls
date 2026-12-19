@@ -1218,7 +1218,7 @@ fn the_kept_edits_say_what_they_did_where_and_what_an_undo_took_back() {
         n.is_some_and(|n| *n.kind() == box_kind)
     };
     // A key out of the crate, as the world records an edit: with its own rule of what is closed.
-    let mut edit = |w: &mut W, ops: Vec<Op>| {
+    let edit = |w: &mut W, ops: Vec<Op>| {
         let edit = Edit {
             claim: None,
             intent: w.intents.mint().expect("an id"),
