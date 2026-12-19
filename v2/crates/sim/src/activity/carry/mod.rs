@@ -1512,34 +1512,59 @@ pub fn way(fixed: &Fixed, load: &Load, from: (Xz, Xz), to: (Xz, Xz), but: &[Quad
     Ok(())
 }
 
+/// The outline on the plan of `load`'s own material with its carry's node at `(p, q)` (its position and turn on its
+/// ground, µm), when it lies level there and is turned only about the vertical (the node's turn, and that turn with
+/// the load's own on it, are both yaws): the rectangle of its length and width as the two turns leave it on its
+/// ground, about its middle over the node. A yaw-held load keeps its original rectangle: bounding it in the crew
+/// frame first and then turning that box would enlarge the occupied material when the two representations
+/// counter-rotate (a load held from opposite sides, off its ends, lies across its carriers' line). None for a node or
+/// a load turned off level, whose outline each reader bounds.
+fn level_outline(load: &Load, (p, q): (Vec3, Quat)) -> R<Option<Quad>> {
+    let material = q.then(load.turn).map_err(pose_refusal)?;
+    let [_, qx, _, qz] = q.parts();
+    let [_, mx, _, mz] = material.parts();
+    if qx != 0 || qz != 0 || mx != 0 || mz != 0 {
+        return Ok(None);
+    }
+    let corner = |x: i64, z: i64| -> R<Xz> {
+        let v = material
+            .rotate(Vec3::new(x * load.half.x, 0, z * load.half.z))
+            .map_err(pose_refusal)?;
+        let v = p.plus(v).map_err(pose_refusal)?;
+        Ok([v.x, v.z])
+    };
+    Ok(Some([
+        corner(1, 1)?,
+        corner(1, -1)?,
+        corner(-1, -1)?,
+        corner(-1, 1)?,
+    ]))
+}
+
+/// The outline on the plan of `load` at rest under its carry's node at `(p, q)` (its position and turn on its
+/// ground, µm: a set-down rests its middle under the node, turned as it is held, [`Load::resting`]): the material
+/// that a box under it can bear up ([`rest_top`], #8569). A load lying level, turned only about the vertical, has
+/// its own rectangle on its ground, the one [`outline_at`] takes it to occupy, whichever way its carriers' line runs
+/// under it; one turned off level keeps the bounds of its turned corners along the node's turn ([`Load::as_held`]).
+pub fn resting_outline(load: &Load, (p, q): (Vec3, Quat)) -> R<Quad> {
+    if let Some(own) = level_outline(load, (p, q))? {
+        return Ok(own);
+    }
+    let (plan, _) = load.as_held()?;
+    let d = q.rotate(Vec3::new(1 << 20, 0, 0)).map_err(pose_refusal)?;
+    let h = scale([d.x, d.z], 1_000_000, len([d.x, d.z]));
+    let (front, back) = ([p.x + h[0], p.z + h[1]], [p.x - h[0], p.z - h[1]]);
+    Ok(outline(front, back, &plan))
+}
+
 /// `load`'s outline on the plan with its carry's node at `node` (its position and turn on its ground, µm), and the
 /// heights it spans above `floor` (its carriers' feet, µm in the ground's frame): what it takes up as it is held
 /// about its middle, on a set-in's track as on a carry. Yaw-held material uses its composed orientation directly;
 /// tilted material retains the conservative held-frame bounds ([`Load::held_half`]).
 pub fn outline_at(load: &Load, (p, q): (Vec3, Quat), floor: i64) -> R<(Quad, [i64; 2])> {
-    let material = q.then(load.turn).map_err(pose_refusal)?;
-    let [_, qx, _, qz] = q.parts();
-    let [_, mx, _, mz] = material.parts();
-    if qx == 0 && qz == 0 && mx == 0 && mz == 0 {
-        // A yaw-held load keeps its original rectangle. Bounding it in the crew frame first and then turning
-        // that box would enlarge the occupied material when the two representations counter-rotate.
-        let corner = |x, z| -> R<[i64; 2]> {
-            let v = material
-                .rotate(Vec3::new(x * load.half.x, 0, z * load.half.z))
-                .map_err(pose_refusal)?;
-            let v = p.plus(v).map_err(pose_refusal)?;
-            Ok([v.x, v.z])
-        };
+    if let Some(own) = level_outline(load, (p, q))? {
         let middle = p.y + load.above - floor;
-        return Ok((
-            [
-                corner(1, 1)?,
-                corner(1, -1)?,
-                corner(-1, -1)?,
-                corner(-1, 1)?,
-            ],
-            [middle - load.half.y, middle + load.half.y],
-        ));
+        return Ok((own, [middle - load.half.y, middle + load.half.y]));
     }
     let e = load.held_half()?;
     let u = q.rotate(Vec3::new(1 << 20, 0, 0)).map_err(pose_refusal)?;
@@ -1752,13 +1777,14 @@ pub fn no_deeper(
     Ok(most)
 }
 
-/// How far above its carriers' floor `load` comes to rest when set down between carriers at `ends` (`(front, back)`
-/// on the plan, µm), turned as it is held (0.135 C7): on the top of the highest fixed box under its outline that lies
-/// below it as it is carried (one it was carried over) and is not one of `own` (the load's own boxes, when it is not
-/// carried but seated), else on the floor.
-pub fn rest_top(fixed: &Fixed, load: &Load, ends: (Xz, Xz), own: &[Quad]) -> R<i64> {
-    let (plan, band) = load.as_held()?;
-    let q = outline(ends.0, ends.1, &plan);
+/// How far above its carriers' floor `load` comes to rest when set down under its carry's node at `at` (its position
+/// and turn on its ground, µm), turned as it is held (0.135 C7): on the top of the highest fixed box under the
+/// material resting there ([`resting_outline`], #8569: never the wider rectangle along its carriers' line, whose
+/// corners hold no material when the load lies across that line) that lies below it as it is carried (one it was
+/// carried over) and is not one of `own` (the load's own boxes, when it is not carried but seated), else on the floor.
+pub fn rest_top(fixed: &Fixed, load: &Load, at: (Vec3, Quat), own: &[Quad]) -> R<i64> {
+    let (_, band) = load.as_held()?;
+    let q = resting_outline(load, at)?;
     let mut top = 0;
     for k in fixed.near(bounds(&q)) {
         let [lo, hi] = fixed.heights[k];
@@ -2636,7 +2662,9 @@ impl Carry {
         // #6152: the node held off its carriers as it was at the take, never re-centred on them.
         let (c, q) = self.node_at(front, back)?;
         let to = self.ends_at((c, q))?;
-        let from = self.ends()?.unwrap_or(to);
+        // Where its carriers last had the node ([`Carry::ends`] reads its ends there), else where they have it now.
+        let here = self.last().unwrap_or((c, q));
+        let from = self.ends_at(here)?;
         let (plan, _) = self.load.as_held()?;
         // #5067: on a lift's track the node's sample is the lift's, toward where its carriers have the frame now.
         let lift = self.hoist.filter(|h| h.phase == Phase::Lift);
@@ -2661,8 +2689,8 @@ impl Carry {
         let checked = step_way(fixed, &self.load, from, to, &mut but)
             .and_then(|()| no_deeper(fixed, &self.load, was, (p, o), &began, self.slack()));
         if let Err(r) = checked {
-            // Set down where it stopped, it rests on what it was carried over (0.135 C7).
-            self.raise = rest_top(fixed, &self.load, from, &[])?;
+            // Set down where it stopped, it rests on what its material was carried over (0.135 C7, #8569).
+            self.raise = rest_top(fixed, &self.load, here, &[])?;
             return Err(r);
         }
         // Each box it still meets keeps the depth it began at (its slack is from there, never from the last step).
@@ -2956,14 +2984,7 @@ impl Carry {
     /// How far above the floor at `c` its load comes to rest turned `q` among `fixed`'s boxes but `own`
     /// ([`Carry::rests_on`]): on the top of a low box under it ([`rest_top`]), else on the floor.
     fn up_on(&self, fixed: &Fixed, own: &[Quad], c: Vec3, q: Quat) -> R<i64> {
-        let d = q.rotate(Vec3::new(1 << 20, 0, 0)).map_err(pose_refusal)?;
-        let h = scale([d.x, d.z], 1_000_000, len([d.x, d.z]));
-        rest_top(
-            fixed,
-            &self.load,
-            ([c.x + h[0], c.z + h[1]], [c.x - h[0], c.z - h[1]]),
-            own,
-        )
+        rest_top(fixed, &self.load, (c, q), own)
     }
 
     /// The board's leave and its arrival at rest on `node`, at `position` turned `orientation` in its frame, under
