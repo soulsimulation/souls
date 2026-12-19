@@ -3465,8 +3465,7 @@ fn the_mover_stops_a_tall_wading_body_at_a_low_roof() {
             velocity: Vec3::new(0, 0, GAIT.speed),
             mode: Mode::Surface,
         };
-        let refused =
-            (1..=56).find_map(|k| on.step(&mut b, input, 50_000, k * 50_000).err());
+        let refused = (1..=56).find_map(|k| on.step(&mut b, input, 50_000, k * 50_000).err());
         let z = b.pose.position.z;
         if through {
             assert!(refused.is_none(), "{refused:?}");
@@ -3492,7 +3491,11 @@ fn dry_ground_cut_round_a_low_roof_is_free_to_a_tall_body_up_to_its_edge() {
             let p = [i64::from(v[0]) * 1000, i64::from(v[2]) * 1000];
             assert!(free(p), "yaw {yaw}: a corner of the dry ground, {p:?}");
             corners += 1;
-            // 20 mm on, each way: off the dry ground and inside the outline at a corner the roof cut.
+            // 20 mm on, each way: off the dry ground and inside the outline at a corner the roof cut. Not beside
+            // the next square, where the same roof is a limit in part.
+            if v[0] <= 16_100 {
+                continue;
+            }
             for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                 inside += usize::from(!free([p[0] + dx * 20_000, p[1] + dz * 20_000]));
             }
