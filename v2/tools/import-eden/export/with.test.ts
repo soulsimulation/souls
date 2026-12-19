@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { coreLibrary, type StoredDef } from '../../../../packages/world-compiler/src/index.ts';
-import { SAME_SLOT_MM, entriesIn, slotNumbers, withMap, withThings } from './with.ts';
+import { entriesIn, slotNumbers, withMap, withThings } from './with.ts';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const entries = entriesIn(`${root}content/kinds`);
@@ -77,6 +77,7 @@ test("each Eden seat kind's seat n, as the engine numbers its entry's slots, is 
       if (!entry?.slots) continue;
       const n = number(d, entry), own = d.slots.filter((s) => s.kind !== 'room');
       const bodies = own.filter((s) => s.kind === 'seat' || s.kind === 'bed');
+      const seats = new Set(Object.values(entry.slots).flatMap((e, k) => (e.admits === 'body' && e.at_mm ? [k + 1] : [])));
       for (const [k, [name, e]] of Object.entries(entry.slots).entries()) {
         if (e.admits !== 'body' || !e.at_mm) continue;
         checked++;
@@ -85,8 +86,8 @@ test("each Eden seat kind's seat n, as the engine numbers its entry's slots, is 
         const nearest = bodies.reduce((a, b) => (near(b) < near(a) ? b : a), bodies[0]);
         const drawn = own.find((s) => n.get(s.id) === k + 1);
         // a seat the entry has and the def never had (#7377: a piano's treble and bass): the engine offers it and the
-        // page draws it at the entry's own point, as no slot of the thing has its number
-        if (!drawn && near(nearest) * 1000 > SAME_SLOT_MM) continue;
+        // page draws it at the entry's own point. Only where each seat the def does have is some entry seat's
+        if (!drawn && bodies.every((b) => seats.has(n.get(b.id) ?? 0))) continue;
         if (drawn?.id !== nearest?.id) wrong.push(`${d.ref} ${name}: ${drawn ? `${drawn.kind} ${drawn.id}` : 'no slot'}`);
       }
     }
@@ -94,6 +95,9 @@ test("each Eden seat kind's seat n, as the engine numbers its entry's slots, is 
     return wrong;
   };
   assert.deepEqual(misdrawn((d, e) => slotNumbers(d.slots, e)), []);
+  // a seat the def has and the numbering leaves out is named
+  const without = misdrawn((d, e) => new Map([...slotNumbers(d.slots, e)].filter(([id]) => id !== 'seat-1')));
+  assert.ok(without.includes('core-sofa@1 seat_1: no slot'), without.join('; '));
   // the def's own order, as the facts numbered every thing's slots before: a picnic or parasol table's seat 1 was its
   // top (a Soul sat on the table), and a canoe's and a narrowboat's places were swapped
   const before = misdrawn((d) => new Map(d.slots.map((s, i) => [s.id, i + 1])));
