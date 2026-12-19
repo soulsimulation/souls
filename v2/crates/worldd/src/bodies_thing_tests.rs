@@ -570,9 +570,11 @@ fn the_owner_of_a_closed_container_walks_to_what_is_in_it_and_nobody_else_does()
     assert_eq!(b.gap_of(Some(&world), inside, walker), None);
 }
 
-/// #8812 point 3, by hand: why a walk to a thing on the Mars dojo's projector table ends 1.42 m from the table. Prints
+/// #8812 point 3, by hand: why a walk to a thing on the Mars hall's projector table ended 1.42 m from the table. Prints
 /// each place the spot table tries round the table's middle (the fine ones out to 400 mm, then rings 700 mm apart),
-/// and the nearest ground the same walker may stand on and reach at all, on a 50 mm grid.
+/// and the nearest clear ground on a 50 mm grid. With the table at the foot of the tiers' stair (before #8413) no place
+/// nearer than the third ring was clear, and the nearest ground joined to where the walk ended was 1,336 mm from the
+/// table: the walk was within 87 mm of the best there.
 #[test]
 #[ignore = "by hand: needs the Mars template's facts file (MARS_FACTS; tests/mars.rs)"]
 fn i8812_the_places_round_the_projector_table() {
