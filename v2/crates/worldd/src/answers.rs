@@ -4770,12 +4770,13 @@ impl Clock {
     }
 
     /// The places of things moved by ordinary acts follow them (#8385): each thing a part committed since the last call
-    /// gave a new parent or pose (a set-down from a hand, a carried or pushed thing's landing, a form's reparent) and
-    /// that has places registered has them registered again where it now rests, as a creator's move of it does
-    /// ([`crate::edit_places::follow`]); the sit by kind files it in the rooms it is now in, and its place classes are
-    /// judged again off the clock, as after an edit. Asked after the tick's set-downs and crews' parts, before its
-    /// forms and moves start, and again before the tick's parts are frozen, so no later tick reads a place where its
-    /// thing stood before. A part that moves no thing with places costs one lookup per change.
+    /// gave a new parent or pose (a set-down from a hand, a carried or pushed thing's landing, a form's reparent), and
+    /// each thing resting on it, that has places registered has them registered again where it now rests, as a
+    /// creator's move of it does ([`crate::edit_places::follow`]). The sit by kind then files it in the rooms it is now
+    /// in and no longer in those it left, and its place classes are judged again off the clock, as after an edit.
+    /// Asked after the tick's set-downs and crews' parts, before its forms and moves start, and again before the tick's
+    /// parts are frozen, so no later tick reads a place where its thing stood before. A part that moves no thing with
+    /// places costs one lookup for each node under what it moved.
     fn places_follow(&mut self) {
         let from = std::mem::replace(&mut self.places_followed, self.parts.len());
         let Some(b) = self.bodies.as_mut() else {
@@ -4813,7 +4814,7 @@ impl Clock {
         if again.is_empty() {
             return;
         }
-        b.file_seats(tree, again.iter().copied());
+        b.refile_seats(tree, &again);
         self.places_again(again);
     }
 

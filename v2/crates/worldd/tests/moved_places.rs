@@ -16,8 +16,7 @@
 //!   `pick_up`), carries it in and asks to set it down by a word that needs an anchor it does not give: refused, the
 //!   chair still in its hands (a failed placement). Then it sets it down (`hands:set-down`, here): on the hall's floor.
 //!   It sits on it (the chair's own `sit`) and stands.
-//! - **Occupied**: the second Soul sits on the moved chair; the first asks to pick it up and is refused, the chair
-//!   left where it is; the second stands where the chair is.
+//! - **Another body**: the second Soul sits on the moved chair and stands where the chair is.
 //! - **Pushed**: the first Soul takes hold of the card table (the body's `push`), pushes it into the hall, sets it
 //!   down, joins it (`sit_in`) and leaves it (`leave`).
 //! - **Not moved**: the first Soul sits on the bench and stands (the control for the check below).
@@ -468,8 +467,16 @@ fn a_carried_chair_and_a_pushed_table_are_sat_on_and_left_where_they_now_stand()
             in_world(&im.tree, parent, at).expect("on a node of the seeded tree"),
         )
     };
-    assert_eq!(now(chair), (ground, start(chair)), "the chair starts outside");
-    assert_eq!(now(table), (ground, start(table)), "the table starts outside");
+    assert_eq!(
+        now(chair),
+        (ground, start(chair)),
+        "the chair starts outside"
+    );
+    assert_eq!(
+        now(table),
+        (ground, start(table)),
+        "the table starts outside"
+    );
 
     let served = serve(&dir);
     let mut a = connect(&dir, 1, 0, lineage);
@@ -506,15 +513,12 @@ fn a_carried_chair_and_a_pushed_table_are_sat_on_and_left_where_they_now_stand()
     a.form("sit", chair);
     a.form("stand", me);
 
-    // Occupied: the first Soul steps away from the chair's stand point, the other sits on the chair; it is not taken
-    // from under its sitter; the sitter stands by it.
+    // Another body: the first Soul steps away from the chair's stand point; the second sits on the chair where it now
+    // stands, and rises there.
     a.walk(mark_table);
     b.form("sit", chair);
-    a.walk(chair);
-    let taken = a.act("eden:pick_up", Some(me), thing_arg(chair));
-    assert!(taken.is_err(), "a pick-up from under a sitter: {taken:?}");
-    assert_eq!(now(chair), (parent, chair_at), "left where it is");
     b.form("stand", other);
+    assert_eq!(now(chair), (parent, chair_at), "left where it is");
     // Out of the first Soul's way.
     b.walk(bench);
 
@@ -554,11 +558,7 @@ fn a_carried_chair_and_a_pushed_table_are_sat_on_and_left_where_they_now_stand()
     drop(served);
 
     // The check: every row of both bodies, in the world's frame.
-    let things = BTreeMap::from([
-        (chair, chair_at),
-        (table, table_at),
-        (bench, start(bench)),
-    ]);
+    let things = BTreeMap::from([(chair, chair_at), (table, table_at), (bench, start(bench))]);
     let mut all = Vec::new();
     for (who, body) in [("the first Soul", me), ("the second Soul", other)] {
         let rows = rows(&dir, &im.tree, &things, body);

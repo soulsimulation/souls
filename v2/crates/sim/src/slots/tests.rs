@@ -314,7 +314,8 @@ fn i8385_a_moved_things_places_follow_it_unless_occupied() {
     w.slots.add(unmoved.clone()).expect("a second place");
     let line = vec![Vec3::new(0, 100_000, 0)];
     w.slots.set_holds(other, unmoved.place.slot, line.clone());
-    w.slots.set_holds(w.chair, original.place.slot, line.clone());
+    w.slots
+        .set_holds(w.chair, original.place.slot, line.clone());
 
     // Moved 2 m east and turned a quarter: the place is there, at the same slot, and nothing else changed.
     let moved = PlaceAt {
@@ -332,16 +333,25 @@ fn i8385_a_moved_things_places_follow_it_unless_occupied() {
     // Nothing to follow, another thing's place, or one slot twice: refused whole, the places as they were.
     assert!(!w.slots.follow(w.chair, Vec::new()));
     assert!(!w.slots.follow(w.chair, vec![unmoved.clone()]));
-    assert!(!w.slots.follow(w.chair, vec![original.clone(), original.clone()]));
+    assert!(
+        !w.slots
+            .follow(w.chair, vec![original.clone(), original.clone()])
+    );
     assert_eq!(w.slots.place(w.chair), Some(&moved));
 
     // Back where the bodies stand, and taken: an occupied place is never moved under its body.
     assert!(w.slots.follow(w.chair, vec![original.clone()]));
     w.sit(&[0], &mv("souls:sit"))[0].1.as_ref().unwrap();
     let body = w.bodies[0];
-    assert!(!w.slots.follow(w.chair, vec![moved.clone()]), "while taking");
+    assert!(
+        !w.slots.follow(w.chair, vec![moved.clone()]),
+        "while taking"
+    );
     w.run(i64::MAX);
-    assert!(!w.slots.follow(w.chair, vec![moved.clone()]), "while seated");
+    assert!(
+        !w.slots.follow(w.chair, vec![moved.clone()]),
+        "while seated"
+    );
     assert_eq!(w.slots.place(w.chair), Some(&original));
     assert_eq!(w.slots.holder_in(w.chair, original.place.slot), Some(body));
     assert_eq!(w.slots.held_by(body), Some(w.chair));

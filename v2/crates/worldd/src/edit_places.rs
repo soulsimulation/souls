@@ -1474,10 +1474,8 @@ mod tests {
         let next = im.tree.to_state().next;
         let doors = sim::links::Doors::new(header, im.rules, next);
         let mut town = sim::walk::town::Town::new(im.tree, ground, doors).unwrap();
-        let entry = json::parse(include_str!(
-            "../../../../content/kinds/seating/chair.json"
-        ))
-        .unwrap();
+        let entry =
+            json::parse(include_str!("../../../../content/kinds/seating/chair.json")).unwrap();
         let kinds = [("eden:chair".to_owned(), entry.clone())];
         // What a start registers: each chair where it stands in the tree.
         let (fresh, ..) = crate::places::register(&mut town, &kinds);
