@@ -35,7 +35,7 @@
     }
   },
   "text": {
-    "card": "The cards a card table dealt a player from its pack; what is left of them goes back as it leaves.",
+    "card": "Cards dealt from a card table's pack; what is left goes back to the pack.",
     "cards": "cards",
     "hand": "hand"
   },

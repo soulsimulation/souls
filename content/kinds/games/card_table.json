@@ -103,6 +103,16 @@
         {"change": "transfer", "field": "cards", "from": {"held": "eden:table_hand"}, "into": "this", "amount": 52, "event": "put_the_cards_back"},
         {"change": "remove", "what": {"held": "eden:table_hand"}, "event": "gave_the_hand_back"}
       ]
+    },
+    "give_back": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{"need": "unlinked", "link": "player", "end": "actor", "says": "player_leaves"}, {"need": "hand", "holds": "eden:table_hand", "says": "no_table_hand"}],
+      "steps": [],
+      "effects": [
+        {"change": "transfer", "field": "cards", "from": {"held": "eden:table_hand"}, "into": "this", "amount": 52, "event": "put_the_cards_back"},
+        {"change": "remove", "what": {"held": "eden:table_hand"}, "event": "gave_the_hand_back"}
+      ]
     }
   },
   "roles": {
@@ -164,7 +174,9 @@
     "howto_play": "Sit in, deal to take the first turn, then play a card on your turn: it leaves your hand for the pile and the turn passes to the next player round the table. When four cards are down, whoever played the card on top takes the pile and wins the round; deal again for the next, which puts the pile back in the pack. With your hand played empty, draw_a_hand takes five more.",
     "hand_empty": "your hand is empty: draw_a_hand takes five cards from the pack",
     "hand_not_empty": "you still hold cards: play them before you draw a new hand",
-    "pack_short": "fewer than five cards are in the pack, and a hand is five or none: a deal by a player at the table, once the round is won, puts the pile back in the pack, and a player who leaves gives its hand back",
+    "pack_short": "fewer than five cards are in the pack, and a hand is five or none: a deal by a player at the table, once the round is won, puts the pile back in the pack, and a hand left lying about goes back when somebody picks it up and gives it back (give_back)",
+    "player_leaves": "you are playing: leave gives your hand back to the pack",
+    "no_table_hand": "you hold no hand from a card table: pick one up to give it back",
     "round_on": "a round is on: play your card on your turn",
     "no_round": "no round is on: deal first",
     "round_down": "four cards are down: whoever played the card on top takes the pile",
