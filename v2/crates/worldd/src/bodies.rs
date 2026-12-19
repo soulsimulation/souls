@@ -4975,7 +4975,7 @@ mod taken_tests {
         let near = Vec3::new(ON_PLACE, 0, at.z);
         let far = Vec3::new(3 * M, 0, at.z);
         for (to, grant) in [(near, far), (far, near), (far, far)] {
-            let goal = b.goal(body, ground, Some(to)).unwrap();
+            let goal = b.goal(None, body, ground, Some(to)).unwrap();
             b.runner.asks.insert(body, (goal, join));
             b.runner.granted.insert(body, grant);
             b.runner.places_of([(join, parent)]);
@@ -5272,7 +5272,7 @@ mod taken_tests {
             "a body at rest on the point"
         );
         // The same body walking (a skill runs on it), at the same place: passing by, it has not taken the point.
-        let goal = b.goal(other, ground, Some(away)).expect("a goal");
+        let goal = b.goal(None, other, ground, Some(away)).expect("a goal");
         b.runner
             .send(
                 other,
@@ -5293,7 +5293,7 @@ mod taken_tests {
         );
         // Still on its way, 6 m off, with the point granted for a target on the same node: it holds the point.
         let (mut b, ground) = world(&[(walker, from), (other, away)]);
-        let goal = b.goal(other, ground, Some(p)).expect("a goal");
+        let goal = b.goal(None, other, ground, Some(p)).expect("a goal");
         b.runner
             .send(
                 other,
@@ -5318,7 +5318,7 @@ mod taken_tests {
         // The walker's own place, and the walker itself at rest 450 mm off with an ask on the node, never take the point
         // from it.
         let (mut b, ground) = world(&[(walker, Vec3::new(450_000, 0, 30 * M)), (other, away)]);
-        let goal = b.goal(walker, ground, Some(p)).expect("a goal");
+        let goal = b.goal(None, walker, ground, Some(p)).expect("a goal");
         b.runner.asks.insert(walker, (goal, id(92)));
         b.runner.granted.insert(walker, p);
         assert!(!b.runner.running(walker));
@@ -6017,3 +6017,7 @@ mod taken_tests {
         joined_one_by_one(replica::arrange::Shape::Rows, 1_500_000, &grid, 0, &sizes);
     }
 }
+
+#[cfg(test)]
+#[path = "bodies_thing_tests.rs"]
+mod thing_tests;

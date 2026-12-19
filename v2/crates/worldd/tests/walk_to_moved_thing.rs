@@ -543,6 +543,95 @@ fn a_walk_to_a_thing_with_a_place_in_the_hands_is_not_done_where_the_thing_was()
     });
 }
 
+/// Moved twice: carried to the second table, then on to the third. A walk to it ends at the third.
+#[test]
+fn a_walk_to_a_thing_carried_twice_ends_where_it_now_stands() {
+    let mut r = Run::open("twice");
+    let (cup, still, ground) = (r.id("cup"), r.id("still"), r.id("ground"));
+    r.carry_to_second("cup");
+    r.a.done("eden:walk", ground, ground_point(16_000, 24_000));
+    r.a.done("eden:walk", cup, BTreeMap::new());
+    r.arrived("the carrier, at the second table", r.me, cup);
+    r.a.done("eden:take", cup, BTreeMap::new());
+    r.a.done("eden:walk", still, BTreeMap::new());
+    let on = BTreeMap::from([
+        (1, Value::Text(Name::new("place:on").unwrap())),
+        (2, still.to_value()),
+    ]);
+    r.a.done("hands:set-down", cup, on);
+    assert_eq!(r.now(cup).0, still, "on the third table");
+    r.a.done("eden:walk", ground, ground_point(10_000, 24_000));
+    r.b.done("eden:walk", cup, BTreeMap::new());
+    r.arrived("moved twice", r.other, cup);
+}
+
+/// What the fix leaves as it was: a walk to a thing nobody moved, to a fixed place by a point, and to a body.
+#[test]
+fn a_walk_to_a_body_a_point_or_a_thing_nobody_moved_ends_as_before() {
+    let mut r = Run::open("unchanged");
+    let (control, ground) = (r.id("control"), r.id("ground"));
+    r.b.done("eden:walk", control, BTreeMap::new());
+    r.arrived("the control", r.other, control);
+    r.a.done("eden:walk", ground, ground_point(8_000, 26_000));
+    let stood = last_end(&r.dir, &r.im.tree, r.me);
+    assert!(stood.how.starts_with("done"), "to a point: {stood:?}");
+    let to = Vec3::new(8_000_000, 0, 26_000_000);
+    assert!(flat(stood.at, to) < 100_000, "to a point: {stood:?}");
+    let me = r.me;
+    r.b.done("eden:walk", me, BTreeMap::new());
+    let end = last_end(&r.dir, &r.im.tree, r.other);
+    let off = flat(end.at, stood.at);
+    println!("to a body: {end:?}; {off} um from it");
+    assert!(end.how.starts_with("done") && off < NEAR, "to a body: {end:?}");
+    let told = end.told.expect("a distance is told") as i64;
+    assert!((told * 1_000 - off).abs() < 100_000, "told {told} mm, stood {off} um away");
+}
+
+/// A restart in the middle of a walk to a carried thing: the world served again from its log, a walk to the thing
+/// ends where the thing stands, and is never recorded done away from it.
+#[test]
+fn a_walk_to_a_carried_thing_across_a_restart_ends_where_it_now_stands() {
+    let mut r = Run::open("restart");
+    let (cup, ground) = (r.id("cup"), r.id("ground"));
+    r.carry_to_second("cup");
+    r.a.done("eden:walk", ground, ground_point(16_000, 22_000));
+    r.b.done("eden:walk", ground, ground_point(-20_000, 22_000));
+    r.b.send("eden:walk", Some(cup), BTreeMap::new());
+    std::thread::sleep(Duration::from_secs(3));
+    let Run {
+        dir,
+        im,
+        a,
+        b,
+        me,
+        other,
+        _served,
+    } = r;
+    let (first, second, lineage) = (a.2, b.2, a.3);
+    drop(a);
+    drop(b);
+    drop(_served);
+    let served = serve(&dir);
+    let mut r = Run {
+        a: connect(&dir, 1, first, lineage),
+        b: connect(&dir, 2, second, lineage),
+        dir,
+        im,
+        me,
+        other,
+        _served: served,
+    };
+    let (_, at) = r.now(cup);
+    let cut = last_end(&r.dir, &r.im.tree, r.other);
+    println!("the walk the restart cut: {cut:?}");
+    assert!(
+        !cut.how.starts_with("done") || flat(cut.at, at) < NEAR,
+        "done away from the thing: {cut:?}"
+    );
+    r.b.done("eden:walk", cup, BTreeMap::new());
+    r.arrived("after the restart", r.other, cup);
+}
+
 /// The cup on the coffee table in Mimos and the projector table in the dojo, today's ids on the Mars template.
 const COFFEE_CUP: &str = "e_503a2c3b";
 const PROJECTOR_TABLE: &str = "e_d79f8ab5";
