@@ -8,20 +8,22 @@
 //     [--add tools/client-eval/library-growth/addition.json] [--out <rows.json>]
 //   node tools/client-eval/library-growth/requests.mjs compare --before a.json,b.json --after c.json,d.json
 //
+// `sweep` is every-act.mjs's own `finish`, `judge`, `heldIds` and `catalog`, given by it: it is the program that runs, and
+// an import of it from here would wait for itself.
+//
 // A row: `shown` (the things find listed), `more` (those it left out), `rank` (the place in the list of the first thing
 // of the request's kind, null: not listed), `accepted` (the first act taken: its kind and place in the list),
 // `completed`, `asks` (acts sent), `errors` (refusals before it, by code), `bytes` (every answer read, with `lookBytes`
 // and `findBytes` of them), `ms` (request to the act's end), `findMs`, `actMs`.
 import { readFileSync } from 'node:fs';
 import { isMain } from '../../lib/is-main.mjs';
-import { finish, heldIds, judge, catalog } from '../every-act.mjs';
 
 /** How many of the listed things are tried: the rows `find` gives by default. */
 export const TRIED_MOST = 8;
 const plain = (k) => String(k ?? '').split('@')[0];
 const size = (a) => Buffer.byteLength(JSON.stringify(a ?? null));
 
-async function putBack(seat, undo, id) {
+async function putBack(seat, undo, id, { finish, heldIds }) {
   if (undo && id) await finish(seat, await seat.cli('act', `${undo}:${id}`, '--wait'));
   await seat.cli('stop');
   const look = await seat.cli('look');
@@ -30,7 +32,8 @@ async function putBack(seat, undo, id) {
 }
 
 /** One request made by `seat`. → its row */
-export async function ask(seat, q) {
+export async function ask(seat, q, sweep) {
+  const { finish, judge } = sweep;
   const arrive = judge(await finish(seat, await seat.cli('act', `walk:${q.start.join(',')}`, '--wait')));
   const row = { id: q.id, group: q.group, words: q.find, act: q.act, kind: q.kind, ...(arrive.result === 'done' ? {} : { notAtStart: arrive.code ?? arrive.why }) };
   let bytes = 0, accepted = null, completed = false, asks = 0, actMs = null, id = null;
@@ -48,21 +51,21 @@ export async function ask(seat, q) {
     const code = v.code ?? v.why; errors[code] = (errors[code] ?? 0) + 1;
   }
   const ms = Date.now() - t0;
-  await putBack(seat, q.undo, id);
+  await putBack(seat, q.undo, id, sweep);
   const rank = found.findIndex((f) => plain(f.kind) === q.kind);
   return { ...row, shown: found.length, more: answer.more ?? 0, tied: answer.tied ?? 0, kinds: found.map((f) => plain(f.kind)), names: found.map((f) => f.name), rank: rank < 0 ? null : rank + 1,
     accepted, completed, asks, errors, bytes, lookBytes, findBytes, ms, findMs, actMs };
 }
 
 /** The run: the old requests, then (with the addition) the new ones; and the size of the whole catalog as it is read. */
-export const requesting = (set, { added }) => async ({ seat, log }) => {
+export const requesting = (set, { added, sweep }) => async ({ seat, log }) => {
   const rows = [];
   for (const q of set.requests.filter((q) => added || q.group !== 'new')) {
-    const r = await ask(seat, q);
+    const r = await ask(seat, q, sweep);
     rows.push(r);
     log(`${r.id}: ${r.completed ? `${r.accepted.kind} at ${r.accepted.place} of ${r.shown}` : 'NOT DONE'} ${JSON.stringify(r.errors)} ${r.bytes} B ${r.ms} ms`);
   }
-  const all = await catalog(seat);
+  const all = await sweep.catalog(seat);
   return { rows, catalog: { kinds: all.length, acts: all.reduce((n, k) => n + (k.offers ?? []).length, 0), bytes: size(all) } };
 };
 

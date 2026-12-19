@@ -2,7 +2,7 @@
 // and a served world; this checks only what it counts.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { failure, judge, measures, mismatched, report, scaleOf, SET, waits } from './run.mjs';
+import { failure, judge, measures, mismatched, reboundByName, report, scaleOf, SET, waits } from './run.mjs';
 
 const world = { regions: ['w-9'] };
 const one = { id: 'x1', world: 'eden', q: 'the bench', class: 'exact', scale: 'thing', expect: 'one', accept: [{ id: 'w-1', name: 'bench' }, { id: 'w-2', name: 'bench 2' }], set: 'tune' };
@@ -77,4 +77,13 @@ test('the set as committed: every query scorable, and a renamed row refuses the 
     assert.ok(q.expect === 'none' ? q.accept.length === 0 : q.accept.length > 0, q.id);
   }
   assert.deepEqual(mismatched([one], new Map([['w-1', { name: 'bench' }], ['w-2', { name: 'sofa' }]])), ['x1: w-2 is sofa, the set says bench 2']);
+});
+
+test('reboundByName: the same things under new ids; a name gone, or on more rows than the set accepts, leaves its query out', () => {
+  const q = (id, ...names) => ({ id, accept: names.map((name, i) => ({ id: `old-${i}`, name })) });
+  const rows = new Map([['n-1', { name: 'bench' }], ['n-2', { name: 'bed' }], ['n-3', { name: 'bed' }]]);
+  const r = reboundByName([q('a', 'bench'), q('b', 'bed', 'bed'), q('c', 'bed'), q('d', 'sofa'), { id: 'e', accept: [] }], rows);
+  assert.deepEqual(r.queries.map((x) => [x.id, x.accept.map((a) => a.id)]), [['a', ['n-1']], ['b', ['n-2', 'n-3']], ['e', []]]);
+  assert.deepEqual(r.left, ['c: 2 rows are named bed, the set accepts 1', 'd: 0 rows are named sofa, the set accepts 1']);
+  assert.deepEqual(mismatched(r.queries, rows), []);
 });

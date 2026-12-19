@@ -2,7 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { libraryKinds, recordOf } from './addition.mjs';
-import { ask, compare, markdown, totals } from './requests.mjs';
+import { ask as asked, compare, markdown, totals } from './requests.mjs';
+import * as sweep from '../every-act.mjs';
+
+const ask = (seat, q) => asked(seat, q, sweep);
 
 const read = (f) => JSON.parse(readFileSync(new URL(f, import.meta.url), 'utf8'));
 const addition = read('./addition.json'), set = read('./requests.json'), kinds = libraryKinds();
