@@ -22,6 +22,15 @@ struct Beside {
     small: bool,
 }
 
+/// How the part leaves what it rests on: unseated from its place on its supports, or taken or lifted from the ground
+/// it lies on.
+#[derive(Clone, Copy, PartialEq)]
+enum How {
+    Unseat,
+    Take,
+    Lift,
+}
+
 /// One sample of the crew's node: its time, its pose on the ground, and where each carrier stood by then.
 type Sample = (i64, (Vec3, Quat), [Vec3; 2]);
 
@@ -166,7 +175,7 @@ fn lowest(
 /// (none: at its own end places, the control), carried a first walk, and put back. Prints what it measured; fails
 /// when the part's box is ever inside a carrier's body, or when the release is refused with the part moved or without
 /// a next step.
-fn released(tag: &str, shade: bool, beside: Option<Beside>) {
+fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How) {
     let small = beside.is_some_and(|b| b.small);
     let bodies_json = small.then(|| {
         format!(
@@ -202,6 +211,11 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>) {
     let into = BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slot))]);
 
     // Seated by its own crew from its ends, as the fixtures that already pass seat it.
+    let (seat_x, home) = match how {
+        How::Unseat => (seat_x, site),
+        _ => (-4_000, y.w.ground),
+    };
+    if how == How::Unseat {
     y.walk(
         &[(0, (-4_000, ends[0])), (5, (-4_000, ends[1]))],
         "to the stock's ends",
@@ -216,6 +230,7 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>) {
     assert_eq!(where_is(&y.w, stock).0, Some(site), "seated in its place");
     y.leave(0, c);
     y.leave(5, c);
+    }
     let lay = {
         let (copy, _) = served_copy(&y.w);
         let t = copy.tree();
@@ -269,7 +284,12 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>) {
             at_rest.2
         );
     }
-    let got = y.act(0, "part:unseat", c, Yard::part(stock), "released");
+    let verb = match how {
+        How::Unseat => "part:unseat",
+        How::Take => "part:take",
+        How::Lift => "carry:lift",
+    };
+    let got = y.act(0, verb, c, Yard::part(stock), "released");
     if got.kind != 1 {
         // Refused: nothing moved, and the words say what to do.
         println!(
@@ -286,7 +306,7 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>) {
             )
             .unwrap()
         };
-        assert_eq!(where_is(&y.w, stock).0, Some(site), "still in its place");
+        assert_eq!(where_is(&y.w, stock).0, Some(home), "still in its place");
         assert_eq!((now.pos, now.rot), (lay.pos, lay.rot), "the part not moved");
         assert!(
             got.detail.contains("next:"),
@@ -357,8 +377,26 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>) {
     let n = samples(&y.w, c, ids).len();
     phases.push(("carry start", phases[0].2, n));
 
-    // The return: put back into its place.
-    let back_in = y.act(0, "part:put", c, into, "put back");
+    // The turn: a quarter turn asked of the carried part, whatever the world answers.
+    let north = BTreeMap::from([(3, Value::Array(vec![int(0), int(0), int(-1_000_000)]))]);
+    let east = BTreeMap::from([(3, Value::Array(vec![int(1_000_000), int(0), int(0)]))]);
+    for (name, toward) in [("north", north), ("east", east)] {
+        let turned = y.act(0, "carry:turn", c, toward, "turned");
+        println!(
+            "#8486 {tag}: the turn toward {name} answered kind {} {} {}",
+            turned.kind, turned.reason, turned.detail
+        );
+        pass(&y.w, Duration::from_secs(3));
+    }
+    let m = samples(&y.w, c, ids).len();
+    phases.push(("turn", n, m));
+    let n = m;
+
+    // The return: put back into its place, or set down where it is carried.
+    let back_in = match how {
+        How::Unseat => y.act(0, "part:put", c, into, "put back"),
+        _ => y.act(0, "carry:set-down", c, BTreeMap::new(), "set down"),
+    };
     pass(&y.w, Duration::from_secs(5));
     let all = samples(&y.w, c, ids);
     phases.push(("return", n, all.len()));
@@ -367,7 +405,7 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>) {
         back_in.kind,
         back_in.reason,
         back_in.detail,
-        where_is(&y.w, stock).0.map(|p| p == site)
+        where_is(&y.w, stock).0.map(|p| p == home)
     );
 
     let mut failures = Vec::new();
@@ -430,6 +468,7 @@ fn i8486_a_seated_beam_released_from_beside_it_stays_clear_of_its_carriers() {
             flip: false,
             small: false,
         }),
+        How::Unseat,
     );
 }
 
@@ -445,6 +484,7 @@ fn i8486_a_seated_beam_released_from_beside_it_the_other_way_round_stays_clear()
             flip: true,
             small: false,
         }),
+        How::Unseat,
     );
 }
 
@@ -461,6 +501,7 @@ fn i8486_a_seated_rail_released_from_beside_it_stays_clear_of_its_carriers() {
             flip: false,
             small: false,
         }),
+        How::Unseat,
     );
 }
 
@@ -476,11 +517,45 @@ fn i8486_a_seated_rail_released_from_its_other_side_by_a_small_body_stays_clear(
             flip: true,
             small: true,
         }),
+        How::Unseat,
     );
 }
 
 /// The control: the rail released by a crew beyond its ends, already clear of where it comes down.
 #[test]
 fn i8486_control_a_seated_rail_released_from_beyond_its_ends_stays_clear() {
-    released("i8486-rail-ends", true, None);
+    released("i8486-rail-ends", true, None, How::Unseat);
+}
+
+/// The beam lying on the ground, lifted (`carry:lift`) by a crew 450 mm to one side of it.
+#[test]
+fn i8486_a_lying_beam_lifted_from_beside_it_stays_clear_of_its_carriers() {
+    released(
+        "i8486-beam-lift",
+        false,
+        Some(Beside {
+            across: 450,
+            along: 850,
+            flip: false,
+            small: false,
+        }),
+        How::Lift,
+    );
+}
+
+/// The control: the same beam on the ground taken (`part:take`) from the same places, which holds it straight above
+/// where it lay.
+#[test]
+fn i8486_control_a_lying_beam_taken_from_beside_it_stays_clear_of_its_carriers() {
+    released(
+        "i8486-beam-take",
+        false,
+        Some(Beside {
+            across: 450,
+            along: 850,
+            flip: false,
+            small: false,
+        }),
+        How::Take,
+    );
 }
