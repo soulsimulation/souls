@@ -170,7 +170,7 @@ impl Rng {
     }
 }
 
-/// The distance from `p` to the outline `ring` on the plan, 0 inside it.
+/// The distance from `p` to the outline `ring` on the plan; inside it, less the distance to its nearest edge.
 fn plan_distance(p: [f64; 2], ring: &[[f64; 2]; 4]) -> f64 {
     let mut signs = [0i32; 2];
     let mut least = f64::INFINITY;
@@ -194,7 +194,7 @@ fn plan_distance(p: [f64; 2], ring: &[[f64; 2]; 4]) -> f64 {
         least = least.min((dx * dx + dz * dz).sqrt());
     }
     if signs[0] == 0 || signs[1] == 0 {
-        0.0
+        -least
     } else {
         least
     }
@@ -260,12 +260,16 @@ fn case(rng: &mut Rng) -> (Vec<Vec3>, Solid, i64) {
 /// What the sampled test finds on one case: whether some sample overlaps the box by more than `HAIR` on the plan
 /// and in height (`deep`); whether some sample comes within `slack` of overlapping (`near`); and whether the rule
 /// for what carries a line holds at the samples, taken strictly (`carried_strict`) and with a sample's slack
-/// (`carried_loose`).
+/// (`carried_loose`): the centre over the outline within the body's reach along the line of the feet a step below
+/// the top or higher, and no sample over the outline with part of the body's span under the solid's underside
+/// (`under_strict` when one plainly is, `under_loose` when one may be).
 struct Sampled {
     deep: bool,
     near: bool,
     carried_strict: bool,
     carried_loose: bool,
+    under_strict: bool,
+    under_loose: bool,
 }
 
 /// µm: more than the exact test's rounding of a point (half a micrometre each way) and of a length.
@@ -296,6 +300,8 @@ fn sampled(line: &[Vec3], s: &Solid, reach: i64, spacing: f64) -> Sampled {
         near: false,
         carried_strict: false,
         carried_loose: false,
+        under_strict: false,
+        under_loose: false,
     };
     // How far along the line (on the plan) each sample is at which the centre is over the outline (strictly,
     // loosely), and each at which the feet are a step below the top or higher (strictly, loosely).
@@ -319,9 +325,11 @@ fn sampled(line: &[Vec3], s: &Solid, reach: i64, spacing: f64) -> Sampled {
             out.deep |= dist < r - HAIR && overlap > HAIR;
             out.near |= dist < r + gap + HAIR && overlap > -rise - HAIR;
             let at = walked + plan * t;
-            if dist == 0.0 {
+            if dist <= 0.0 {
                 over_at[0].push(at);
             }
+            out.under_strict |= dist < -HAIR && feet < y0 - lo - HAIR;
+            out.under_loose |= dist <= gap + HAIR && feet < y0 - lo + rise + HAIR;
             if dist <= gap + HAIR {
                 over_at[1].push(at);
             }
@@ -334,10 +342,13 @@ fn sampled(line: &[Vec3], s: &Solid, reach: i64, spacing: f64) -> Sampled {
         }
         walked += plan;
     }
-    // Strictly: within the reach less a hair and what the exact test rounds each stretch's length up by.
-    out.carried_strict = least_gap(&over_at[0], &high_at[0]) < r - HAIR - 2.0 * line.len() as f64;
-    // Loosely: a sample's travel and a hair further at each end.
-    out.carried_loose = least_gap(&over_at[1], &high_at[1]) < r + 2.0 * spacing + 2.0 * HAIR;
+    // Strictly: within the reach less a hair and what the exact test rounds each stretch's length up by, and
+    // nowhere near under it.
+    out.carried_strict = !out.under_loose
+        && least_gap(&over_at[0], &high_at[0]) < r - HAIR - 2.0 * line.len() as f64;
+    // Loosely: a sample's travel and a hair further at each end, and nowhere plainly under it.
+    out.carried_loose = !out.under_strict
+        && least_gap(&over_at[1], &high_at[1]) < r + 2.0 * spacing + 2.0 * HAIR;
     out
 }
 

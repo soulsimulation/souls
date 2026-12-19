@@ -16,16 +16,19 @@
 //! - **What carries the crossing is no obstacle on it.** A flight's own body is a box as coarse as any other (a whole
 //!   flight is one box from the floor to the ceiling, its treads inside it), and a body on the flight's line is inside
 //!   that box all the way up. No entry says which box that is, so it is told by its geometry alone, whatever it is
-//!   and whoever owns it ([`carries`]): the body walks out over its top. The line passes over the solid's outline,
-//!   and within the body's reach along the line from there the feet stand no lower than a step below the solid's
-//!   top, where a box on a floor stops blocking a body. [`in_the_way`] leaves such a solid out. A table, a partition
-//!   and a soffit are never that: the line leaves them with their tops still standing over the feet, or passes
-//!   under. The limit of telling by geometry: a thing standing on a flight under the line, low enough that the line
-//!   out-climbs it within the body's reach of leaving it (its top no more than a step, and the line's rise over
-//!   that reach, above the feet there: on a 35° flight about 460 mm), is taken for part of what is climbed.
+//!   and whoever owns it ([`carries`]): the body walks out over its top, and is never under it. The line passes
+//!   over the solid's outline, and within the body's reach along the line from there the feet stand no lower than
+//!   a step below the solid's top, where a box on a floor stops blocking a body; and nowhere over its outline is
+//!   any of the body's span below its underside. [`in_the_way`] leaves such a solid out. A table, a partition and
+//!   a soffit are never that: the line leaves them with their tops still standing over the feet, or passes under.
+//!   Nor is a floor with no opening for its flight, or a shelf across a ladder: the line comes out on its top, but
+//!   through it from below. The limit of telling by geometry: a thing standing on a flight under the line, low
+//!   enough that the line out-climbs it within the body's reach of leaving it (its top no more than a step, and
+//!   the line's rise over that reach, above the feet there: on a 35° flight about 460 mm), is taken for part of
+//!   what is climbed.
 //!
-//! Not here: which solids are near a crossing (`Building::check_room` gives the owning building's and what stands in
-//! it; what stands beside it on the open ground or on a neighbour is #8498).
+//! Not here: which solids are near a crossing (`Building::read_sized` gives the owning building's and what stands
+//! in it; what stands beside it on the open ground or on a neighbour is #8498).
 
 use crate::ground::scene::Solid;
 use crate::ground::{BODY_HIGH, BODY_LOW};
@@ -71,12 +74,17 @@ pub fn in_the_way(line: &[Vec3], solids: &[Solid], reach: i64) -> Vec<Met> {
     out
 }
 
-/// Whether `s` carries `line` for a body of `reach` µm: the body walks out over its top. Somewhere the line passes
-/// over the solid's outline, and no further than the body's reach along the line from there (on, or back) the feet
-/// stand no lower than a step ([`BODY_LOW`]) below the solid's top: part of the body is still over the place its
-/// centre left the solid by when the solid's top is a step or less over its feet, where a box on a floor stops
-/// blocking it. Such a solid is what the body climbs (a flight's own body, the floor it lands on); one the line
-/// passes beside, under, or through and away from while its top still stands higher is not.
+/// Whether `s` carries `line` for a body of `reach` µm: the body walks out over its top, and is never under it.
+///
+/// - Somewhere the line passes over the solid's outline, and no further than the body's reach along the line from
+///   there (on, or back) the feet stand no lower than a step ([`BODY_LOW`]) below the solid's top: part of the body
+///   is still over the place its centre left the solid by when the solid's top is a step or less over its feet,
+///   where a box on a floor stops blocking it.
+/// - Nowhere the line passes over the outline do the feet stand more than a step below the solid's underside: there
+///   part of the body's span would be under it, and what is over a body does not carry it.
+///
+/// Such a solid is what the body climbs (a flight's own body, the floor it lands on); one the line passes beside,
+/// under, up through from below, or through and away from while its top still stands higher is not.
 ///
 /// The distance along the line is its length on the plan, each stretch's rounded up to a whole µm and each part's
 /// ends rounded inwards, so rounding only ever refuses. The same both ways.
@@ -94,6 +102,8 @@ pub fn carries(line: &[Vec3], s: &Solid, reach: i64) -> bool {
         return false;
     }
     let least = i128::from(s.y1) - i128::from(BODY_LOW) * 1000;
+    // The feet's height below which part of the body's span is under the solid's underside.
+    let under = i128::from(s.y0) - i128::from(BODY_LOW) * 1000;
     // The part of a stretch over the outline, as fractions of it: from `t0` to `t1`, each (above, below).
     let over = |p: P, q: P| -> Option<[(i128, i128); 2]> {
         let (mut t0, mut t1): ((i128, i128), (i128, i128)) = ((0, 1), (1, 1));
@@ -146,7 +156,14 @@ pub fn carries(line: &[Vec3], s: &Solid, reach: i64) -> bool {
         let l2 = ((q[0] - p[0]).pow(2) + (q[1] - p[1]).pow(2)) as u128;
         let len = l2.isqrt() as i128;
         let len = len + i128::from((len * len) as u128 != l2);
-        overs.extend(over(p, q).and_then(|t| span(walked, len, t)));
+        let part = over(p, q);
+        // Under it anywhere, it carries nothing: the feet rise evenly, so they are lowest at an end of the part.
+        let (ay, by) = (i128::from(a.y), i128::from(b.y));
+        let below = |&(n, d): &(i128, i128)| ay * d + (by - ay) * n < under * d;
+        if part.is_some_and(|ends| ends.iter().any(below)) {
+            return false;
+        }
+        overs.extend(part.and_then(|t| span(walked, len, t)));
         highs.extend(high(i128::from(a.y), i128::from(b.y)).and_then(|t| span(walked, len, t)));
         walked += len;
     }
@@ -442,6 +459,38 @@ mod tests {
                 in_the_way(&line, std::slice::from_ref(&low), REACH).len(),
                 1
             );
+        }
+    }
+
+    #[test]
+    fn what_the_body_passes_under_never_carries_it() {
+        // A floor with no opening for its flight: a slab from 150 mm under the upper floor to its top, over the
+        // flight from 100 mm along and over the landing. The line comes out on its top, but first passes under it
+        // with the head through it: in the way. The same slab cut back to where the feet are a step under its
+        // underside (they stand at 30 mm or higher from 150 mm along) is stepped up into and carries the line.
+        let slab = |from| solid([from, 4000], [-1500, 1500], [250, 400]);
+        for line in [ascent(), back(&ascent())] {
+            assert!(!carries(&line, &slab(100), REACH));
+            assert_eq!(in_the_way(&line, &[slab(100)], REACH).len(), 1);
+            assert!(carries(&line, &slab(150), REACH));
+            assert!(in_the_way(&line, &[slab(150)], REACH).is_empty());
+        }
+        // A line straight up through a shelf, onto a deck beside it: the shelf is passed under, the deck is not.
+        let up = [
+            Vec3::new(0, 0, 0),
+            Vec3::new(0, 3000 * MM, 0),
+            Vec3::new(600 * MM, 3000 * MM, 0),
+        ];
+        let shelf = solid([-300, 300], [-300, 300], [1000, 1200]);
+        let deck = solid([200, 2000], [-1000, 1000], [2800, 3000]);
+        for line in [up.to_vec(), back(&up)] {
+            assert!(!carries(&line, &shelf, REACH));
+            assert!(carries(&line, &deck, REACH));
+            let way: Vec<usize> = in_the_way(&line, &[shelf.clone(), deck.clone()], REACH)
+                .iter()
+                .map(|m| m.solid)
+                .collect();
+            assert_eq!(way, vec![0]);
         }
     }
 
