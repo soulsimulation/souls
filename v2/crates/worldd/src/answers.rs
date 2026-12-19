@@ -7093,6 +7093,8 @@ impl Clock {
             .tick(self.replica.tree(), self.bodies.as_mut(), tick, now);
         if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
             e.controller_tick = Some(b.runner.tick);
+            // #8305: how far the clock has got, for the waits this tick starts on work done off the clock thread.
+            e.newest_due = self.newest_due;
             e.tick(
                 self.replica.tree(),
                 &mut b.runner.controller,
@@ -9464,6 +9466,16 @@ impl Clock {
         remember_orders(&mut self.order_records, &self.effects);
         // #8354: the parts this tick's effects turned, which the page draws turning for a while after.
         self.forms.turned(self.replica.tree(), &self.effects, now);
+        // #8305: a wait the engine counted from past this tick's start read the clock as an act's open time does
+        // (`opened`): the same `Late` input, once a tick, in a live run and its replay alike.
+        if let Some(due) = self.engine.as_mut().and_then(|e| e.counted_late.take())
+            && !self.late_said
+        {
+            self.late_said = true;
+            self.inputs.push(Input::Late {
+                due: u64::try_from(due).unwrap_or(0),
+            });
+        }
         // 5. The tick's input record, then its part: effects, answers, the bodies that moved, the tick, the state.
         for i in &self.inputs {
             if let Input::Intent { id, soul, .. } = i {
