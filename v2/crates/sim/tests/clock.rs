@@ -154,29 +154,33 @@ fn a3_after_an_overrun_ticks_run_back_to_back_until_caught_up() {
     assert_eq!(t.world(), clock.at - R0);
 }
 
-/// #8614: the newest tick due is read without running a tick or carrying world time forward: the next tick's start
-/// on time, the start of the tick the clock has reached when the loop is behind, and never before the world time
-/// already reached.
+/// #8614, #8777: a tick is told the newest tick due by the reading that found it due: its own start on time, the start
+/// of the tick the clock has reached when the loop is behind, and never before the world time already reached. The
+/// clock is read once for both: whenever it moves on, no tick runs late and is told it is on time.
 #[test]
-fn i8614_the_newest_tick_due_is_read_without_carrying_the_loop_forward() {
+fn i8777_a_tick_is_told_the_newest_tick_due_by_the_reading_that_found_it_due() {
     let (line, m) = timeline();
-    // Readings: on time; 325 ms on (six ticks and a half behind); then the clock read 100 ms back.
-    let mut clock = Fake::new(R0, vec![0, 325_000, -100_000]);
+    // Each tick's reading and the one after it: on time; 325 ms on (six ticks and a half) as tick 0 ends; 100 ms back.
+    let mut clock = Fake::new(R0, vec![0, 325_000, 0, 0, -100_000]);
     let mut t = Ticker::new(line, m, None, R0).unwrap();
-    assert_eq!(t.newest_due(&mut clock).unwrap(), 0, "on time: tick 0's");
-    assert_eq!(t.newest_due(&mut clock).unwrap(), 6 * TICK, "behind");
-    assert_eq!((t.next_tick(), t.world()), (0, 0), "nothing ran or moved");
-    // Tick 0 runs at its own start, and its readings carry world time to 325 ms.
     let beat = Heartbeat::new(R0);
-    clock.at = R0 + 325_000;
-    clock.next = 3;
     let mut ran = Vec::new();
-    t.run_one_due(&mut clock, &beat, &mut |n, start| ran.push((n, start)))
+    for _ in 0..3 {
+        t.run_one_due(&mut clock, &beat, &mut |n, start, newest| {
+            ran.push((n, start, newest))
+        })
         .unwrap();
-    assert_eq!(ran, [(0, 0)]);
-    // A reading behind the world time reached does not take the newest tick due back.
-    clock.next = 2;
-    assert_eq!(t.newest_due(&mut clock).unwrap(), 6 * TICK, "never back");
+    }
+    assert_eq!(
+        ran,
+        [
+            (0, 0, 0),
+            (1, TICK, 6 * TICK),
+            // A reading behind the world time reached does not take the newest tick due back.
+            (2, 2 * TICK, 6 * TICK),
+        ]
+    );
+    assert_eq!(clock.next, 5, "one reading finds a tick due and the newest");
 }
 
 /// A restart: world time is the later of the mapping's for the real time read at start and the last tick logged, so
@@ -202,7 +206,7 @@ fn one_due_tick_keeps_every_tick_start_and_accounting_while_still_behind() {
     let mut ran = Vec::new();
     for next in 1..=3 {
         assert!(
-            t.run_one_due(&mut clock, &beat, &mut |n, start| ran.push((n, start)))
+            t.run_one_due(&mut clock, &beat, &mut |n, start, _| ran.push((n, start)))
                 .unwrap()
         );
         assert_eq!(t.next_tick(), next);
@@ -240,13 +244,13 @@ fn one_due_tick_with_nothing_due_clamps_a_backwards_reading() {
     let beat = Heartbeat::new(R0);
     let mut ran = Vec::new();
     assert!(
-        t.run_one_due(&mut clock, &beat, &mut |n, start| ran.push((n, start)))
+        t.run_one_due(&mut clock, &beat, &mut |n, start, _| ran.push((n, start)))
             .unwrap()
     );
     let stats = t.stats;
     let heartbeat = beat.read();
     assert!(
-        !t.run_one_due(&mut clock, &beat, &mut |n, start| ran.push((n, start)))
+        !t.run_one_due(&mut clock, &beat, &mut |n, start, _| ran.push((n, start)))
             .unwrap()
     );
     assert_eq!(clock.next, 3, "no post-tick reading when no tick ran");
@@ -255,4 +259,17 @@ fn one_due_tick_with_nothing_due_clamps_a_backwards_reading() {
     assert_eq!(t.world(), 0);
     assert_eq!(t.stats, stats);
     assert_eq!(beat.read(), heartbeat);
+}
+
+/// #8792: a world that is still loading has not begun, whatever the time; the first tick is waited for from the loop's
+/// beginning, not from the loading's. A loop with nothing to load has begun at once.
+#[test]
+fn i8792_a_loading_world_has_not_begun_and_its_first_tick_is_waited_for_from_its_loop() {
+    assert!(Heartbeat::new(R0).begun());
+    let beat = Heartbeat::loading(R0);
+    assert!(!beat.begun());
+    assert_eq!(beat.read(), (-1, R0));
+    beat.begin(R0 + 1_300_000);
+    assert!(beat.begun());
+    assert_eq!(beat.read(), (-1, R0 + 1_300_000));
 }

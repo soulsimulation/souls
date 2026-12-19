@@ -10,6 +10,7 @@ import { apiPath } from '../world-path.ts';
 import type { Souls } from '../useSouls.ts';
 import { watchCameraStream } from '../camera/stream-tap.ts'; // C08: the new camera reads the same stream (?camera=new)
 import type { V2Bridge } from './bridge.ts';
+import { handOver } from './hand-over.ts';
 import { StreamLife, streamNotice } from './stream-health.ts';
 import { EdgeLog, setKindFields, WorldState, type LayerLike } from './world-state.ts';
 import { CreatorKinds, setHeldKinds } from './creator-kinds.ts';
@@ -101,7 +102,8 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       // `hour=HH:MM`, as on the v2 page: the light of the picture only, the world's clock unchanged
       const hour = /^([01]\d|2[0-3]):[0-5]\d$/.exec(new URLSearchParams(location.search).get('hour') ?? '')?.[0];
       const frame = { rulesVersion: scene?.renderSceneRef?.rulesVersion ?? 'souls-v2/1', ...(scene?.renderSceneRef ? { renderSceneRef: scene.renderSceneRef } : {}) };
-      bridge = new V2Bridge(frame, hour);
+      const made = bridge = new V2Bridge(frame, hour);
+      made.onTakes = () => handOver(made, st, setNativeBodyEntities); // #8088: before start, a reader started early has parts in hand
       // K4: a thing on a course (a balloon) and its riders move where its course has them: the reader's worker posts the
       // places with each part (course-samples.ts), so the page never loads the replica itself
       bridge.thingKey = (origin, at) => {
@@ -152,17 +154,14 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
     const t = setInterval(() => {
       if (bridge) {
         const v = bridge.view;
-        setNativeBodyEntities(bridge.nativeBodies);
-        st.takes = v.takes;
+        handOver(bridge, st, setNativeBodyEntities);
         if (v.takes.chunks.length) arrivalMark('stream-first-take');   // the speed probes: when the page has its first live chunk
         // what the Souls said aloud, and (R3) private turns with their words withheld: one list while neither changes
         if (v.speech !== seenSpeech || v.conversations !== seenTurns) { seenSpeech = v.speech; seenTurns = v.conversations; said = v.conversations.length ? [...v.speech, ...v.conversations] : v.speech; }
         st.ticker = v.ticker; // R3: what the Souls did (take-talk.ts)
-        conn.replica.tick = v.takes.serverTick;
         // the replica's entities as the old socket keeps them: who is in the world now (search and follow read them)
         const newest = v.takes.chunks.at(-1)?.take as { finalState?: { entities?: Record<string, unknown> } } | undefined;
         if (newest?.finalState?.entities && newest.finalState.entities !== lastEntities) conn.replica.entities = (lastEntities = newest.finalState.entities) as typeof conn.replica.entities;
-        conn.anchor = { tick: v.takes.serverTick, at: Date.now() - (performance.now() - v.takes.receivedAt) };
         if (v.souls !== lastSouls) {
           lastSouls = v.souls;
           // B3-3: the card's name, description and what it is doing now, from the stream; its body is awake unless the world

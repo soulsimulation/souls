@@ -893,7 +893,7 @@ pub struct Forms {
     /// Runs that began to wait on a way out (#7472) since the caller last took them, each with its reason: the caller
     /// writes it to the act's receipt and gives the act its new deadline, a tick after the wait's end ([`WAY_OUT_WAIT`]).
     pub waits: Vec<(RunId, Refusal)>,
-    /// The slots each kind declares, by the kind's full name: a slot argument on another thing names one of these
+    /// The slots each kind declares, by the full name its entry loads under: a slot argument on another thing names one of these
     /// (E14, [`other_slots`]).
     slots_of: BTreeMap<String, BTreeSet<u64>>,
     /// The world's stocked containers (#4837): a `create` of a stock's kind at one gives the made thing its carried
@@ -979,15 +979,18 @@ fn other_slots<G: Geometry, R: Reach>(
             .places
             .as_ref()
             .is_some_and(|p| p.slots.place_in(on, n).is_some());
-        let kind = w
+        // #8745: by the kind it is, else the entry its map row borrows, each found as its amounts are: a world pins a kind
+        // by another hash than its entry loads under, so the full name alone found none and refused every named place.
+        let declares = |k: &str| amounts::of_kind(slots_of, k).is_some_and(|s| s.contains(&n));
+        let declared = w
             .tree
             .handle(on)
             .and_then(|h| w.tree.node(h))
-            .map(|t| t.kind().as_str().to_owned());
-        let declared = kind
-            .as_deref()
-            .and_then(|k| slots_of.get(k))
-            .is_some_and(|s| s.contains(&n));
+            .is_some_and(|t| {
+                declares(t.kind().as_str())
+                    || matches!(t.fields().get(&amounts::F_ENTRY),
+                        Some(Value::Text(entry)) if declares(entry.as_str()))
+            });
         if !held && !declared {
             return refuse("slot-unknown", format!("{key}: slot {n} of {}", show(on)));
         }

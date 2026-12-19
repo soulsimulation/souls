@@ -985,15 +985,30 @@ impl Load {
             (last, 0)
         };
         let [b_at, f_at] = self.places();
+        // #8446: a crew of two at a lying load's two opposed side holds is measured to those contacts, where its
+        // hands will be said to be, and told to stand beside them.
+        let side = match axis {
+            Some(_) if crew == 2 => self.side_holds(names)?,
+            _ => None,
+        };
         for (who, at, along, k, place) in [
             ("front", front, self.hold_along(self.grips[1]), fk, f_at),
             ("back", back, self.hold_along(self.grips[0]), bk, b_at),
         ] {
-            let u = scale(a, along, len(a));
-            let grip = [middle[0] + u[0], middle[1] + u[1]];
+            let grip = match side {
+                Some(pair) => Load::stand_at(middle, a, pair[k]),
+                None => {
+                    let u = scale(a, along, len(a));
+                    [middle[0] + u[0], middle[1] + u[1]]
+                }
+            };
             let off = len([at[0] - grip[0], at[1] - grip[1]]);
             if off > GRIP_REACH {
-                let p = Load::stand_at(middle, a, [place, 0]);
+                let station = match side {
+                    Some(pair) => self.beside(pair[k])?,
+                    None => [place, 0],
+                };
+                let p = Load::stand_at(middle, a, station);
                 return refuse(
                     "carry-grip-out-of-reach",
                     format!(
@@ -1032,6 +1047,53 @@ impl Load {
     /// Whether two explicit grip pairs approach the load from opposite sides.
     pub fn has_side_pair(&self, names: &[grips::Grip]) -> R<bool> {
         self.lateral_pair(names).map(|v| v.is_some())
+    }
+
+    /// The two opposed side holds a crew of two lifts it by where it lies (#8446): each hold's contact, the middle of
+    /// its two authored hands, `[along, across]` from the load's middle in the level load frame as it is held (µm), in
+    /// its kind's own order (`names`, [`grips::grips_of`]). None unless its kind states exactly two holds, both with
+    /// authored hands, on opposite sides of its long axis, and the load's middle lies inside its four hand points on
+    /// the plan by [`SIDE_SUPPORT`]: two holds at one end, or in a line that passes beside its middle, do not bear it
+    /// level, and such a load is lifted by its ends or not at all.
+    pub fn side_holds(&self, names: &[grips::Grip]) -> R<Option<[Xz; 2]>> {
+        let Some(pair) = self.lateral_pair(names)? else {
+            return Ok(None);
+        };
+        let mut hands: Vec<Xz> = Vec::with_capacity(4);
+        for g in names {
+            for o in g.hand_offsets.into_iter().flatten() {
+                let at =
+                    g.at.plus(o)
+                        .and_then(|p| p.minus(self.middle))
+                        .map_err(pose_refusal)?;
+                let p = self.turn.rotate(at).map_err(pose_refusal)?;
+                hands.push([p.x, p.z]);
+            }
+        }
+        Ok(inside_by(&hands, SIDE_SUPPORT).then_some(pair))
+    }
+
+    /// Where a carrier stands for the side hold whose contact is `hold` (`[along, across]` from the load's middle,
+    /// [`Load::side_holds`]): beside it, [`SIDE_REACH`] off the load's side the hold is on.
+    pub fn beside(&self, hold: Xz) -> R<Xz> {
+        Ok([
+            hold[0],
+            hold[1].signum() * (self.held_half()?.z + SIDE_REACH),
+        ])
+    }
+
+    /// Where its two carriers stand for its side holds ([`Load::side_holds`], none when it has none), the back's then
+    /// the front's, on the plan (µm): the load's middle at `middle`, its long axis along `axis` from the back toward
+    /// the front. What a refusal of a side lift says next (#8446).
+    pub fn side_stations(&self, names: &[grips::Grip], middle: Xz, axis: Xz) -> R<Option<[Xz; 2]>> {
+        let Some(pair) = self.side_holds(names)? else {
+            return Ok(None);
+        };
+        let (fk, bk) = if self.turned_round() { (0, 1) } else { (1, 0) };
+        Ok(Some([
+            Load::stand_at(middle, axis, self.beside(pair[bk])?),
+            Load::stand_at(middle, axis, self.beside(pair[fk])?),
+        ]))
     }
 
     /// The way for its front from `front` to `to`, its back at `back` (the open ground's plan, µm), past `fixed`:
@@ -1173,6 +1235,53 @@ pub fn outline(front: Xz, back: Xz, load: &Load) -> Quad {
     ]
 }
 
+/// How far inside its four hand points a load's middle must lie on the plan for two opposed side holds to bear it
+/// level ([`Load::side_holds`], #8446), µm.
+pub const SIDE_SUPPORT: i64 = 50_000;
+
+/// Whether the origin lies inside the convex outline round `points` on the plan, at least `margin` from each of its
+/// edges (µm). Fewer than three points apart, or all in one line, enclose nothing.
+fn inside_by(points: &[Xz], margin: i64) -> bool {
+    let cross = |o: Xz, a: Xz, b: Xz| {
+        i128::from(a[0] - o[0]) * i128::from(b[1] - o[1])
+            - i128::from(a[1] - o[1]) * i128::from(b[0] - o[0])
+    };
+    let mut sorted = points.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    if sorted.len() < 3 {
+        return false;
+    }
+    // The outline round them, counter-clockwise (a monotone chain).
+    let mut hull: Vec<Xz> = Vec::with_capacity(2 * sorted.len());
+    for pass in 0..2 {
+        let start = hull.len();
+        let row: Vec<Xz> = match pass {
+            0 => sorted.clone(),
+            _ => sorted.iter().rev().copied().collect(),
+        };
+        for p in row {
+            while hull.len() >= start + 2
+                && cross(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0
+            {
+                hull.pop();
+            }
+            hull.push(p);
+        }
+        hull.pop();
+    }
+    if hull.len() < 3 {
+        return false;
+    }
+    (0..hull.len()).all(|i| {
+        let (p, r) = (hull[i], hull[(i + 1) % hull.len()]);
+        // The origin's distance inside this edge, times the edge's length.
+        let inside = cross(p, r, [0, 0]);
+        let edge = len([r[0] - p[0], r[1] - p[1]]);
+        inside >= i128::from(margin) * i128::from(edge)
+    })
+}
+
 /// Whether two convex outlines overlap (separating axes on every edge of both); touching is not overlapping.
 pub fn overlap(a: &Quad, b: &Quad) -> bool {
     for q in [a, b] {
@@ -1227,19 +1336,32 @@ fn floor_band(y0: i64, y1: i64, levels: impl Iterator<Item = i64> + Clone) -> Op
     Some([y0 - floor, y1 - floor])
 }
 
-/// The fixed geometry a carried board must not overlap, on the open ground's plan (µm): boxes above the open
-/// ground and on the lowest floor of each building on it, indexed by 4 m cells.
+/// The fixed geometry a carried board must not overlap, on its ground's plan (µm), indexed by 4 m cells: on the open
+/// ground, the boxes above it and on the lowest floor of each building on it; on a floor, the boxes of its building
+/// that rise above it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fixed {
     pub quads: Vec<Quad>,
     /// Each outline's height span above the floor or ground under it, µm (0.135 C7: a load carried over a low box
     /// passes it).
     pub heights: Vec<[i64; 2]>,
+    /// On a floor: the height in its frame (its building's, the same on every storey) its boxes are measured from, its
+    /// own surface's; a reader standing at another height takes them from there ([`Fixed::seen_from`], #8766). None on
+    /// the open ground, where each box is measured from the ground under it.
+    level: Option<i64>,
+    /// On a floor: its building's boxes that do not rise above [`Fixed::level`] (a storey below, a footing), each with
+    /// its span from that level. No reader at that level meets them; one standing lower may.
+    under: Vec<(Quad, [i64; 2])>,
     cells: BTreeMap<(i64, i64), Vec<u32>>,
 }
 
 impl Fixed {
-    /// The fixed geometry of the open ground `ground` and the lowest floor of each building standing on it.
+    /// The fixed geometry of `ground`, the one reading every check of a carry takes (#8766: its steps and turns, its
+    /// set-down, the place beside, a lay-down). The open ground's: the boxes above it, each measured from the ground
+    /// under it, and those on the lowest floor of each building standing on it. A floor's: its building's boxes, each
+    /// measured from the floor's own surface, never from the building's origin, so on any storey a box is as high as
+    /// it stands over that storey, and one that stands on another is not on this one. Readers whose carriers stand at
+    /// another height of that building (a stair, the next storey) take it from there ([`Fixed::seen_from`]).
     pub fn of(tree: &Tree, ground: Id) -> Result<Fixed, String> {
         let gh = tree.handle(ground).ok_or("no such ground")?;
         // A node that is neither an open ground nor a floor has no ground of its own, so nothing on it is cut out of
@@ -1248,8 +1370,17 @@ impl Fixed {
         if kind != GROUND && kind != FLOOR {
             return Ok(Fixed::new(Vec::new()));
         }
-        // On the open ground a box is read against the ground's height under it (its terrain's, raised or sloped).
         let scene = Scene::of(tree, ground)?;
+        if kind == FLOOR {
+            // A floor's own surfaces come first in its scene (the treads up to a low one after them).
+            let level = scene.surfaces.first().map_or(0, |s| s.y);
+            let boxes = scene
+                .solids
+                .iter()
+                .map(|s| (s.ring, [s.y0 - level, s.y1 - level]));
+            return Ok(Fixed::on_floor(boxes, level));
+        }
+        // On the open ground a box is read against the ground's height under it (its terrain's, raised or sloped).
         let t = scene.terrain.as_ref();
         let mut quads: Vec<Quad> = Vec::new();
         let mut heights = Vec::new();
@@ -1311,21 +1442,54 @@ impl Fixed {
         Ok(Fixed::with_heights(quads, heights))
     }
 
-    /// The fixed geometry a load set down on `node` at the height `y` of its frame may rest on: [`Fixed::of`], but a
-    /// floor's boxes each by its heights above `y`. A floor's frame is its building's on every storey, so there a box
-    /// is as high as it stands over the floor its carriers stand on, and one wholly below that floor is none (#8741).
-    fn above(tree: &Tree, node: Id, y: i64) -> Result<Fixed, String> {
-        let h = tree.handle(node).ok_or("no such ground")?;
-        if plain(tree.node(h).ok_or("no such ground")?.kind().as_str()) != FLOOR {
-            return Fixed::of(tree, node);
+    /// The boxes of a floor whose own surface is `level` up in its frame, each with its span from there: those that
+    /// rise above it are its outlines, the rest are kept for a reader standing lower ([`Fixed::seen_from`]).
+    fn on_floor(boxes: impl Iterator<Item = (Quad, [i64; 2])>, level: i64) -> Fixed {
+        let (over, under): (Vec<_>, Vec<_>) = boxes.partition(|(_, h)| h[1] > 0);
+        let (quads, heights) = over.into_iter().unzip();
+        Fixed {
+            level: Some(level),
+            under,
+            ..Fixed::with_heights(quads, heights)
         }
-        let (quads, heights) = Scene::of(tree, node)?
-            .solids
-            .iter()
-            .filter(|s| s.y1 > y)
-            .map(|s| (s.ring, [s.y0 - y, s.y1 - y]))
-            .unzip();
-        Ok(Fixed::with_heights(quads, heights))
+    }
+
+    /// The height its boxes are measured from, when it is a floor's: the floor's own surface in its building's frame.
+    pub fn level(&self) -> Option<i64> {
+        self.level
+    }
+
+    /// This geometry as carriers whose floor is `floor` up in its ground's frame meet it (their feet's height, µm): a
+    /// floor's boxes each as high as it stands over their feet, and one that does not rise above them is none; so a
+    /// crew that has walked up a stair of its building, or onto its next storey, reads the boxes there and not those
+    /// it left below (#8766). Itself at its own level, and on the open ground, whose boxes follow the ground under
+    /// them.
+    pub fn seen_from(&self, floor: i64) -> std::borrow::Cow<'_, Fixed> {
+        use std::borrow::Cow;
+        match self.level {
+            Some(level) if level != floor => {
+                let d = level - floor;
+                let all = (self.quads.iter().copied().zip(self.heights.iter().copied()))
+                    .chain(self.under.iter().copied())
+                    .map(|(q, [lo, hi])| (q, [lo.saturating_add(d), hi.saturating_add(d)]));
+                Cow::Owned(Fixed::on_floor(all, floor))
+            }
+            _ => Cow::Borrowed(self),
+        }
+    }
+
+    /// This geometry with more outlines on its ground, each with its height span measured as its own are (from the
+    /// floor's own surface on a floor, [`Fixed::level`]): they are read from another height with them.
+    pub fn with(&self, quads: &[Quad], heights: &[[i64; 2]]) -> Fixed {
+        let mut q = self.quads.clone();
+        let mut h = self.heights.clone();
+        q.extend_from_slice(quads);
+        h.extend_from_slice(heights);
+        Fixed {
+            level: self.level,
+            under: self.under.clone(),
+            ..Fixed::with_heights(q, h)
+        }
     }
 
     /// Outlines of any height.
@@ -1348,6 +1512,8 @@ impl Fixed {
         Fixed {
             quads,
             heights,
+            level: None,
+            under: Vec::new(),
             cells,
         }
     }
@@ -1601,6 +1767,43 @@ pub fn outline_at(load: &Load, (p, q): (Vec3, Quat), floor: i64) -> R<(Quad, [i6
         outline([p.x + u.x, p.z + u.z], [p.x - u.x, p.z - u.z], &plan),
         [middle - e.y, middle + e.y],
     ))
+}
+
+/// Whether `load` may rise from where it lies, its carry's node at `from`, straight up to `to` (its place on the
+/// plan and its turn kept, [`Carry::straight_up`]; both on its ground, µm) past `fixed`, read as its carriers at
+/// `floor` meet it (their feet's height, [`Fixed::seen_from`]): its own outline, every height it passes from its
+/// lowest side at rest to its top as it is held, against every box, low ones too. A box it already meets where it
+/// lies (its own resting box, one it lies against) it may leave, as a carry's first step may ([`Carry::began_in`]);
+/// one it only touches (what it rests on) it does not meet. Else `carry-load-blocked`, naming the box (#8446: the
+/// whole rise is judged before the load changes hands).
+pub fn rise_way(
+    fixed: &Fixed,
+    load: &Load,
+    from: (Vec3, Quat),
+    to: (Vec3, Quat),
+    floor: i64,
+) -> R<()> {
+    let (q, rest) = outline_at(load, from, floor)?;
+    let (_, top) = outline_at(load, to, floor)?;
+    let mut began: Vec<Quad> = Vec::new();
+    while let Some(f) = fixed.hit_but(&q, rest, &began) {
+        began.push(*f);
+    }
+    let band = [rest[0].min(top[0]), rest[1].max(top[1])];
+    match fixed.hit_but(&q, band, &began) {
+        Some(f) => refuse(
+            "carry-load-blocked",
+            format!(
+                "lifted straight up from {} mm to {} mm above its carriers' floor, the load meets the box at ({}, {}) \
+                 mm; next: clear what is over it, or take it by its ends",
+                band[0] / 1000,
+                band[1] / 1000,
+                f[0][0] / 1000,
+                f[0][1] / 1000
+            ),
+        ),
+        None => Ok(()),
+    }
 }
 
 /// Whether `load` may go from its node at `from` to its node at `to` (position in a straight line, turn blended, as
@@ -2414,11 +2617,46 @@ impl Carry {
         lay: (Vec3, Quat),
         transfer: Id,
     ) -> R<(Micros, Micros)> {
+        self.lift_as(tree, at, front, back, lay, transfer, false)
+    }
+
+    /// Whether its node is held turned off its carriers' line ([`Carry::held`]): a load lifted by its side holds
+    /// ([`Carry::lift_as`]), which lies across the line between its carriers. A take's node, held off its carriers'
+    /// middle, is turned as their line is.
+    pub fn held_across(&self) -> bool {
+        self.held.is_some_and(|(_, t)| {
+            t.rotate(Vec3::new(1 << 20, 0, 0))
+                .is_ok_and(|v| 8 * v.z.abs() > v.x.abs())
+        })
+    }
+
+    /// [`Carry::lift`] with the choice of where the node goes stated (#8446): `kept` false brings it to its carriers'
+    /// middle, turned to their line, as [`Carry::lift`] does. `kept` true is for a load whose carriers stand beside
+    /// it, across it from each other (two opposed side holds, [`Load::side_holds`]): the node keeps the load's own
+    /// place on the plan and its own turn, goes straight up to carrying height ([`Carry::straight_up`]) and is held
+    /// there off its carriers from then on ([`Carry::held`], as a take's is), so every step, the set-down and a
+    /// break-off read the load's own outline at the node's turn. The caller decides which, in one place.
+    #[allow(clippy::too_many_arguments)]
+    pub fn lift_as(
+        &mut self,
+        tree: &mut Tree,
+        at: Micros,
+        front: Vec3,
+        back: Vec3,
+        lay: (Vec3, Quat),
+        transfer: Id,
+        kept: bool,
+    ) -> R<(Micros, Micros)> {
         // #6152: a lift still takes its load into its carriers' middle (a take goes straight up, `Carry::take_up`): a
         // loose load held off a crew's middle left a passer-by's walk round it stuck in `carry_served`'s passer test.
-        let (c, q) = Carry::pose_at(front, back, self.load.carried)?;
+        let hands = Carry::pose_at(front, back, self.load.carried)?;
         let (position, orientation) = self.load.held()?;
         let from = self.load.lying(lay)?;
+        // #8446: by its side holds it goes straight up from where it lies, held there off its carriers.
+        let (c, q) = match kept {
+            true => Carry::straight_up(from, hands),
+            false => hands,
+        };
         let leave = TransferRec::Leave {
             transfer,
             node: self.board,
@@ -2465,6 +2703,10 @@ impl Carry {
             ),
         ]);
         self.write(tree, at, entries)?;
+        // Held only once the lift is written, so a refused one leaves no offset behind.
+        if kept {
+            self.hold_at(hands, (c, q))?;
+        }
         self.track.push((at, c, q));
         self.span = len([front.x - back.x, front.z - back.z]);
         let t1 = at + hoist_time(c.y - from.0.y);
@@ -2677,6 +2919,10 @@ impl Carry {
         if self.lowering() {
             return refuse("carry-setting-down", "the load is on its way down");
         }
+        // #8766: its ground's boxes as they stand over its carriers' feet now (between them, when they stand on two
+        // floors), whichever floor of its building they have walked to.
+        let fixed = fixed.seen_from((front.y + back.y) / 2);
+        let fixed = &*fixed;
         // #6152: the node held off its carriers as it was at the take, never re-centred on them.
         let (c, q) = self.node_at(front, back)?;
         let to = self.ends_at((c, q))?;
@@ -2893,6 +3139,9 @@ impl Carry {
         ) else {
             return Ok(Vec::new());
         };
+        // #8766: its ground's boxes as they stand over its carriers' floor, as its landing reads them.
+        let fixed = fixed.seen_from(under.y);
+        let fixed = &*fixed;
         // The heights it spans resting `d` aside, as [`Carry::lower_from`] sets it there: from its carriers' floor, or
         // the top of a low box of `fixed` under it ([`rest_top`]), up its upright side. As [`Carry::rests_on`] on its
         // ground: `fixed` is that ground's, and a held load is carried, never among its boxes, so none are its own.
@@ -2987,7 +3236,7 @@ impl Carry {
     /// the step refused at this very place found ([`Carry::stopped`]); refused elsewhere or never, nothing is known but
     /// the floor its carriers stand on.
     pub fn rests_on(&self, tree: &Tree, node: Id, c: Vec3, q: Quat) -> R<i64> {
-        let Ok(fixed) = Fixed::above(tree, node, c.y) else {
+        let Ok(fixed) = Fixed::of(tree, node) else {
             let here = self
                 .stopped
                 .filter(|(at, _)| node == self.ground && *at == (c, q));
@@ -3000,7 +3249,7 @@ impl Carry {
                 .unwrap_or_default(),
             _ => Vec::new(),
         };
-        self.up_on(&fixed, &own, c, q)
+        self.up_on(&fixed.seen_from(c.y), &own, c, q)
     }
 
     /// How far above the floor at `c` its load comes to rest turned `q` among `fixed`'s boxes but `own`

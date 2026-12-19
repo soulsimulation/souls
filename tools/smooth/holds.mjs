@@ -2,15 +2,16 @@
 // live clock, without drawing, and counts the freezes a viewer would get. In model time: a loaded machine gives the same
 // numbers.
 //
-//   node --import=./tools/test-harness/web-loader.mjs tools/smooth/holds.mjs --trace <name | file | all> [--at-once] [--json]
+//   node --import=./tools/test-harness/web-loader.mjs tools/smooth/holds.mjs --trace <name | file | all> [--timer-only] [--json]
 //
 // `<name>` is a made-up trace (traces.mjs: on-time, lab, edge, jitter, poor, stall), `<file>` a recorded one (#8085).
-// `--at-once` hands each new chunk to the frame loop as it is made, not on the page's 200 ms timer (#8088).
+// `--timer-only` hands a new chunk to the frame loop only on the page's 200 ms timer, as the page did before #8088.
 //
 // The page's own code: V2Bridge (parts in, chunks out), validChunks and chunkAt (the chunk a frame draws), stepLive and
-// LiveClock (the tick it draws), sampleTake (where the walker then is). Not run, and why:
-//  - the hand-off's timer (use-v2-souls.ts): a React hook built by Vite (import.meta.glob). What it does for the clock,
-//    copying the bridge's `takes` every 200 ms, is done here on the same period;
+// LiveClock (the tick it draws), sampleTake (where the walker then is), handOver (a new chunk to the frame loop, called
+// by the bridge as it makes one). Not run, and why:
+//  - the hook that sets the bridge's callback and has the 200 ms timer (use-v2-souls.ts): a React hook built by Vite
+//    (import.meta.glob). Both are set here as it sets them, the timer on the same period;
 //  - the frame loop (LiveWorld.tsx): it needs a browser and WebGL. Frames here come every 1/60 s, none long or lost;
 //  - the stream's reader (source/worker.ts): a trace says when its parts were in. The network is not modelled.
 // Where the timer and the frames fall against the parts is chance (when the page was opened), and the timer's place
@@ -22,11 +23,12 @@ import { LiveClock } from '../../apps/web/src/live-clock.ts';
 import { stepLive } from '../../apps/web/src/live-target.ts';
 import { chunkAt, recordingTick, validChunks } from '../../apps/web/src/WorldGeometry.ts';
 import { V2Bridge } from '../../apps/web/src/v2-engine/bridge.ts';
+import { handOver } from '../../apps/web/src/v2-engine/hand-over.ts';
 import { DT, TICK_US } from '../../apps/web/src/v2-engine/takes.ts';
 import { sampleTake } from '../../mars/viewer/engine/take/replay.ts';
 import { askedDirectly, PERIOD, recorded, TRACES } from './traces.mjs';
 
-/** The page's hand-off: use-v2-souls.ts's setInterval, ms. */
+/** The page's timer: use-v2-souls.ts's setInterval, ms. */
 export const HANDOFF = 200;
 export const FRAME = 1000 / 60;
 /** The least freeze counted (#8086): three frames at 60 a second, ms. */
@@ -39,16 +41,17 @@ const TPS = 1 / DT;
 
 /**
  * Plays `arrivals` (`{ at: ms, m: what the reader posts }`, in order) and returns every frame up to the last of them.
- * `handoff` 0 is at once; `first` is when the timer first fires and `frameAt` the first frame, ms after the first
- * arrival; `delay` plays that many ticks behind in place of the bridge's own. A frame is `held` when the playhead is
+ * `timerOnly` leaves out the bridge's callback; `first` is when the timer first fires and `frameAt` the first frame, ms
+ * after the first arrival; `delay` plays that many ticks behind in place of the bridge's own. A frame is `held` when the playhead is
  * pinned at the newest chunk's end while its target is past it. `x`: where the walker is drawn, m (with `walker` only).
  */
-export function play(arrivals, { handoff = HANDOFF, first = handoff, frameAt = 0, delay, walker } = {}) {
+export function play(arrivals, { timerOnly = false, first = HANDOFF, frameAt = 0, delay, walker } = {}) {
   const bridge = new V2Bridge({ rulesVersion: 'smooth/1' }), clock = new LiveClock(), frames = [], realNow = performance.now;
   const start = arrivals[0].at, end = arrivals.at(-1).at;
-  let now = start, takes = null, seen = null, chunks = [], last = start, next = 0;
-  let timer = handoff ? start + first : Infinity;
-  const handOver = () => { const t = bridge.view.takes; takes = delay === undefined ? t : { ...t, playDelay: delay }; };
+  const page = { takes: null, conn: { replica: { tick: 0 }, anchor: null } }, hand = () => handOver(bridge, page, () => {});
+  let now = start, seen = null, chunks = [], last = start, next = 0;
+  let timer = start + first;
+  if (!timerOnly) bridge.onTakes = hand;
   performance.now = () => now;
   try {
     for (let k = 0; ; k++) {
@@ -59,10 +62,10 @@ export function play(arrivals, { handoff = HANDOFF, first = handoff, frameAt = 0
         if ((arrivals[next]?.at ?? Infinity) <= timer) {
           now = arrivals[next].at;
           bridge.receive(arrivals[next++].m);
-          if (!handoff) handOver();
-        } else { now = timer; handOver(); timer += handoff; }
+        } else { now = timer; hand(); timer += HANDOFF; }
       }
       now = frame;
+      const takes = page.takes && delay !== undefined ? { ...page.takes, playDelay: delay } : page.takes;
       // LiveWorld's liveChunks: the chunks are checked again only when they change
       if ((takes?.chunks ?? null) !== seen) { seen = takes?.chunks ?? null; chunks = validChunks(seen).filter((c) => c.fromTick <= takes.serverTick); }
       const at = stepLive(clock, (now - last) / 1000, takes, chunks, TPS, now);
@@ -104,12 +107,12 @@ export function holdsOf(frames) {
 const at = (sorted, f) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(f * sorted.length))] : NaN);
 
 /** The numbers for one trace (traces.mjs), over RUNS runs. Lengths, latency in ms. */
-export function measure(trace, { handoff = HANDOFF, runs = RUNS } = {}) {
+export function measure(trace, { timerOnly = false, runs = RUNS } = {}) {
   const arrivals = arrivalsOf(trace), lengths = [], latency = [], perRun = [];
   let seconds = 0, heldFrames = 0, still = 0, low = Infinity, high = -Infinity;
   for (let r = 0; r < runs; r++) {
     const part = (r + 0.5) / runs;
-    const all = play(arrivals, { handoff, first: part * handoff, frameAt: part * FRAME, walker: true });
+    const all = play(arrivals, { timerOnly, first: part * HANDOFF, frameAt: part * FRAME, walker: true });
     const frames = all.filter((f) => f.at >= all[0].at + SETTLE);
     if (!frames.length) throw new Error(`${trace.name}: shorter than the ${SETTLE / 1000} s left out at the start`);
     const holds = holdsOf(frames).map(([, n]) => n * FRAME);
@@ -126,7 +129,7 @@ export function measure(trace, { handoff = HANDOFF, runs = RUNS } = {}) {
   latency.sort((a, b) => a - b);
   const freezes = lengths.filter(isFreeze).sort((a, b) => a - b), sum = (l) => l.reduce((a, b) => a + b, 0);
   return {
-    trace: trace.name, handoff: handoff ? `${handoff} ms` : 'at once', seconds: Math.round(seconds),
+    trace: trace.name, handoff: timerOnly ? `${HANDOFF} ms timer` : 'as made', seconds: Math.round(seconds),
     freezesPer10s: freezes.length / seconds * 10, worstRunPer10s: Math.max(...perRun), runs, runsWithFreezes: perRun.filter(Boolean).length,
     freezeMsPerMinute: sum(freezes) / seconds * 60, medianMs: freezes.length ? at(freezes, 0.5) : 0,
     longestMs: lengths.length ? lengths.reduce((a, b) => Math.max(a, b)) : 0,
@@ -163,8 +166,8 @@ export function tracesOf(name) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2), name = args[args.indexOf('--trace') + 1];
-  if (!args.includes('--trace') || !name) { console.error('usage: holds.mjs --trace <name | file | all> [--at-once] [--json]'); process.exit(2); }
-  const traces = tracesOf(name), rows = traces.map((t) => measure(t, { handoff: args.includes('--at-once') ? 0 : HANDOFF }));
+  if (!args.includes('--trace') || !name) { console.error('usage: holds.mjs --trace <name | file | all> [--timer-only] [--json]'); process.exit(2); }
+  const traces = tracesOf(name), rows = traces.map((t) => measure(t, { timerOnly: args.includes('--timer-only') }));
   if (args.includes('--json')) console.log(JSON.stringify(rows, null, 1));
   else {
     console.log(table(rows));

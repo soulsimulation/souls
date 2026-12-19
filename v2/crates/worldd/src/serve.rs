@@ -5021,6 +5021,8 @@ fn serve(args: &[String]) -> R<()> {
         born,
         looks,
     });
+    // #8513: a walk never goes to, measures to or turns to a thing in a closed container.
+    let walk_closed = Arc::new(closed_kinds.clone());
     cfg.built_bodies = Some(Box::new(move |placed: &Placed, builds| {
         let b = bodies(
             town,
@@ -5045,6 +5047,7 @@ fn serve(args: &[String]) -> R<()> {
                 b.slots.set_holds(*thing, *slot, line.clone());
                 b.slots.set_grips(*thing, *slot, grips.clone());
             }
+            b.closed = Arc::clone(&walk_closed);
             b
         });
         stamp("places to sit registered");

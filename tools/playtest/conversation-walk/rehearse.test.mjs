@@ -1,7 +1,7 @@
 // The conversation-walk rehearsal's record keeping, on fixtures: no world, no client, no model.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CAST, LINES, STAGE, classify, failed, inHall, keptUp, stayed, stepsMarkdown, summarise, travel } from './rehearse.mjs';
+import { CAST, LINES, STAGE, classify, failed, inHall, keptUp, stayed, stepsMarkdown, summarise, travel, turnFlags } from './rehearse.mjs';
 
 const walk = (from, to, seconds, t0 = 0) => Array.from({ length: seconds * 5 + 1 }, (_, i) => {
   const f = i / (seconds * 5);
@@ -77,4 +77,14 @@ test('the scenario: three Souls, a doorway on the hall\'s wall, each private lin
     assert(!l.hears.includes(l.by) && !l.deaf.includes(l.by), k);
   }
   assert.equal(new Set(Object.values(LINES).map((l) => l.words)).size, Object.keys(LINES).length, 'each line is told apart by its words');
+});
+
+test('a turn aloud after its speaker\'s private one says --aloud, in the order the script speaks', () => {
+  const last = {};
+  for (const key of ['square', 'secret', 'moving', 'movingSecret', 'waiting', 'resume', 'resumeReply', 'inside', 'stay', 'bye']) {
+    const line = LINES[key], flags = turnFlags(line);
+    const want = line.mode === 'private' ? ['--private'] : last[line.by] === 'private' ? ['--aloud'] : [];
+    assert.deepEqual(flags, want, key);
+    last[line.by] = line.mode;
+  }
 });

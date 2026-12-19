@@ -65,6 +65,7 @@ use sim::timers::DueList;
 mod carry_room;
 mod fit_room;
 mod holding_stance;
+mod lift_room;
 mod raise;
 /// The steps a joined activity's members are given, from its entry and the world (the fifth order).
 #[path = "steps.rs"]
@@ -245,7 +246,12 @@ pub struct Seated {
 /// The parts seated on `ground` ([`Seated`]): every node riding a slot its parent gives a point for, not carried and
 /// with no boxes of its own or only its kind's bounds box, as a live place gives it ([`bounds_box`], #6022), whose
 /// kind `loads` states. Keep low boxes too, as the load can hang below its carriers’ walking height.
-fn seated(tree: &Tree, loads: &BTreeMap<String, Load>, ground: Id) -> Result<Seated, String> {
+fn seated(
+    tree: &Tree,
+    loads: &BTreeMap<String, Load>,
+    ground: Id,
+    level: Option<i64>,
+) -> Result<Seated, String> {
     use sim::ground::scene::{F_SOLIDS, Terrain, carried, slot_point, xform_to};
     let gh = tree.handle(ground).ok_or("no such ground")?;
     let terrain = Terrain::of(tree, ground).ok().flatten();
@@ -290,7 +296,8 @@ fn seated(tree: &Tree, loads: &BTreeMap<String, Load>, ground: Id) -> Result<Sea
             ];
             let mid = x.point(m).map_err(|e| format!("{e:?}"))?;
             let (y0, y1) = (mid.y - e.y, mid.y + e.y);
-            let g = Terrain::ground(terrain.as_ref(), mid.x, mid.z, y0);
+            // #8766: on a floor, from the floor's own surface, as its fixed geometry is ([`Fixed::level`]).
+            let g = level.unwrap_or_else(|| Terrain::ground(terrain.as_ref(), mid.x, mid.z, y0));
             if y1 <= g {
                 continue;
             }
@@ -332,11 +339,7 @@ fn bounds_box(solids: &Value, load: &Load) -> bool {
 
 /// `fixed` with the boxes of the parts seated on its ground (#5571): what a carried load must not meet.
 fn with_seated(fixed: &Fixed, seated: &Seated) -> Fixed {
-    let mut quads = fixed.quads.clone();
-    let mut heights = fixed.heights.clone();
-    quads.extend(seated.fixed.quads.iter().copied());
-    heights.extend(seated.fixed.heights.iter().copied());
-    Fixed::with_heights(quads, heights)
+    fixed.with(&seated.fixed.quads, &seated.fixed.heights)
 }
 
 /// The fixed geometry of `ground` with the parts seated on it (#5571), and those parts alone.
@@ -346,7 +349,7 @@ fn fixed_seated(
     ground: Id,
 ) -> Result<(Fixed, Seated), String> {
     let fixed = Fixed::of(tree, ground)?;
-    let s = seated(tree, loads, ground)?;
+    let s = seated(tree, loads, ground, fixed.level())?;
     Ok((with_seated(&fixed, &s), s))
 }
 
@@ -2456,6 +2459,7 @@ impl Engine {
         }
         let asm = self.asm.as_mut().unwrap();
         asm.held_boxes = crate::assembly::held_box_kinds(entries);
+        asm.closed = crate::assembly::closed_kinds(entries);
         asm.symmetric = crate::assembly::symmetric_kinds(entries);
         asm.slot_turns = crate::assembly::slot_turns(entries);
         self.joining = Some(Arc::clone(entries));
@@ -3925,6 +3929,37 @@ impl Engine {
                         .and_then(|h| tree.node(h))
                         .map(|n| n.audience())
                         .ok_or_else(|| refusal("activity-missing", show(activity)))?;
+                    // #8446: a load lifted by two opposed side holds keeps its own place and turn and goes straight up.
+                    let by_sides = self.by_side_holds(&tree, board, &load, lay.1, crew)?;
+                    if by_sides {
+                        // It is never turned to its carriers' line, and a way to a destination is searched for a load
+                        // held along that line: not proven for this one.
+                        if to.is_some() {
+                            return Err(refusal(
+                                "carry-unproven",
+                                format!(
+                                    "{}: a load lifted by its side holds is not turned, so its way to a destination \
+                                     is not proven; next: carry:lift it with no destination, then walk it",
+                                    show(board)
+                                ),
+                            ));
+                        }
+                        // The whole rise before it changes hands: past every fixed thing and seated part of its
+                        // ground, low ones too, read as its carriers' floor has them and as its steps will.
+                        let fixed = fixed_seated(&tree, &self.loads, ground)
+                            .map_err(|e| refusal("carry-geometry", e))?
+                            .0;
+                        let floor = (f.y + k.y) / 2;
+                        let from = load.lying(lay)?;
+                        let up = Carry::straight_up(from, Carry::pose_at(f, k, load.carried)?);
+                        sim::activity::carry::rise_way(
+                            &fixed.seen_from(floor),
+                            &load,
+                            from,
+                            up,
+                            floor,
+                        )?;
+                    }
                     let fixed = match to {
                         Some(_) => {
                             // #5571: the parts seated on the ground are in the load's way too, but never the load's
@@ -3990,7 +4025,8 @@ impl Engine {
                     // #7128: it is written with the walkers' maps at the next tick, so it starts then; one written
                     // later starts when it is ([`Engine::lift_written`]).
                     let start = now + sim::activity::carry::HOIST_TICK;
-                    let times = carry.lift(&mut tree, start, f, k, lay, transfer)?;
+                    // #8446: kept where it lies or brought to its carriers' middle, decided once above.
+                    let times = carry.lift_as(&mut tree, start, f, k, lay, transfer, by_sides)?;
                     carry.sides = sides
                         .iter()
                         .map(|(b, at)| (*b, Carry::place_of(f, k, *at)))
@@ -6859,14 +6895,71 @@ impl Engine {
             let holding = lifted.carriers(load.held()?)?;
             // E210: at the load's own height, its grips where a standing body holds it.
             let node = Carry::pose_at(f, k, load.carried)?;
-            lifted
-                .reach(load.held()?, node, xz(middle), axis)
-                .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
-            crate::assembly::out_of_reach(&holding, node)
-                .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
+            // #8446: by two opposed side holds the load is not brought between its carriers: it goes straight up
+            // from where it lies, so each hand is judged at its own hold there and at carrying height, and nobody,
+            // its carriers included, stands where it rises.
+            let stations = match axis {
+                Some(a) if crew == 2 => load.side_stations(names, xz(middle), a)?,
+                _ => None,
+            };
+            let node = match stations {
+                Some([back_at, front_at]) => {
+                    let from = load.lying(lay)?;
+                    let up = Carry::straight_up(from, node);
+                    for at in [from, up] {
+                        for h in &holding {
+                            let Err(r) = crate::assembly::out_of_reach(std::slice::from_ref(h), at)
+                            else {
+                                continue;
+                            };
+                            let to = if h.body == front { front_at } else { back_at };
+                            return Err(refusal(
+                                "carry-grip-out-of-reach",
+                                format!(
+                                    "{}; next: stand at ({}, {}) mm",
+                                    r.detail,
+                                    to[0] / 1000,
+                                    to[1] / 1000
+                                ),
+                            ));
+                        }
+                    }
+                    lift_room::bodies_clear(tree, c, ground, &load, [from, up])?;
+                    up
+                }
+                None => {
+                    lifted
+                        .reach(load.held()?, node, xz(middle), axis)
+                        .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
+                    crate::assembly::out_of_reach(&holding, node)
+                        .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
+                    node
+                }
+            };
             facing = Some((holding, node));
         }
         Ok((load, lay, facing))
+    }
+
+    /// Whether a crew of `crew` lifts `board`, lying turned `lay` and read as `load`, by two opposed side holds
+    /// (#8446, [`Load::side_holds`]): straight up from where it lies and held there off its carriers
+    /// ([`Carry::lift_as`]), never brought to their middle.
+    fn by_side_holds(
+        &self,
+        tree: &Tree,
+        board: Id,
+        load: &Load,
+        lay: replica::pose::Quat,
+        crew: usize,
+    ) -> R<bool> {
+        let Some(names) = tree
+            .handle(board)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| self.grips.for_kind(n.kind().as_str()))
+        else {
+            return Ok(false);
+        };
+        Ok(crew == 2 && load.lies_along(lay)?.is_some() && load.side_holds(names)?.is_some())
     }
 
     /// The part or load crew `activity` was opened on (#5373, #5412): its node's parent, when that is a part or a load.
@@ -10830,5 +10923,68 @@ mod joint_tests {
         e.kept_judged.insert(a);
         e.refused.insert(a);
         assert!(!e.waits_for_break_off(a), "a refused landing: no wait");
+    }
+}
+
+#[cfg(test)]
+mod seated_floor_tests {
+    use super::*;
+
+    /// A building of two floors 3 m apart; upstairs a stand with one slot 0.9 m up, and a part seated in it.
+    const FACTS: &str = r#"{
+      "format": "souls/import-eden/1",
+      "kinds": [{"ref": "core-hall@1", "hash": "aa", "name": "core:hall", "form": "point"},
+                {"ref": "core-stand@1", "hash": "ab", "name": "core:stand", "form": "point"},
+                {"ref": "core-part@1", "hash": "ac", "name": "core:part", "form": "point"}],
+      "things": [
+        {"id": "e_hall", "def": "core-hall@1", "ref": "core-hall@1", "parent": null, "pose": [0, 0, 0, 0],
+         "world": [0, 0, 0, 0], "scale_ppm": 1000000, "name": "test-hall",
+         "floors": [{"level": 0, "y": 0, "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]},
+                    {"level": 1, "y": 3000, "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]}],
+         "rooms": [{"id": "low", "name": "Low", "floor": 0, "pose": [0, 0, 0, 0], "height": 2400,
+                    "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]},
+                   {"id": "high", "name": "High", "floor": 1, "pose": [0, 3000, 0, 0], "height": 2400,
+                    "polygon": [[-6000, -6000], [6000, -6000], [6000, 6000], [-6000, 6000]]}]},
+        {"id": "e_stand", "def": "core-stand@1", "ref": "core-stand@1", "parent": "e_hall",
+         "pose": [3000, 0, 3000, 0], "world": [3000, 3000, 3000, 0], "scale_ppm": 1000000,
+         "slot": {"room": "high"}, "name": "stand", "slots": [{"n": 1, "at": [0, 900, 0], "yaw": 0}]},
+        {"id": "e_part", "def": "core-part@1", "ref": "core-part@1", "parent": "e_stand",
+         "pose": [0, 900, 0, 0], "world": [3000, 3900, 3000, 0], "scale_ppm": 1000000,
+         "slot": {"n": 1}, "name": "part"}
+      ],
+      "doors": [],
+      "places": [],
+      "bake": {"things": 3},
+      "byRef": {"core-hall@1": 1, "core-stand@1": 1, "core-part@1": 1}
+    }"#;
+
+    /// #8766: a part seated on an upper floor is as high as it is over that floor (0.85 to 0.95 m), where a carried
+    /// load meets it, and is read from another height of its building with the floor's own boxes. Measured from the
+    /// building's origin, as it was (no level given), it stood 3.85 m up and no load upstairs met it.
+    #[test]
+    fn a_part_seated_upstairs_is_as_high_as_it_is_over_its_own_floor() {
+        const UP: i64 = 3_000_000;
+        let im = import_eden::load(FACTS).unwrap();
+        let (tree, upper) = (&im.tree, im.nodes["e_hall/floor-1"]);
+        let part = tree.node(tree.handle(im.nodes["e_part"]).unwrap()).unwrap();
+        let kind = part.kind();
+        let load = Load {
+            half: Vec3::new(1_000_000, 50_000, 50_000),
+            ..Load::board()
+        };
+        let loads = BTreeMap::from([(plain(kind.as_str()).to_owned(), load)]);
+        let before = seated(tree, &loads, upper, None).unwrap();
+        assert_eq!(before.fixed.heights, vec![[UP + 850_000, UP + 950_000]]);
+        let (fixed, now) = fixed_seated(tree, &loads, upper).unwrap();
+        assert_eq!(fixed.level(), Some(UP));
+        assert_eq!(now.fixed.heights, vec![[850_000, 950_000]]);
+        assert_eq!(now.parts[0].2, [UP + 850_000, UP + 950_000]);
+        assert!(fixed.heights.contains(&[850_000, 950_000]));
+        assert!(
+            fixed
+                .seen_from(0)
+                .heights
+                .contains(&[UP + 850_000, UP + 950_000])
+        );
     }
 }

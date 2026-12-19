@@ -7,6 +7,8 @@
 // yardstick can say how old a drawn moment is. A recording does not hold it: there it is the quickest part's, so that
 // part counts as having taken no time, and glass latency is short by that part's own lag.
 
+import { PartAsk } from '../../apps/web/src/v2-engine/source/part-ask.ts';
+
 /** The world cuts a part every half second, µs. */
 export const PERIOD = 500_000;
 /** World time of the first made-up part, µs: on the stream's half-second grid. */
@@ -48,30 +50,51 @@ function learnedAt(n) {
 }
 
 /**
- * #8089's rule as arithmetic, on the `edge` trace's world and edge: each part is asked for at its end plus a learned lag.
- * The lag starts 40 ms over the least a pointer read has shown; an ask that is early adds 20 ms (at most 200 over the
- * least); eight in a row got first time take 5 off. An early ask is tried again after 60, 120, 240 and 480 ms, each
- * varied by a fifth; after five asks the part comes by the pointer. `asks` and `early` count them.
+ * #8089's rule, the page's own (part-ask.ts), over a world and an edge: part `n` ends at `ended[n]` and is there at
+ * `written[n]`, the page reads of it on the pointer at `named[n]`, and an ask takes `trip`, all ms. → when each part is
+ * in, with `asks` made and `early`, the parts not there at their first ask.
  */
-export function askedDirectly(seed = 3) {
-  const r = random(seed), count = { asks: 0, early: 0 };
-  // PollDue's lag is from the newest part's end to the read that named it
-  const least = Math.min(...Array.from({ length: 16 }, (_, n) => learnedAt(n) - ends(n)));
-  let lag = least + 40, good = 0;
-  const trace = made('edge, asked directly', (n) => {
-    let ask = ends(n) + lag;
-    for (const wait of [60, 120, 240, 480, null]) {
-      count.asks++;
-      if (ask + TRIP / 2 >= ends(n) + NAMED) {
-        if (wait === 60 && ++good === 8) { good = 0; lag -= 5; }
-        return ask + TRIP;
-      }
-      if (wait === 60) { count.early++; good = 0; lag = Math.min(least + 200, lag + 20); }
-      if (wait !== null) ask += TRIP + wait * (0.8 + 0.4 * r());
+function asking({ ended, written, named, trip }, seed) {
+  const ask = new PartAsk(random(seed)), t = [], N = ended.length;
+  // world time here counts from the first part's end
+  const pointer = (n) => ({ newestTo: (ended[n] - ended[0]) * 1000, period: PERIOD, anchorWorld: 0, anchorWallMs: ended[0], quietUntil: null });
+  let now = -Infinity, asks = 0, early = 0, missed = -1;
+  while (t.length < N) {
+    const n = t.length, due = n ? ask.at(pointer(n - 1), now) : null;
+    if (due === null || Math.max(now, due) >= named[n]) {
+      now = Math.max(now, named[n]);
+      while (t.length < N && named[t.length] <= now) t.push(now);
+      ask.named(pointer(t.length - 1), now);
+      continue;
     }
-    return learnedAt(n) + TRIP;
-  });
-  return { ...trace, ...count };
+    const sent = Math.max(now, due);
+    now = sent + trip;
+    asks++;
+    if (sent + trip / 2 >= written[n]) { ask.got(); t.push(now); } else { ask.missed(now); if (missed !== n) { missed = n; early++; } }
+  }
+  return { t, asks, early };
+}
+
+/** The `edge` trace's world and edge, its parts asked for directly. */
+export function askedDirectly(seed = 3) {
+  const all = Array.from({ length: PARTS }, (_, n) => n);
+  const { t, asks, early } = asking({ ended: all.map(ends), written: all.map((n) => ends(n) + NAMED), named: all.map((n) => learnedAt(n) + TRIP), trip: TRIP }, seed);
+  return { ...made('edge, asked directly', (n) => t[n]), asks, early };
+}
+
+/**
+ * A recording made straight from the origin (#8085), as it would have come through the edge: `[by the pointer, asked
+ * directly]`. A part is taken as written one `TRIP` before the recording has it; a still world's quiet time, as the half
+ * seconds it covers. The edge's pointer moves on every `cycle` ms, as the page finds it, and a part the edge must fetch
+ * takes `trip` (1.25 s and 190 ms on 18 Dec, #8085).
+ */
+export function overEdge(trace, { cycle = 1250, trip = 190, seed = 3 } = {}) {
+  const half = [];
+  for (const p of trace.parts) for (let to = (Math.floor(p.from / PERIOD) + 1) * PERIOD; to <= p.to; to += PERIOD) if (!half.length || to > half.at(-1).to) half.push({ to, written: p.t - TRIP });
+  const first = half[0].written, named = half.map((h) => first + Math.ceil((h.written - first) / cycle) * cycle + TRIP);
+  const as = (name, t) => ({ name, zero: trace.zero, parts: half.map((h, n) => ({ t: t[n], n, from: h.to - PERIOD, to: h.to })) });
+  const { t, asks, early } = asking({ ended: half.map((h) => h.to / 1000 + trace.zero), written: half.map((h) => h.written), named, trip }, seed);
+  return [as(`${trace.name}, over an edge`, named.map((x) => x + trip)), { ...as(`${trace.name}, over an edge, asked directly`, t), asks, early }];
 }
 
 export const TRACES = {
