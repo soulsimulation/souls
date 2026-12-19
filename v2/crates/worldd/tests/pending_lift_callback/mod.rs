@@ -103,6 +103,15 @@ fn plank() -> Id {
     id(5)
 }
 
+/// A third body, in no crew, 20 m from the plank: off the ground a lift of it cuts again.
+fn w3() -> Id {
+    id(3)
+}
+
+fn at3() -> Vec3 {
+    Vec3::new(at2().x + 1_350_000, 0, at2().z - 20_000_000)
+}
+
 fn at1() -> Vec3 {
     Vec3::new(-40_000_000, 0, 30_000_000)
 }
@@ -311,6 +320,7 @@ fn world() -> Replica {
     world_of(vec![
         create(w1(), WALKER, g, at1()),
         create(w2(), WALKER, g, at2()),
+        create(w3(), WALKER, g, at3()),
         create(
             plank(),
             PLANK,
@@ -335,9 +345,29 @@ fn bodies() -> Result<Bodies, replica::effects::Refusal> {
     };
     let p1 = town.surfaces[&ground].place(w1(), frame, at1(), Quat::IDENTITY)?;
     let p2 = town.surfaces[&ground].place(w2(), frame, at2(), Quat::IDENTITY)?;
+    let p3 = town.surfaces[&ground].place(w3(), frame, at3(), Quat::IDENTITY)?;
     let mut b = Bodies::new(town, 50_000)?;
     b.add_body(humanoid(), p1)?;
     b.add_body(humanoid(), p2)?;
+    b.add_body(humanoid(), p3)?;
+    Ok(b)
+}
+/// [`bodies`], with a place to sit on the plank, its stand point where the third body stands.
+fn bodies_by_a_place() -> Result<Bodies, replica::effects::Refusal> {
+    let mut b = bodies()?;
+    let floor = b.town.ground;
+    let place = replica::effects::fixture_bytes(include_str!(
+        "../../../replica/fixtures/seats/chair.diag"
+    ))?;
+    b.add_place(sim::slots::PlaceAt {
+        thing: plank(),
+        place: replica::moves::Place::from_value(&decode(&place).unwrap().value)?,
+        point: Vec3::new(at3().x, 450_000, at3().z - 300_000),
+        facing: Quat::IDENTITY,
+        floor,
+        more: Vec::new(),
+        turns: Vec::new(),
+    })?;
     Ok(b)
 }
 fn replay(store: &Mem) -> Replica {
@@ -359,12 +389,20 @@ fn terminal(rx: &std::sync::mpsc::Receiver<Vec<u8>>) -> Result<Vec<u64>, String>
         }
     }
 }
-fn queued_lift(depart: bool) {
+/// What happens while the lift's prepared map waits for its write.
+#[derive(Clone, Copy, PartialEq)]
+enum Meanwhile {
+    Nothing,
+    AMemberLeaves,
+    /// #8725: the third body sits on the plank.
+    ABodySits,
+}
+fn queued_lift(meanwhile: Meanwhile) {
     let store = Mem::with(Vec::new());
     let (prepared, ready) = std::sync::mpsc::channel();
     let (resume, released) = std::sync::mpsc::channel();
     let mut cfg = Config::new(LINEAGE, 1);
-    cfg.bodies = Some(Box::new(|_: &crate::bodies::Placed| bodies()));
+    cfg.bodies = Some(Box::new(|_: &crate::bodies::Placed| bodies_by_a_place()));
     cfg.engine = Some((
         tree_rules(),
         vec![activity(CARRY, ["test:front", "test:back"])],
@@ -455,7 +493,21 @@ fn queued_lift(depart: bool) {
         prepared,
         "actual prepared maps were admitted, not the off-surface fallback"
     );
-    if !depart {
+    if meanwhile == Meanwhile::ABodySits {
+        terminal(&ask(w3(), "eden:sit", Some(plank()), BTreeMap::new())).expect("the sit commits");
+        resume.send(()).unwrap();
+        let lifted = terminal(&lift);
+        live.stop();
+        let after = replay(&store);
+        let load = after
+            .tree()
+            .node(after.tree().handle(plank()).unwrap())
+            .unwrap();
+        assert_eq!(lifted.unwrap_err(), "thing-in-use");
+        assert_eq!(load.place(), original, "the plank stays where it is");
+        return;
+    }
+    if meanwhile == Meanwhile::Nothing {
         resume.send(()).unwrap();
         terminal(&lift).expect("the same prepared map commits without a departure");
         live.stop();
@@ -564,11 +616,18 @@ fn queued_lift(depart: bool) {
 
 #[test]
 fn queued_generic_lift_departure_cannot_commit_or_reinstall_grips() {
-    queued_lift(true);
+    queued_lift(Meanwhile::AMemberLeaves);
 }
 #[test]
 fn queued_generic_lift_without_departure_commits_prepared_map() {
-    queued_lift(false);
+    queued_lift(Meanwhile::Nothing);
+}
+/// #8725: a crew's lift is asked at its write whether its load is still free. The sit that committed while its map was
+/// prepared keeps the plank on the ground, and the crew is told who to ask; before, the map's guard refused it
+/// `edit.in-use`.
+#[test]
+fn i8725_a_sit_while_a_crews_lift_is_prepared_keeps_the_load_down() {
+    queued_lift(Meanwhile::ABodySits);
 }
 
 /// The single map checker has prepared a put. Cancel it and let a second put by

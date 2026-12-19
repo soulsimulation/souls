@@ -583,6 +583,11 @@ impl Inside {
         None
     }
 
+    /// Whether `node` is in a closed container now, at any depth: hidden from a Soul standing by, as [`Closed::hides`].
+    pub fn hides(&self, node: Id) -> bool {
+        self.depth(node).is_some()
+    }
+
     /// Adds `node` and each node above it below the closed container that holds it, nearest first, to `about`;
     /// whether a closed container is above it. Nothing is gathered for a node in the open.
     fn under(&self, node: Id, about: &mut Vec<Id>) -> bool {
