@@ -757,7 +757,9 @@ fn track_words(w: &Seeded, from: usize, stock: Id) -> Vec<(String, u64)> {
             p.effects
                 .iter()
                 .flat_map(|e| e.events.iter().flatten())
-                .filter(|v| v.name.as_str() == "souls:carry-track" && v.fields[&2] == stock.to_value())
+                .filter(|v| {
+                    v.name.as_str() == "souls:carry-track" && v.fields[&2] == stock.to_value()
+                })
                 .map(move |v| match &v.fields[&3] {
                     Value::Text(t) => (t.as_str().to_owned(), tick),
                     _ => panic!(),
@@ -832,7 +834,10 @@ fn raised_once_while_catching_up(tag: &str, behind: Duration) {
         late.iter().all(|(tick, due)| *due > tick * TICK_US as u64),
         "each counted from past its tick's start"
     );
-    assert!(!late.is_empty(), "a wait begun behind the clock is recorded");
+    assert!(
+        !late.is_empty(),
+        "a wait begun behind the clock is recorded"
+    );
     assert_eq!(stalled, (0, 0), "never stalled");
 }
 
@@ -878,7 +883,11 @@ fn a_raise_whose_checker_never_answers_is_laid_down_once_and_the_world_goes_on()
         "laid down again after the raise and its seating's wait"
     );
     let at = where_is(&y.w, stock);
-    assert_eq!((at.0, at.1), (Some(y.w.ground), None), "it lies on the ground");
+    assert_eq!(
+        (at.0, at.1),
+        (Some(y.w.ground), None),
+        "it lies on the ground"
+    );
     assert!(waves >= 3, "{waves} waves");
     assert_eq!(stalled, (0, 0), "never stalled");
 }

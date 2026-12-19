@@ -1738,7 +1738,9 @@ mod out_tests {
         let mut out = Out::default();
         assert!(!out.tick(0, || 30_000_000));
         out.clear();
-        let n = (1..100_000).find(|n| out.tick(n * TICK, || n * TICK)).unwrap();
+        let n = (1..100_000)
+            .find(|n| out.tick(n * TICK, || n * TICK))
+            .unwrap();
         assert_eq!(n, 1 + i64::from(WAIT), "on time now: its ticks and no more");
     }
 }
