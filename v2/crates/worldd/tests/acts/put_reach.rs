@@ -252,31 +252,42 @@ fn i8744_a_thing_too_far_to_put_says_how_far_and_where_to_stand() {
     );
 }
 
-/// A wall 40 mm thick between a place and its stand point, 20 mm from it: the nearest place to stand is beyond the wall,
-/// within a walk's end of the stand point, and is named, as the put is made from there too. With the wall as near on the
-/// stand point's other side, the place named is on the place's own side.
+/// A wall 40 mm thick, 150 mm from a stand point, between it and its place or on its other side: the place to stand that
+/// is named is on the stand point's own side, within a walk's end of it, and the put is made from there, the wall between
+/// or not. The ground keeps a standard body 340 mm from a wall (its radius and the map's margin), farther than a walk may
+/// end from its point (300 mm), so no place through a wall is ever that near. With the wall 20 mm off, no place on either
+/// side is, and none is named.
 #[test]
 fn i8744_by_a_thin_wall_the_put_works_from_the_point_named() {
+    let put = &PUTS[1];
+    let told = |gap: i64, tag: &str| {
+        let wall = put.stand + gap;
+        let (run, mut a) = put_world(put, At::Off(-9_000_000), Some(wall), tag);
+        let (got, words) = ask(&mut a, put);
+        assert_eq!(got, Err("out-of-reach".to_owned()));
+        run.stop();
+        (wall, words)
+    };
     std::thread::scope(|s| {
-        for (k, beyond) in [(0, true), (1, false)] {
+        for (k, gap) in [170, -170].into_iter().enumerate() {
             s.spawn(move || {
-                let put = &PUTS[1];
-                let side = if beyond { 40 } else { -40 };
-                let wall = put.stand + side;
-                let (run, mut a) =
-                    put_world(put, At::Off(-9_000_000), Some(wall), &format!("i8744-w{k}"));
-                let (got, words) = ask(&mut a, put);
-                assert_eq!(got, Err("out-of-reach".to_owned()));
-                run.stop();
+                let (wall, words) = told(gap, &format!("i8744-w{k}"));
                 let at = named(&words);
                 let z = at.1 - 40_000;
-                assert_eq!(z < wall, beyond, "the side named: {words}");
+                assert_eq!(z < wall, put.stand < wall, "the side named: {words}");
                 assert!((z - put.stand).abs() <= 300, "{words}");
                 std::thread::scope(|s| {
                     s.spawn(|| put_from(put, at, Some(wall), &format!("i8744-w{k}-put")));
                 });
             });
         }
+        s.spawn(move || {
+            let (_, words) = told(40, "i8744-w2");
+            assert!(
+                words.ends_with("; next: bring it nearer, then ask again"),
+                "{words}"
+            );
+        });
     });
 }
 
