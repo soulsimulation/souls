@@ -3,7 +3,8 @@
 //! and the words now say how far, the reach, and the stand point, where the Soul can walk now.
 use super::*;
 
-/// A berth whose stand point is on its north side, and the raft bodies stand on that it moors.
+/// A berth whose stand point is on its north side, and the raft bodies stand on that it moors, drawn in
+/// by its line at either end.
 const BERTH: &str = r#"{ "format": "souls-entry/1", "kind": "test:berth", "owner": "thing",
   "points": { "quay": { "role": "stand", "at_mm": [0, 0, -900], "yaw_mdeg": 0 } },
   "slots": { "mooring": { "admits": "thing", "most": 1, "at_mm": [0, 0, 0], "stand": "quay" } },
@@ -18,6 +19,7 @@ const BERTH: &str = r#"{ "format": "souls-entry/1", "kind": "test:berth", "owner
     "effects": [{ "change": "reparent", "what": { "arg": "raft" }, "into": { "arg": "at" }, "event": "moored" }] } },
   "motion": { "how": "fixed" } }"#;
 const RAFT: &str = r#"{ "format": "souls-entry/1", "kind": "test:raft", "owner": "thing",
+  "points": { "fore": { "role": "grip", "at_mm": [0, 200, -700] }, "aft": { "role": "grip", "at_mm": [0, 200, 700] } },
   "geometry": { "bounds_mm": [2400, 250, 1600] }, "motion": { "how": "wheeled" }, "loose": { "ever": true } }"#;
 
 /// One put: the act, its argument, the entry it is asked of and of the thing it moves, the stand point's z (mm, from
