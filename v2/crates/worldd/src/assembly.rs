@@ -4828,9 +4828,7 @@ impl Assembly {
             if *p != plan {
                 return true;
             }
-            let moved = s
-                .thing
-                .is_some_and(|(t, was)| rested(tree, t) != was || was.is_none());
+            let moved = s.thing.is_some_and(|(t, was)| rested(tree, t) != was);
             !moved && joins.is_subset(&s.joins)
         });
     }
