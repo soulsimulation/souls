@@ -192,7 +192,9 @@ fn parameter(value: &Value, n: u64) -> Option<Id> {
 /// The body a logged `say`'s or `shout`'s parameter [`TO`] names (`{4: {2: id}}`), none when it names none; refused
 /// [`TO_NOT_A_BODY`] when it is there and is not an id.
 fn addressee(value: &Value) -> Result<Option<Id>, &'static str> {
-    let Value::Map(m) = value else { return Ok(None) };
+    let Value::Map(m) = value else {
+        return Ok(None);
+    };
     let Some(Value::Map(p)) = m.get(&4) else {
         return Ok(None);
     };

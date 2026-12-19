@@ -593,8 +593,20 @@ fn i8719_a_say_to_a_named_soul_records_its_addressee() {
     let (b0, b1) = (r.pairs[0].0, r.pairs[1].0);
     let to = |b: Id| (words::TO, b.to_value());
     let asks = [
-        intent(b0, "eden:say", None, 1, &[(1, words("a moment, please")), to(b1)]),
-        intent(b0, "eden:shout", None, 2, &[(1, words("over here")), to(b1)]),
+        intent(
+            b0,
+            "eden:say",
+            None,
+            1,
+            &[(1, words("a moment, please")), to(b1)],
+        ),
+        intent(
+            b0,
+            "eden:shout",
+            None,
+            2,
+            &[(1, words("over here")), to(b1)],
+        ),
         intent(b0, "eden:say", None, 3, &[(1, words("to no one"))]),
     ];
     for i in &asks {
@@ -606,7 +618,10 @@ fn i8719_a_say_to_a_named_soul_records_its_addressee() {
         "eden:say",
         None,
         4,
-        &[(1, words("to a word")), (words::TO, Value::Text(n("eden:nobody")))],
+        &[
+            (1, words("to a word")),
+            (words::TO, Value::Text(n("eden:nobody"))),
+        ],
     );
     let (k, a) = kind(&send(&r.world, &bad));
     assert_eq!(k, 2, "a parameter 2 that is no id is refused, not {a}");
@@ -618,12 +633,21 @@ fn i8719_a_say_to_a_named_soul_records_its_addressee() {
             continue;
         }
         for e in Part::read(&rec).unwrap().effects {
-            for ev in e.events.iter().flatten().filter(|ev| ev.name.as_str() == SAID) {
+            for ev in e
+                .events
+                .iter()
+                .flatten()
+                .filter(|ev| ev.name.as_str() == SAID)
+            {
                 named.push(replica::speech::addressee(ev));
             }
         }
     }
-    assert_eq!(named, [Some(b1), Some(b1), None], "say, shout, say to no one");
+    assert_eq!(
+        named,
+        [Some(b1), Some(b1), None],
+        "say, shout, say to no one"
+    );
 }
 
 /// Every file of a stream's folder but its text files, by name: what a removal never changes.

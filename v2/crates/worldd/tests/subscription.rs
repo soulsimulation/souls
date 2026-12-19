@@ -1996,7 +1996,10 @@ fn i8719_a_members_line_to_a_named_soul_in_reach_reaches_it_and_no_other_outside
         ["thank you, we will be quick"],
         "the Soul it was said to, in reach, not a member"
     );
-    assert!(words(beside).is_empty(), "the outsider beside it overhears nothing");
+    assert!(
+        words(beside).is_empty(),
+        "the outsider beside it overhears nothing"
+    );
     assert!(words(far).is_empty(), "8 m away: out of the say's reach");
     assert_eq!(
         words(b),
@@ -2011,7 +2014,11 @@ fn i8719_a_members_line_to_a_named_soul_in_reach_reaches_it_and_no_other_outside
     assert_eq!(
         got[&a],
         [
-            ("thank you, we will be quick".to_string(), Some(2), Some(true)),
+            (
+                "thank you, we will be quick".to_string(),
+                Some(2),
+                Some(true)
+            ),
             ("and you, over there".to_string(), Some(1), Some(false)),
             ("are you still here".to_string(), Some(1), Some(false)),
             ("just us".to_string(), Some(1), None),
@@ -2040,11 +2047,18 @@ fn i8719_a_lecturers_line_to_a_named_passer_by_reaches_it_and_no_other_outsider(
     ]);
     let words = |b: Id| -> Vec<&str> { got[&b].iter().map(|(w, ..)| w.as_str()).collect() };
     assert_eq!(words(named), ["yes, the hall closes early"]);
-    assert!(words(beside).is_empty(), "2 m away, not a member, not named");
+    assert!(
+        words(beside).is_empty(),
+        "2 m away, not a member, not named"
+    );
     assert_eq!(words(back), ["yes, the hall closes early", "where were we"]);
     assert_eq!(
         got[&speaker][0],
-        ("yes, the hall closes early".to_string(), Some(2), Some(true))
+        (
+            "yes, the hall closes early".to_string(),
+            Some(2),
+            Some(true)
+        )
     );
 }
 

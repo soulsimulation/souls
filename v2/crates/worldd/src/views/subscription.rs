@@ -1113,7 +1113,14 @@ impl Hub {
                 {
                     // An offer to each body asked, its decline to the asker, its lapse to the asker and those it names (E8,
                     // C2): addressed like speech.
-                    said.push((bytes_of(e.to_value())?, to, readers.clone(), None, None, None));
+                    said.push((
+                        bytes_of(e.to_value())?,
+                        to,
+                        readers.clone(),
+                        None,
+                        None,
+                        None,
+                    ));
                 }
             }
             if !members.is_empty() {
