@@ -162,6 +162,10 @@ pub fn defs(kinds: &Kinds) -> Defs {
 /// (the import's field 27, `import_eden::F_ENTRY`: a Mars sink borrows `eden:sink`).
 pub const F_ENTRY: u64 = 27;
 
+/// #8725: a take or put of a thing a body uses a place of, or of what such a thing rests on, and a remove of the node
+/// a body is on or in, are refused by this name ([`Cx::not_in_use`]).
+pub const THING_IN_USE: &str = "thing-in-use";
+
 /// `kind`'s entry in `by_kind`: by its full name, or, for a kind written without its hash, the one revision loaded of
 /// that `namespace:name`.
 fn of_kind<'m, T>(by_kind: &'m BTreeMap<String, T>, kind: &str) -> Option<&'m T> {
@@ -481,6 +485,9 @@ pub(crate) struct Cx<'a> {
     pub node: Id,
     /// The things other runs reserve: none is removed, nor anything holding one.
     pub reserved: &'a [Id],
+    /// #8725: each thing a body uses a place of (sits, lies or is joined at, is on its way into, climbs down), with that
+    /// body ([`crate::slots::Slots::in_use`]): none is taken or put, nor anything it rests on.
+    pub used: &'a [(Id, Id)],
     /// The effect's instant, world time (C24: a timed field settles to it, a timer counts from it).
     pub now: Micros,
     /// The world's stocked containers (#4837): a make of a stock's kind at one carries its pile's top row.
@@ -1065,7 +1072,7 @@ impl Cx<'_> {
                         .find(|b| *b != thing && self.view.within(*b, thing))
                 {
                     return refuse(
-                        "thing-in-use",
+                        THING_IN_USE,
                         format!("{} is on or in {}", show(b), show(thing)),
                     );
                 }
@@ -1280,11 +1287,33 @@ impl Cx<'_> {
 
     /// BUILDSAFE for a take or a put (C24): a thing another run reserves, or one holding such a thing (a seat a body
     /// uses, a bed it lies in), is refused `thing-reserved`, never moved from under it.
+    ///
+    /// #8725: so is one a body uses a place of, or one such a thing rests on (a seat, a bed, a join point, the same for
+    /// every thing that offers places): refused `thing-in-use`, naming the body and the way out, and nothing moves.
     fn not_in_use(&self, thing: Id) -> R<()> {
-        match self.reserved.iter().find(|t| self.view.within(**t, thing)) {
-            Some(t) => refuse(
+        if let Some(t) = self.reserved.iter().find(|t| self.view.within(**t, thing)) {
+            return refuse(
                 "thing-reserved",
                 format!("{} is held by another run", show(*t)),
+            );
+        }
+        match self.used.iter().find(|(t, _)| self.view.within(*t, thing)) {
+            Some((t, b)) if *b == self.body => refuse(
+                THING_IN_USE,
+                format!(
+                    "{} uses a place of {}; next: leave it first, then ask again",
+                    show(*b),
+                    show(*t)
+                ),
+            ),
+            Some((t, b)) => refuse(
+                THING_IN_USE,
+                format!(
+                    "{} uses a place of {}; next: ask {} to leave it, or wait until it is free, then ask again",
+                    show(*b),
+                    show(*t),
+                    show(*b)
+                ),
             ),
             None => Ok(()),
         }

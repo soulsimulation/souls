@@ -157,9 +157,35 @@ fn declared(
     (places, own, holds)
 }
 
-/// Whether `thing` rests under a floor in `tree`: neither it nor any node between it and the floor it is over is in
-/// a slot (a hand's, a carry's frame's, a shelf's), so its pose is its own and no holder's.
-fn at_rest(tree: &Tree, ground: Option<Id>, mut node: Id) -> bool {
+/// What holds a thing in its slot, as [`at_rest`] reads it: a body ([`Controller`](sim::controller::Controller)),
+/// an activity's node (its entry declares roles: a carry's frame, which its crew moves) and a thing that moves on a
+/// course or runs its seats with a cabin ([`Slots::moves`]) each move what is in their slots; every other thing rests
+/// it there (#8726: a stool put on a shelf, a chair put into a slot of a table).
+pub struct Holders<'a> {
+    pub controller: &'a sim::controller::Controller,
+    pub slots: &'a Slots,
+    pub entries: &'a Json,
+}
+
+impl Holders<'_> {
+    /// Whether `node` (in `tree`) moves what is in its slots.
+    fn moves(&self, tree: &Tree, node: Id) -> bool {
+        if self.controller.ids().any(|b| b == node) || self.slots.moves(node) {
+            return true;
+        }
+        let Some(n) = tree.handle(node).and_then(|h| tree.node(h)) else {
+            return true;
+        };
+        entry_of(tree, self.entries, n.kind().as_str(), n.fields())
+            .is_some_and(|e| e.get("roles").is_some())
+    }
+}
+
+/// Whether `thing` rests under a floor in `tree`: no node between it and the floor it is over is held, so its pose is
+/// its own and no mover's. A node in a slot rests when what gives the slot moves nothing in it ([`Holders::moves`])
+/// and rests itself (#8726: start-up and a creator's edit register a thing in a slot of a resting thing, so an
+/// ordinary put there does too); one in a hand or on a carry's frame is held.
+fn at_rest(tree: &Tree, ground: Option<Id>, holders: &Holders, mut node: Id) -> bool {
     for _ in 0..64 {
         let Some(n) = tree.handle(node).and_then(|h| tree.node(h)) else {
             return false;
@@ -170,7 +196,7 @@ fn at_rest(tree: &Tree, ground: Option<Id>, mut node: Id) -> bool {
         let Some(parent) = n.parent() else {
             return false;
         };
-        if n.slot().is_some() || n.place().is_none() {
+        if n.place().is_none() || (n.slot().is_some() && holders.moves(tree, parent)) {
             return false;
         }
         node = parent;
@@ -187,10 +213,12 @@ fn at_rest(tree: &Tree, ground: Option<Id>, mut node: Id) -> bool {
 ///
 /// What rests on a moved thing moved with it, so each node under one of `moved` is asked too.
 ///
-/// Left as they are: a thing still held or riding a carry (its move is not done, or failed: the old places stay
-/// usable), one a body is in or climbs down (an occupied place is never changed), one that moves on a course or whose
-/// seats run with their cabin (a creator's edit registers its runs; [`Slots::follow`] passes both over), and one whose
-/// entry now places none of its slots under a floor. Returns the things registered again.
+/// #8726: a thing still held (in a hand, riding a carry) offers no place until it is set down: its places are taken
+/// back ([`Slots::withhold`]) and follow it once it rests. One a body is in or climbs down is left as it is (an
+/// occupied place is never changed) and read again once no body uses it: each call also reads the things
+/// [`Slots::to_read_again`] names, moved or not. Left as they are too: one that moves on a course or whose seats run
+/// with their cabin (a creator's edit registers its runs; [`Slots::follow`] passes both over), and one whose entry now
+/// places none of its slots under a floor. Returns the things registered again.
 pub fn follow(
     slots: &mut Slots,
     town: &mut sim::walk::town::Town,
@@ -203,17 +231,38 @@ pub fn follow(
     let mut done = BTreeSet::new();
     let mut buildings = None;
     // What rests on a moved thing moved with it: every node under each, with its own places.
-    let mut all = BTreeSet::new();
+    let mut all: BTreeSet<Id> = slots.to_read_again(c).into_iter().collect();
     for &node in moved {
         subtree(tree, node, &mut all);
     }
     for thing in all {
-        if slots.place(thing).is_none()
-            || slots.climbing_on(c, thing).is_some()
-            || !at_rest(tree, ground, thing)
-        {
+        if slots.place(thing).is_none() {
             continue;
         }
+        if slots.climbing_on(c, thing).is_some() {
+            slots.moved_in_use(thing);
+            continue;
+        }
+        let held = {
+            let holders = Holders {
+                controller: c,
+                slots,
+                entries,
+            };
+            !at_rest(tree, ground, &holders, thing)
+        };
+        if held {
+            // A body in one of its places stays there (#8725 refuses taking it from under the body); a place is read
+            // again once it rests and no body uses it.
+            if slots.holder(thing).is_some() {
+                slots.moved_in_use(thing);
+            } else {
+                slots.withhold(thing, true);
+            }
+            continue;
+        }
+        // At rest: offered again where it is, followed below when its entry reads.
+        slots.withhold(thing, false);
         let Some(n) = tree.handle(thing).and_then(|h| tree.node(h)) else {
             continue;
         };

@@ -4799,7 +4799,8 @@ impl Clock {
                 }
             }
         }
-        if moved.is_empty() {
+        // #8726: a thing that moved while a place of it was in use is read again once its last user leaves.
+        if moved.is_empty() && b.slots.to_read_again(&b.runner.controller).is_empty() {
             return;
         }
         let tree = self.replica.tree();
