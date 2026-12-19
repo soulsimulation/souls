@@ -65,6 +65,7 @@ use sim::timers::DueList;
 mod carry_room;
 mod fit_room;
 mod holding_stance;
+mod lift_room;
 mod raise;
 /// The steps a joined activity's members are given, from its entry and the world (the fifth order).
 #[path = "steps.rs"]
@@ -3927,6 +3928,37 @@ impl Engine {
                         .and_then(|h| tree.node(h))
                         .map(|n| n.audience())
                         .ok_or_else(|| refusal("activity-missing", show(activity)))?;
+                    // #8446: a load lifted by two opposed side holds keeps its own place and turn and goes straight up.
+                    let by_sides = self.by_side_holds(&tree, board, &load, lay.1, crew)?;
+                    if by_sides {
+                        // It is never turned to its carriers' line, and a way to a destination is searched for a load
+                        // held along that line: not proven for this one.
+                        if to.is_some() {
+                            return Err(refusal(
+                                "carry-unproven",
+                                format!(
+                                    "{}: a load lifted by its side holds is not turned, so its way to a destination \
+                                     is not proven; next: carry:lift it with no destination, then walk it",
+                                    show(board)
+                                ),
+                            ));
+                        }
+                        // The whole rise before it changes hands: past every fixed thing and seated part of its
+                        // ground, low ones too, read as its carriers' floor has them and as its steps will.
+                        let fixed = fixed_seated(&tree, &self.loads, ground)
+                            .map_err(|e| refusal("carry-geometry", e))?
+                            .0;
+                        let floor = (f.y + k.y) / 2;
+                        let from = load.lying(lay)?;
+                        let up = Carry::straight_up(from, Carry::pose_at(f, k, load.carried)?);
+                        sim::activity::carry::rise_way(
+                            &fixed.seen_from(floor),
+                            &load,
+                            from,
+                            up,
+                            floor,
+                        )?;
+                    }
                     let fixed = match to {
                         Some(_) => {
                             // #5571: the parts seated on the ground are in the load's way too, but never the load's
@@ -3992,7 +4024,10 @@ impl Engine {
                     // #7128: it is written with the walkers' maps at the next tick, so it starts then; one written
                     // later starts when it is ([`Engine::lift_written`]).
                     let start = now + sim::activity::carry::HOIST_TICK;
-                    let times = carry.lift(&mut tree, start, f, k, lay, transfer)?;
+                    let times = match by_sides {
+                        true => carry.lift_held(&mut tree, start, f, k, lay, transfer)?,
+                        false => carry.lift(&mut tree, start, f, k, lay, transfer)?,
+                    };
                     carry.sides = sides
                         .iter()
                         .map(|(b, at)| (*b, Carry::place_of(f, k, *at)))
@@ -6861,14 +6896,71 @@ impl Engine {
             let holding = lifted.carriers(load.held()?)?;
             // E210: at the load's own height, its grips where a standing body holds it.
             let node = Carry::pose_at(f, k, load.carried)?;
-            lifted
-                .reach(load.held()?, node, xz(middle), axis)
-                .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
-            crate::assembly::out_of_reach(&holding, node)
-                .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
+            // #8446: by two opposed side holds the load is not brought between its carriers: it goes straight up
+            // from where it lies, so each hand is judged at its own hold there and at carrying height, and nobody,
+            // its carriers included, stands where it rises.
+            let stations = match axis {
+                Some(a) if crew == 2 => load.side_stations(names, xz(middle), a)?,
+                _ => None,
+            };
+            let node = match stations {
+                Some([back_at, front_at]) => {
+                    let from = load.lying(lay)?;
+                    let up = Carry::straight_up(from, node);
+                    for at in [from, up] {
+                        for h in &holding {
+                            let Err(r) = crate::assembly::out_of_reach(std::slice::from_ref(h), at)
+                            else {
+                                continue;
+                            };
+                            let to = if h.body == front { front_at } else { back_at };
+                            return Err(refusal(
+                                "carry-grip-out-of-reach",
+                                format!(
+                                    "{}; next: stand at ({}, {}) mm",
+                                    r.detail,
+                                    to[0] / 1000,
+                                    to[1] / 1000
+                                ),
+                            ));
+                        }
+                    }
+                    lift_room::bodies_clear(tree, c, ground, &load, [from, up])?;
+                    up
+                }
+                None => {
+                    lifted
+                        .reach(load.held()?, node, xz(middle), axis)
+                        .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
+                    crate::assembly::out_of_reach(&holding, node)
+                        .map_err(|r| refusal("carry-grip-out-of-reach", r.detail))?;
+                    node
+                }
+            };
             facing = Some((holding, node));
         }
         Ok((load, lay, facing))
+    }
+
+    /// Whether a crew of `crew` lifts `board`, lying turned `lay` and read as `load`, by two opposed side holds
+    /// (#8446, [`Load::side_holds`]): straight up from where it lies and held there off its carriers
+    /// ([`Carry::lift_held`]), never brought to their middle.
+    fn by_side_holds(
+        &self,
+        tree: &Tree,
+        board: Id,
+        load: &Load,
+        lay: replica::pose::Quat,
+        crew: usize,
+    ) -> R<bool> {
+        let Some(names) = tree
+            .handle(board)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| self.grips.for_kind(n.kind().as_str()))
+        else {
+            return Ok(false);
+        };
+        Ok(crew == 2 && load.lies_along(lay)?.is_some() && load.side_holds(names)?.is_some())
     }
 
     /// The part or load crew `activity` was opened on (#5373, #5412): its node's parent, when that is a part or a load.
