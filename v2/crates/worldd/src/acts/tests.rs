@@ -3436,6 +3436,40 @@ fn i7196_a_left_out_things_place_is_the_nearest_free_slot() {
     );
 }
 
+/// #8745: a left-out place is another thing's only when its select says free slots `here` or at the `parent`; one
+/// that lists its choices is given one of them, and a body's place is never a thing's.
+#[test]
+fn i8745_a_left_out_place_is_another_things_only_by_its_select() {
+    let take = |text: &str| parse(text).unwrap();
+    let from = |set: &str| {
+        take(&format!(
+            r#"{{ "type": "slot", "select": {{ "of": "free_slots", "in": "{set}", "anchor": "me", "order": "nearest",
+            "rank": 1 }} }}"#
+        ))
+    };
+    for (set, other) in [("here", true), ("parent", true), ("this", false)] {
+        assert_eq!(selects_other_slot(&from(set)), other, "{set}");
+        assert_eq!(selects_thing_slot(&from(set)), !other, "{set}");
+    }
+    for no in [
+        r#"{ "type": "slot" }"#,
+        r#"{ "type": "thing", "select": { "of": "things", "in": "here" } }"#,
+    ] {
+        assert!(!selects_other_slot(&take(no)), "{no}");
+    }
+    let pegs = take(
+        r#"{ "slots": { "nook": { "admits": "body", "at_mm": [0, 0, 0] }, "a": { "admits": "thing", "at_mm": [1, 0, 0] },
+          "b": { "admits": "thing", "at_mm": [2, 0, 0] } } }"#,
+    );
+    let pick = |take: &Json| thing_slot_pick(&pegs, take, &|_| false, &|p| Some(i128::from(p[0])));
+    assert_eq!(pick(&from("here")).as_deref(), Some("a"));
+    let mut listed = from("here");
+    if let Json::Obj(o) = &mut listed {
+        o.push(("of".into(), take(r#"["b"]"#)));
+    }
+    assert_eq!(pick(&listed).as_deref(), Some("b"));
+}
+
 /// #7196 review: a bicycle the world chooses for `park` is judged within reach from where the put is made (the stand
 /// point the chosen stand names, `front`), not from where the body stands before its walk. A Soul beside its bicycle
 /// 15 m from the rack was accepted by the old rule and the bicycle went into the stand from 15 m away; it is now far

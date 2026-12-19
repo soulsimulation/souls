@@ -31,9 +31,8 @@ fn made_up() -> [(&'static str, Json); 4] {
     };
     let sorter = format!(
         r#"{{ "format": "souls-entry/1", "kind": "test:sorter", "owner": "thing",
-      "forms": {{ "sort": {}, "sort_second": {}, "sort_unsaid": {}, "sort_away": {} }} }}"#,
+      "forms": {{ "sort": {}, "sort_unsaid": {}, "sort_away": {} }} }}"#,
         sort(&format!(r#""type": "slot", {select}"#)),
-        sort(&format!(r#""type": "slot", "of": ["hook_2"], {select}"#)),
         sort(r#""type": "slot""#),
         sort(
             r#""type": "slot", "select": { "of": "free_slots", "kind": "test:locker", "in": "here", "anchor": "me",
@@ -442,15 +441,14 @@ fn i8745_a_full_or_private_board_is_passed_over_and_none_free_says_what_was_soug
     w.run.stop();
 }
 
-/// The made-up table: a held tag goes onto the hook nearest the Soul, or onto the one the argument lists; a place the
-/// form does not say how to choose is still the caller's to name; with both hooks full it says what it sought.
+/// The made-up table: a held tag goes onto the hook nearest the Soul that is free; a place the form does not say how to
+/// choose is still the caller's to name; with both hooks full it says what it sought.
 #[test]
 fn i8745_a_made_up_tables_place_is_filled_by_its_select_alone() {
     let hooks = |n: u64| -> Vec<_> { (1..=n).map(|s| (id(130 + s), TAG, pegs(), s)).collect() };
     for (form, full, then) in [
         ("test:sort", 0, Ok(1)),
         ("test:sort", 1, Ok(2)),
-        ("test:sort_second", 0, Ok(2)),
         ("test:sort_unsaid", 0, Err(("arg-missing", "hook"))),
         (
             "test:sort",
@@ -496,7 +494,8 @@ fn i8745_two_things_as_near_are_refused_ambiguous() {
 
 /// Two Souls who leave the place out in one tick, with one patch free on the nearer board: both are given it, the
 /// first mounts, the second is refused by name when it comes to put, its paper in its hand, and asked again it is
-/// given a patch of the other board. Run twice from the start, and read back from its log, it is the same world.
+/// given a patch of the other board. Read back from its log it is the same world, by its hash, and run again from the
+/// start each Soul has the same answer and each paper the same patch.
 #[test]
 fn i8745_two_souls_given_one_place_at_once_never_share_it_and_a_replay_is_the_same() {
     use replica::hash::state_hash;
@@ -549,7 +548,8 @@ fn i8745_two_souls_given_one_place_at_once_never_share_it_and_a_replay_is_the_sa
         let read = state_hash(again.now().tree()).expect("a hash");
         again.run.stop();
         assert_eq!(hash, read, "the log reads back to the same world");
-        hash
+        // A fresh run's state also holds when it was started, so two are compared by their answers and places.
+        (got, papers().map(|p| parent(&r, p)))
     };
     assert_eq!(once(), once(), "the same acts choose the same places");
 }
