@@ -63,7 +63,8 @@
 //!     passed, with [`SETTLE_US`] more for its last records to be synced, the open stretch is written, so a burst after a
 //!     still while is on the page within the usual lag rather than waiting for the next record. With nothing open, the
 //!     pointer says the world is still up to world-now less [`SETTLE_US`] (`quiet(until)`), every [`QUIET_EVERY_US`] of
-//!     world time (the public stream's every [`PUBLIC_QUIET_EVERY_US`]); a page plays a still world to there, and no
+//!     world time (the public stream's every [`PUBLIC_QUIET_EVERY_US`], and only once its part writer has nothing
+//!     left to write, so on a slow disk none waits ahead of a part, #8092); a page plays a still world to there, and no
 //!     empty part is ever written (rule 3). A record that reaches the writer later than [`SETTLE_US`] after its world
 //!     time is still written, in its own stretch; a page that has drawn past it has missed only its motion, never its
 //!     state. The public writer, told how far the world has handed its records ([`PublicWriter::reached`]), waits for
@@ -2216,6 +2217,11 @@ impl FilesThread {
             Some(e) => Err(e.clone()),
             None => Ok(()),
         }
+    }
+
+    /// Whether a step handed over is not done yet.
+    fn busy(&self) -> bool {
+        self.undone.load(Ordering::Acquire) > 0
     }
 
     /// `op` handed to the thread, waiting while its queue is full ([`FILES_WINDOW`]).
@@ -5332,6 +5338,13 @@ impl<S: ObjectStore> PublicWriter<S> {
                 .quiet_from
                 .is_some_and(|q| quiet < q.saturating_add(PUBLIC_QUIET_EVERY_US))
         {
+            return Ok(false);
+        }
+        // #8092: none while the part writer has a step waiting or at hand. Each is synced, and on a disk whose sync takes
+        // longer than PUBLIC_QUIET_EVERY_US they queued faster than they were written, every one but the newest already
+        // out of date, and the next part waited behind them all (6 still seconds, a part 14 s late). The first idle
+        // after the writer is done makes one, up to then; a sleeping world's, its last, is always made.
+        if self.asleep.is_none() && self.files.as_ref().is_some_and(FilesThread::busy) {
             return Ok(false);
         }
         let mut lap = prof::Lap::start();
