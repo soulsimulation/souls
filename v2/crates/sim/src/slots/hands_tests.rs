@@ -28,11 +28,11 @@ use crate::timers::DueList;
 
 const FAMILIES: &str = include_str!("../../../replica/fixtures/bodies/families.diag");
 
-/// The kinds: one place, a two-handed walker, a handless family, two things held in one hand, a stand with one slot,
+/// The kinds: one place, a walker of two hands that wears a thing in a third slot, a handless family, two things held in one hand, a stand with one slot,
 /// a table with two, a thing with a point to press, and a crate held in two hands (#5608). Section 18 says how a thing moves.
 const KINDS: &str = r#"
 {1: "test:ground", 2: "place", 11: ["body", "thing"]}
-{1: "test:walker", 2: "family", 6: {1: ["thing"], 2: ["thing"]}}
+{1: "test:walker", 2: "family", 6: {1: ["thing"], 2: ["thing"], 3: ["thing"]}}
 {1: "test:hound", 2: "family"}
 {1: "test:mug", 2: "thing", 18: {1: "one_hand"}}
 {1: "test:pole", 2: "thing", 18: {1: "one_hand"}}
@@ -851,4 +851,45 @@ fn i8632_a_kind_reads_without_namespace_and_revision() {
         "a kind with no name of its own names nothing: {}",
         unnamed.detail
     );
+}
+
+/// #8800: a carrier's hands, asked for a grip of one hand and of two: by what its hands hold, a thing worn in none.
+#[test]
+fn i8800_a_grip_asks_for_the_hands_the_carrier_has_free() {
+    const NEXT: &str = "{1: 10, 2: \"test:hound\", 3: 9, 4: 1}";
+    let walker = id(2);
+    let all = hands(&families().0);
+    assert_eq!(all.len(), 2);
+    let load = id(8);
+    // What the walker has, and whether a grip of one hand and of two is free.
+    let rows = [
+        ("", [true, true]),
+        ("{1: 11, 2: \"test:crate\", 3: 2, 4: 3}", [true, true]),
+        ("{1: 11, 2: \"test:mug\", 3: 2, 4: 1}", [true, false]),
+        ("{1: 11, 2: \"test:mug\", 3: 2, 4: 2}", [true, false]),
+        ("{1: 11, 2: \"test:crate\", 3: 2, 4: 1}", [false, false]),
+        (
+            "{1: 11, 2: \"test:mug\", 3: 2, 4: 1}, {1: 12, 2: \"test:pole\", 3: 2, 4: 2}",
+            [false, false],
+        ),
+    ];
+    for (more, free) in rows {
+        let text = match more {
+            "" => WORLD.to_owned(),
+            _ => WORLD.replace(NEXT, &format!("{NEXT}, {more}")),
+        };
+        let (tree, rules) = load_world(&text);
+        for (need, free) in [1, 2].into_iter().zip(free) {
+            let r = super::free_for_grip(&tree, &rules, walker, &all, need, load);
+            println!("#8800 {more:?}, a grip of {need}: {r:?}");
+            assert_eq!(r.is_ok(), free, "{more}: a grip of {need}");
+            let Err(r) = r else { continue };
+            assert_eq!(r.name, "hands-full");
+            let show = replica::world_model::show;
+            for said in [show(walker), show(id(11)), show(load)] {
+                assert!(r.detail.contains(&said), "{}", r.detail);
+            }
+            assert!(r.detail.contains("next:"), "{}", r.detail);
+        }
+    }
 }

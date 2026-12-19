@@ -2094,6 +2094,26 @@ impl Forms {
             Actor::Soul(s) => s,
             _ => body,
         };
+        // #8800: nothing is taken or made into a hand while all the body's hands are on a crew's load: refused before any
+        // step. Where the entries are written asks again, hand by hand ([`hands::still_off_load`]).
+        let into_hand = effects.iter().any(|e| {
+            matches!(
+                e,
+                form_runner::Effect::Take { .. }
+                    | form_runner::Effect::Make {
+                        into: form_runner::Place::Hand,
+                        ..
+                    }
+            )
+        });
+        if into_hand
+            && let Some(on) = hands::on_load(w.tree, body)
+            && w.controller
+                .claims(body)
+                .is_some_and(|b| hands::hands(b.family()).len() <= on.hands)
+        {
+            return Err(hands::hands_on_load(body, on));
+        }
         // A take of a thing in another body's hand is refused before any step, naming the holder (#5275): nothing
         // walks or reaches for it. Where the thing is counts this tick's entries (a take earlier in the tick). Its
         // effect asks again at contact (`amounts`), as every take into a hand does.
