@@ -33,6 +33,16 @@ fn a_build_stopped_for_good_sets_its_part_down_and_goes_on_when_the_thing_is_gon
     waits("member-wait-fixed", Some((Blocker::Fixed, clear)));
 }
 
+/// #8717 part 1b, a leave in that wait. Asked before the ten seconds are up, the leaver's own step sets the part down
+/// and the place is not passed over. Asked as the world's set-down begins, the leave is answered when the load rests
+/// and the place is passed over as decided.
+#[test]
+fn a_carrier_who_leaves_a_build_stopped_for_good_is_let_go_with_the_part_at_rest() {
+    let clear = waits("member-wait-clear-e", None);
+    waits("member-wait-fixed-leave", Some((Blocker::Fixed, clear)));
+    waits("member-wait-fixed-leave-late", Some((Blocker::Fixed, clear)));
+}
+
 /// A body that is no member of the build stands beside that way, and later walks off. A member who holds nothing
 /// leaves during the wait.
 #[test]
@@ -496,6 +506,63 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 assert_eq!(wait.tested, Some(0), "{wait:?}");
                 assert_eq!((wait.body, wait.thing, wait.loose), (None, thing, false));
                 assert_ne!(where_is(&w, stock).0, Some(w.ground), "the crew holds it");
+                let passed_over = || {
+                    looked(served_copy(&w).0.tree()).filter(|w| w.words.starts_with("place "))
+                };
+                let member = |n: usize| {
+                    joined(served_copy(&w).0.tree())
+                        .iter()
+                        .any(|m| m.body == bodies[n])
+                };
+                if tag.ends_with("-leave") {
+                    // A carrier asks to leave in the wait, before the ten seconds are up: its own safe step sets the
+                    // part down, the count stops and the place is not passed over.
+                    assert!(waited < Duration::from_secs(8), "{waited:?}");
+                    crew[0].send("activity:leave", parent, BTreeMap::new());
+                    let from = world_tick(&w);
+                    while where_is(&w, stock).0 != Some(w.ground) || member(0) {
+                        assert_eq!(passed_over(), None, "{tag}: not passed over");
+                        assert!(
+                            world_since(&w, from) < Duration::from_secs(30),
+                            "{tag}: the leaver sets the part down and is out: {:?}, member {}",
+                            where_is(&w, stock),
+                            member(0)
+                        );
+                        pass(&w, Duration::from_millis(250));
+                    }
+                    assert_eq!(passed_over(), None, "{tag}: not passed over");
+                    eprintln!(
+                        "{tag}: down and out {:?} after the leave was asked",
+                        world_since(&w, from)
+                    );
+                    return blocked_by.expect("a blocked build").1;
+                }
+                if tag.ends_with("-leave-late") {
+                    // A carrier asks to leave as the world's set-down begins: no second one is asked, the leave is
+                    // answered when the load rests, and the place is passed over as decided.
+                    while world_since(&w, blocked_at) < Duration::from_millis(10_300) {
+                        pass(&w, Duration::from_millis(100));
+                    }
+                    let held = where_is(&w, stock).0 != Some(w.ground);
+                    crew[0].send("activity:leave", parent, BTreeMap::new());
+                    let from = world_tick(&w);
+                    while where_is(&w, stock).0 != Some(w.ground) || member(0) || passed_over().is_none() {
+                        assert!(
+                            world_since(&w, from) < Duration::from_secs(30),
+                            "{tag}: the part rests, the leaver is out, the place is passed over: {:?}, member {}, {:?}",
+                            where_is(&w, stock),
+                            member(0),
+                            looked(served_copy(&w).0.tree())
+                        );
+                        pass(&w, Duration::from_millis(250));
+                    }
+                    eprintln!(
+                        "{tag}: asked while the part was {}; at rest, out and passed over {:?} later",
+                        if held { "still held" } else { "already down" },
+                        world_since(&w, from)
+                    );
+                    return blocked_by.expect("a blocked build").1;
+                }
                 // Ten seconds from the first refusal, and the lowering: the part rests on the ground and the build
                 // says its place is passed over, with the same name and fact.
                 let passed = loop {

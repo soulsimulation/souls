@@ -3103,9 +3103,14 @@ impl Engine {
         let stale = || refusal("member.work-changed", show(crew));
         let parent = member_parent(tree, crew).ok_or_else(stale)?;
         if self.working(c, crew, now) || self.raise_parked(crew) || self.kept.contains_key(&crew) {
-            // #8717: nothing is asked of this crew on this pass, so nothing is said of its settling either.
+            // #8717: nothing is asked of this crew on this pass, so nothing is said of its settling either. A crew
+            // with a leave kept is not counted either: the leaver's own step sets the part down (part 1b).
+            let leaving = self.kept.contains_key(&crew);
             if let Some(asm) = self.asm.as_mut() {
                 asm.settled(crew);
+                if leaving {
+                    asm.unstalled(crew);
+                }
             }
             return Ok(None);
         }
@@ -3213,23 +3218,13 @@ impl Engine {
             e.act(tree, c, &mut b.slots, &b.town, &a, now)
         };
         let Some(carry) = carry else {
-            // #8717 part 1b: the world set this crew's part down and its place is passed over. The crew is given no
-            // goal and no load, so its workers are released as after any finished work; it takes the part up no more.
+            // #8717 part 1b: the world set this crew's part down and its place is passed over. The part is not taken
+            // up again for that place while it is; the crew's goal is emptied as after any set-down.
             if self
                 .asm
                 .as_ref()
                 .is_some_and(|a| a.skipped(plan, slot).is_some())
             {
-                use sim::activity::carry::{F_GOAL, F_LOAD};
-                let empty = Value::Array(vec![]);
-                let mut tr = tree.frozen();
-                self.set_goal(
-                    &mut tr,
-                    now,
-                    crew,
-                    vec![(F_GOAL, empty.clone()), (F_LOAD, empty)],
-                )?;
-                self.collect(None);
                 return Ok(None);
             }
             if n.parent() != Some(ground) || n.slot().is_some() {
