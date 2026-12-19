@@ -110,12 +110,13 @@ pub fn record(dir: &Path, seconds: u64) -> R<Vec<Id>> {
         let parts: Vec<Vec<u8>> = queue.borrow_mut().drain(..).collect();
         for bytes in parts {
             let part = Part::read(&bytes)?;
+            let unseen = indexer.unseen(&part.effects, &before);
             for e in &part.effects {
                 after.apply_entry(&header, e)?;
                 view.step(&before, e, &after, &redactions)?;
                 before.apply_entry(&header, e)?;
             }
-            index(indexer.feed(&part.effects, &after)?)?;
+            index(indexer.feed(&part.effects, &unseen, &after)?)?;
             let records: Vec<Value> = view.take().into_iter().map(|(_, r)| r).collect();
             if !records.is_empty() {
                 let frame = Value::Map(BTreeMap::from([(8, Value::Array(records))]));
