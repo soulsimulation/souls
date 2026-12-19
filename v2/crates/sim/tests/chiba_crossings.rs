@@ -548,8 +548,7 @@ fn risen_through(line: &[Vec3], solids: &[Solid]) -> Vec<(usize, i64)> {
 ///   every approach from the lower level to the first upper level (#8413).
 /// - Eden's cottages: the flight's top corner lies on the end wall's face, half the body in the wall.
 /// - Eden's towers and lighthouse: each flight's arrival passes through the first block of the next flight up.
-const REFUSED: &[(&str, &str)] = &[
-];
+const REFUSED: &[(&str, &str)] = &[];
 
 /// [`REFUSED`]'s crossings of `world`, as [`sweep`] names them.
 fn listed(world: &str) -> BTreeSet<String> {

@@ -85,7 +85,7 @@ pub fn in_the_way(line: &[Vec3], solids: &[Solid], reach: i64) -> Vec<Met> {
 ///   below the solid's top: part of the body is still over the place its centre left the solid by when the solid's
 ///   top is a step or less over its feet, where a box on a floor stops blocking it.
 /// - Every pass on which the body's span meets the solid's is carried, and so is some pass in every run of
-///   stretches on which the body meets the solid ([`met`]'s test of a stretch). One pass over its top does not
+///   stretches on which the body meets the solid ([`met`]'s test of a stretch), or on the stretch next to the run. One pass over its top does not
 ///   excuse another through it, nor a meeting elsewhere on the line that never comes over it.
 /// - Nowhere the line passes over the outline do the feet stand more than a step below the solid's underside: there
 ///   part of the body's span would be under it, and what is over a body does not carry it.
@@ -153,6 +153,9 @@ pub fn carries(line: &[Vec3], s: &Solid, reach: i64) -> bool {
     let mut open: Option<usize> = None;
     let mut runs: Vec<Vec<usize>> = Vec::new();
     let mut in_run = false;
+    // The pass with a part on the stretch before: a run takes the pass on the stretch next to it at either end too
+    // (a ladder beside a deck, then the step onto its top).
+    let mut beside: Option<usize> = None;
     // The feet's height below which the body's span is wholly under the solid.
     let clear_under = i128::from(s.y0) - i128::from(BODY_HIGH) * 1000;
     let mut walked: i128 = 0;
@@ -187,9 +190,11 @@ pub fn carries(line: &[Vec3], s: &Solid, reach: i64) -> bool {
         // The run of meeting stretches this one belongs to, if the body meets the solid on it.
         let meeting = stretch_meets(a, b, s, reach);
         if meeting && !in_run {
-            runs.push(Vec::new());
+            runs.push(beside.into_iter().collect());
         }
+        let ended = in_run && !meeting;
         in_run = meeting;
+        beside = None;
         let before = open.take();
         if let Some(t) = part {
             // The feet at each end of the part, against the heights between which the body's span meets the solid's.
@@ -210,9 +215,10 @@ pub fn carries(line: &[Vec3], s: &Solid, reach: i64) -> bool {
                     passes.len() - 1
                 }
             };
-            if meeting && runs.last().is_some_and(|run| !run.contains(&k)) {
+            if (meeting || ended) && runs.last().is_some_and(|run| !run.contains(&k)) {
                 runs.last_mut().unwrap().push(k);
             }
+            beside = Some(k);
             if t[1].0 == t[1].1 {
                 open = Some(k);
             }
@@ -226,7 +232,10 @@ pub fn carries(line: &[Vec3], s: &Solid, reach: i64) -> bool {
         .map(|(o, _)| o[0] <= o[1] && highs.iter().any(|h| h[0] - o[1] < r && o[0] - h[1] < r))
         .collect();
     carried.contains(&true)
-        && passes.iter().zip(&carried).all(|((_, meets), c)| !meets || *c)
+        && passes
+            .iter()
+            .zip(&carried)
+            .all(|((_, meets), c)| !meets || *c)
         && runs.iter().all(|run| run.iter().any(|&k| carried[k]))
 }
 
@@ -566,7 +575,10 @@ mod tests {
         for line in [through_and_over.to_vec(), back(&through_and_over)] {
             assert_eq!(met(&line, std::slice::from_ref(&wall), REACH).len(), 1);
             assert!(!carries(&line, &wall, REACH));
-            assert_eq!(in_the_way(&line, std::slice::from_ref(&wall), REACH).len(), 1);
+            assert_eq!(
+                in_the_way(&line, std::slice::from_ref(&wall), REACH).len(),
+                1
+            );
         }
         // The pass over its top by itself (the line from beside the wall on) is carried.
         assert!(carries(&through_and_over[1..], &wall, REACH));
