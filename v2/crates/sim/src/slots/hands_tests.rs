@@ -19,7 +19,8 @@ use replica::tree::{Rules, Tree};
 use replica::world_model::Audience;
 use replica::world_model::{parse_kinds, parse_world};
 
-use super::{Cx, Holding, Log, Slots, free_for_grip, hands, in_slot};
+use super::hands::free_for_grip;
+use super::{Cx, Holding, Log, Slots, hands, in_slot};
 use crate::controller::Controller;
 use crate::ground::Piece;
 use crate::mover::Surface;
