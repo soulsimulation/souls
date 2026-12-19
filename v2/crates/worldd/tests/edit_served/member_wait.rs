@@ -221,8 +221,8 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let beside = blocked_by.map(|(b, way)| {
         way.beside(match b {
             Blocker::Thing => 750_000,
-            // Two metres deep: its nearer face 150 mm from the way.
-            Blocker::Fixed => 1_150_000,
+            // 1.42 m by 1.1 m: its nearer face 140 mm to 300 mm from the way.
+            Blocker::Fixed => 850_000,
             Blocker::Body | Blocker::Approach => 520_000,
         })
     });
@@ -230,7 +230,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     if let (Some(b @ (Blocker::Thing | Blocker::Fixed)), Some(at)) = (blocker, beside) {
         let mut thing = ground(
             match b {
-                Blocker::Fixed => "mars:generator",
+                Blocker::Fixed => "eden:piano",
                 _ => "mars:pallet_crates",
             },
             (at.x - x * 1000) / 1000,
