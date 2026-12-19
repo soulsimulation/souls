@@ -3486,13 +3486,16 @@ fn public_stream(dir: &Path, served: &mut Served) -> PathBuf {
     }
 }
 
+/// How long a test waits, at most, for the public stream to show what the world has done.
+const STREAM_WITHIN: Duration = Duration::from_secs(60);
+
 /// [`public_samples`] once the public stream shows the world to world time `t` (its newest part's end, or the time it
-/// says nothing happened to), however far behind the world it is. It fails when the stream stands still for a minute.
+/// says nothing happened to); within [`STREAM_WITHIN`], else it fails saying how far the stream got.
 // A real process on the real clock.
 #[allow(clippy::disallowed_methods)]
 fn samples_to(dir: &Path, served: &mut Served, t: i64) -> Vec<(u64, replica::pose::HandOff)> {
     let stream = public_stream(dir, served);
-    let mut last = (None, std::time::Instant::now());
+    let began = std::time::Instant::now();
     loop {
         // No pointer is written before the stream's first one.
         let shown = std::fs::read(stream.join("pointer")).ok().and_then(|b| {
@@ -3502,12 +3505,10 @@ fn samples_to(dir: &Path, served: &mut Served, t: i64) -> Vec<(u64, replica::pos
         if shown.is_some_and(|s| s >= t) {
             return public_samples(dir);
         }
-        if shown != last.0 {
-            last = (shown, std::time::Instant::now());
-        }
         assert!(
-            last.1.elapsed() < Duration::from_secs(60),
-            "the public stream stands still at {shown:?}, before {t}"
+            began.elapsed() < STREAM_WITHIN,
+            "the public stream shows the world to {shown:?} us, {:?} us short of {t}",
+            shown.map(|s| t - s)
         );
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -3587,7 +3588,7 @@ fn i3799_a4_the_public_stream_carries_a_soul_walking_sitting_and_rising() {
     let risen = |s: &[(u64, replica::pose::HandOff)]| {
         s.iter().filter(|(_, h)| h.from == Owner::Slot).count() >= rises
     };
-    while !risen(&samples) && rose_at.elapsed() < Duration::from_secs(60) {
+    while !risen(&samples) && rose_at.elapsed() < STREAM_WITHIN {
         std::thread::sleep(Duration::from_millis(250));
         samples = public_samples(&dir);
     }
@@ -5798,10 +5799,11 @@ fn i3691_the_balloons_fly_their_loops_and_a_soul_rides_one() {
     let p = phase(answers::now());
     std::thread::sleep(Duration::from_micros((period - p + 2_000_000) as u64));
     let off = soul.act("eden:rise", None, BTreeMap::new());
+    let rose = answers::now();
     println!("rise at its home: {off:?}");
-    // What the public stream carries once it shows the world as it was at the rise's answer (#8855): the Soul was on
-    // the ground by then, and how far the stream is behind the world is the machine's, not this test's.
-    let samples = samples_to(&dir, &mut served, answers::now());
+    // The stream trails the world by what the machine makes of it: read once it shows the rise's answer (#8855). The
+    // Soul was out of the basket by then, so the hand-off out of it is in the records up to that time.
+    let samples = samples_to(&dir, &mut served, rose);
     let into = samples
         .iter()
         .find(|(_, h)| h.to == Owner::Slot && h.pose.frame.node == balloon)
@@ -5809,7 +5811,7 @@ fn i3691_the_balloons_fly_their_loops_and_a_soul_rides_one() {
     let out = samples
         .iter()
         .rev()
-        .find(|(_, h)| h.from == Owner::Slot)
+        .find(|(_, h)| h.from == Owner::Slot && h.at <= rose)
         .map(|s| s.1);
     println!("the public stream: into the balloon {into:?}, out of it {out:?}");
     drop(served);
@@ -6200,12 +6202,27 @@ fn a_rise_from_a_ride_is_in_the_public_stream_where_the_world_stands_the_body() 
         }
         said
     };
-    let mut seen = Vec::new();
     for ride in ["e_carousel", "e_balloon"] {
         let on = at_stop("eden:ride", Some(im.nodes[ride]));
         let off = at_stop("eden:rise", None);
+        let rose = answers::now();
         println!("{ride}: ride {on:?}, rise {off:?}");
-        seen.push((ride, on, off));
+        on.unwrap_or_else(|e| panic!("boarded {ride}: {e}"));
+        off.unwrap_or_else(|e| panic!("rose from {ride}: {e}"));
+        // Out of its place by the rise's answer: demanded in what the stream has up to then.
+        let samples = samples_to(&dir, &mut served, rose);
+        let into = samples
+            .iter()
+            .position(|(_, h)| h.to == Owner::Slot && h.pose.frame.node == im.nodes[ride])
+            .unwrap_or_else(|| panic!("{ride}: the hand-off into its place"));
+        let (_, out) = samples[into..]
+            .iter()
+            .find(|(_, h)| h.from == Owner::Slot && h.to != Owner::Slot && h.at <= rose)
+            .unwrap_or_else(|| panic!("{ride}: the hand-off out of its place"));
+        assert_eq!(
+            out.pose.frame.node, im.nodes["ground"],
+            "{ride}: onto the ground"
+        );
     }
     // The step off the seat goes on after the rise's answer: read until the stream has the body at rest.
     let mut samples = samples_to(&dir, &mut served, answers::now());
@@ -6222,22 +6239,6 @@ fn a_rise_from_a_ride_is_in_the_public_stream_where_the_world_stands_the_body() 
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_dir_all(&entries);
     let _ = std::fs::remove_dir_all(&dir);
-    for (ride, on, off) in seen {
-        on.unwrap_or_else(|e| panic!("boarded {ride}: {e}"));
-        off.unwrap_or_else(|e| panic!("rose from {ride}: {e}"));
-        let into = samples
-            .iter()
-            .position(|(_, h)| h.to == Owner::Slot && h.pose.frame.node == im.nodes[ride]);
-        let out = samples
-            .iter()
-            .skip(into.unwrap_or_else(|| panic!("{ride}: the hand-off into its place")))
-            .find(|(_, h)| h.from == Owner::Slot && h.to != Owner::Slot);
-        let (_, h) = out.unwrap_or_else(|| panic!("{ride}: the hand-off out of its place"));
-        assert_eq!(
-            h.pose.frame.node, im.nodes["ground"],
-            "{ride}: onto the ground"
-        );
-    }
     let (_, last) = samples.last().expect("a sample");
     assert_eq!(
         last.pose.frame.node, node,
