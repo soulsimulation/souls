@@ -24,7 +24,7 @@ use sim::links::Kind;
 use sim::links::swept::met;
 use sim::routes::Map;
 use sim::walk::node_of;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const SPEED: i64 = 1_400_000; // µm a second
 const TICK: i64 = 50_000; // µs
@@ -374,14 +374,16 @@ fn chiba_trace(room: bool) {
 /// within its clearance, and how many the reading with room refuses (a solid in the way that does not carry the
 /// line). Each refused one is printed with what is in its way. Holds that no crossing the ends refuse is offered
 /// with room. Then, for the town as it was read (with the open ground), the crossings refused for room. Returns
-/// the crossings refused for room, of buildings read by themselves, counted by the building's kind and definition.
-fn sweep(t: &sim::walk::town::Town, what: &str) -> BTreeMap<String, usize> {
+/// the crossings refused for room, of buildings read by themselves: each as its building's label and its line's two
+/// ends in the building's frame, mm.
+fn sweep(t: &sim::walk::town::Town, what: &str) -> BTreeSet<String> {
     use common::trace::{BODY, CENTRE};
     use sim::ground::HUMAN_RADIUS;
     use sim::links::Building;
     let mut by: BTreeMap<String, [usize; 5]> = BTreeMap::new();
     let mut things: BTreeMap<String, [usize; 2]> = BTreeMap::new();
     let mut under: BTreeMap<String, usize> = BTreeMap::new();
+    let mut refused = BTreeSet::new();
     for b in &t.buildings {
         let Some(h) = t.tree.handle(b.thing) else {
             continue;
@@ -443,6 +445,14 @@ fn sweep(t: &sim::walk::town::Town, what: &str) -> BTreeMap<String, usize> {
             assert_eq!(now.blocked, Some("link-no-room"));
             e[4] += 1;
             of[1] += 1;
+            let crossing = format!(
+                "{}: {:?} to {:?}",
+                label(&t.tree, h),
+                l.line.first().map(|p| mm(*p)),
+                l.line.last().map(|p| mm(*p))
+            );
+            println!("REFUSED-ROW     ({what:?}, {crossing:?}),");
+            assert!(refused.insert(crossing), "two crossings of one name");
             println!(
                 "  {what}: a {:?} of {} with no room for a body: {:?}",
                 l.kind,
@@ -471,11 +481,9 @@ fn sweep(t: &sim::walk::town::Town, what: &str) -> BTreeMap<String, usize> {
     if under.is_empty() {
         println!("{what}: no line offered with room rises through a solid that carries it");
     }
-    let mut refused = BTreeMap::new();
     for (thing, [lines, way]) in things {
         if way > 0 {
             println!("{what}: {thing}: {way} of {lines} crossings refused for room");
-            refused.insert(thing, way);
         }
     }
     let (mut offered, mut shut) = (0, 0);
@@ -529,44 +537,173 @@ fn risen_through(line: &[Vec3], solids: &[Solid]) -> Vec<(usize, i64)> {
     out.into_iter().collect()
 }
 
-/// **The crossings the room check refuses in our worlds** (#8412), by world and by the building's kind and
-/// definition: how many, and what stands in the way. Each is a real crossing a body is walked through a solid on
-/// while `links::WHOLE_BODY` is off, and each waits for its place to be fixed. The list only shrinks: the sweeps
-/// below hold the check's answer equal to it, so a crossing newly refused fails them, and one whose place is fixed
-/// fails them until it is taken off here. When the list is empty, `links::WHOLE_BODY` can go on.
-const REFUSED: &[(&str, &str, usize, &str)] = &[
+/// **The crossings the room check refuses in our worlds** (#8412), each by its world, its building (kind,
+/// definition and where it stands, mm) and its line's two ends in the building's frame, mm. Each is a real crossing
+/// a body is walked through a solid on while `links::WHOLE_BODY` is off, and each waits for its place to be fixed.
+/// The list only shrinks: the sweeps below hold the check's answer equal to it, so a crossing newly refused fails
+/// them, and one whose place is fixed fails them until it is taken off here. When the list is empty,
+/// `links::WHOLE_BODY` can go on. What stands in the way:
+///
+/// - Chiba (the Mars campus): the south and north partitions, the projector table and the box beside it stand on
+///   every approach from the lower level to the first upper level (#8413).
+/// - Eden's cottages: the flight's top corner lies on the end wall's face, half the body in the wall.
+/// - Eden's towers and lighthouse: each flight's arrival passes through the first block of the next flight up.
+const REFUSED: &[(&str, &str)] = &[
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (-60915, 0, -81575): Some([-130, 100, -1630]) to Some([2730, 3500, -1595])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (-66317, 0, -117544): Some([-130, 100, -1630]) to Some([2730, 3500, -1595])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (-87904, 0, -82262): Some([-130, 100, -1630]) to Some([2730, 3500, -1595])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (181517, 9, -70769): Some([198, 100, -1507]) to Some([2402, 2900, -1472])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (251929, 8256, -1584): Some([101, 100, -1801]) to Some([2501, 2900, -1767])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (263188, 1476, 114088): Some([-1143, 100, -630]) to Some([1493, 2800, -595])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (269069, 1400, 127180): Some([423, 100, -962]) to Some([2173, 2800, -927])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (277211, 1946, 114004): Some([158, 100, -630]) to Some([2442, 2800, -595])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (291267, 2907, 107292): Some([315, 100, -909]) to Some([2035, 2800, -874])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (297918, 2348, 99759): Some([376, 100, -901]) to Some([2224, 2800, -866])",
+    ),
+    (
+        "Eden",
+        "eden:cottage core-cottage@3 at (298582, 2593, 113080): Some([305, 100, -880]) to Some([2055, 2800, -845])",
+    ),
+    (
+        "Eden",
+        "eden:lighthouse core-lighthouse@3 at (96000, 100, 188000): Some([-1148, 5300, 919]) to Some([-1456, 7900, -34])",
+    ),
+    (
+        "Eden",
+        "eden:lighthouse core-lighthouse@3 at (96000, 100, 188000): Some([-292, 2700, 1455]) to Some([-1148, 5300, 919])",
+    ),
+    (
+        "Eden",
+        "eden:lighthouse core-lighthouse@3 at (96000, 100, 188000): Some([734, 100, 1343]) to Some([-292, 2700, 1455])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-1000, 0, -78000): Some([-210, 3100, 1048]) to Some([-827, 6100, 662])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-1000, 0, -78000): Some([-827, 6100, 662]) to Some([-1049, 9100, -24])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-1000, 0, -78000): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-161018, 0, -198570): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-165000, 0, -185000): Some([-389, 3100, 1939]) to Some([-1530, 6100, 1224])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-165000, 0, -185000): Some([973, 100, 1781]) to Some([-389, 3100, 1939])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-168982, 0, -171430): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-178570, 0, -188982): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-88000, 0, -158000): Some([-210, 2700, 1048]) to Some([-827, 5300, 662])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-88000, 0, -158000): Some([-827, 5300, 662]) to Some([-1049, 7900, -24])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (-88000, 0, -158000): Some([532, 100, 973]) to Some([-210, 2700, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (114000, 0, 73000): Some([-210, 3100, 1048]) to Some([-827, 6100, 662])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (114000, 0, 73000): Some([-827, 6100, 662]) to Some([-1049, 9100, -24])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (114000, 0, 73000): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (69000, 0, 20000): Some([-210, 2900, 1048]) to Some([-827, 5700, 662])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (69000, 0, 20000): Some([532, 100, 973]) to Some([-210, 2900, 1048])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (82600, 9810, -150000): Some([-210, 3100, 1048]) to Some([-827, 6100, 662])",
+    ),
+    (
+        "Eden",
+        "eden:tower core-tower@3 at (82600, 9810, -150000): Some([532, 100, 973]) to Some([-210, 3100, 1048])",
+    ),
     (
         "the Mars campus",
-        "eden:mars_fidelity_chiba mars-fidelity-chiba@1",
-        5,
-        "every approach from the lower level to the first upper level: the south and north partitions, the \
-         projector table and the box beside it stand on the lines (#8413)",
+        "eden:mars_fidelity_chiba mars-fidelity-chiba@1 at (-14643, 0, -28174): Some([10255, 374, 1425]) to Some([8330, 743, 1425])",
     ),
     (
-        "Eden",
-        "eden:cottage core-cottage@3",
-        11,
-        "the flight's top corner lies on the end wall's face, half the body in the wall",
+        "the Mars campus",
+        "eden:mars_fidelity_chiba mars-fidelity-chiba@1 at (-14643, 0, -28174): Some([10510, 374, 225]) to Some([8330, 743, 225])",
     ),
     (
-        "Eden",
-        "eden:lighthouse core-lighthouse@3",
-        3,
-        "each flight's arrival passes through the first block of the next flight up",
+        "the Mars campus",
+        "eden:mars_fidelity_chiba mars-fidelity-chiba@1 at (-14643, 0, -28174): Some([10510, 374, 825]) to Some([8330, 743, 825])",
     ),
     (
-        "Eden",
-        "eden:tower core-tower@3",
-        18,
-        "each flight's arrival passes through the first block of the next flight up",
+        "the Mars campus",
+        "eden:mars_fidelity_chiba mars-fidelity-chiba@1 at (-14643, 0, -28174): Some([8400, 374, -2600]) to Some([8400, 743, -304])",
+    ),
+    (
+        "the Mars campus",
+        "eden:mars_fidelity_chiba mars-fidelity-chiba@1 at (-14643, 0, -28174): Some([8400, 374, 3050]) to Some([8400, 743, 1430])",
     ),
 ];
 
-/// [`REFUSED`]'s crossings of `world`, as [`sweep`] counts them.
-fn listed(world: &str) -> BTreeMap<String, usize> {
+/// [`REFUSED`]'s crossings of `world`, as [`sweep`] names them.
+fn listed(world: &str) -> BTreeSet<String> {
     (REFUSED.iter())
-        .filter(|(w, ..)| *w == world)
-        .map(|(_, building, n, _)| (building.to_string(), *n))
+        .filter(|(w, _)| *w == world)
+        .map(|(_, crossing)| crossing.to_string())
         .collect()
 }
 

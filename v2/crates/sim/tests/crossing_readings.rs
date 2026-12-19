@@ -313,6 +313,21 @@ fn case(rng: &mut Rng) -> (Vec<Vec3>, Solid, i64) {
     (line, solid, reach)
 }
 
+/// A box by its sides, mm.
+fn box_mm(x: [i64; 2], z: [i64; 2], y: [i64; 2]) -> Solid {
+    Solid {
+        ring: [
+            [x[0] * 1000, z[0] * 1000],
+            [x[1] * 1000, z[0] * 1000],
+            [x[1] * 1000, z[1] * 1000],
+            [x[0] * 1000, z[1] * 1000],
+        ],
+        y0: y[0] * 1000,
+        y1: y[1] * 1000,
+        loose: false,
+    }
+}
+
 /// What the sampled test finds on one case: whether some sample overlaps the box by more than `HAIR` on the plan
 /// and in height (`deep`); whether some sample comes within `slack` of overlapping (`near`); and whether the rule
 /// for what carries a line holds at the samples, taken strictly (`carried_strict`) and with a sample's slack
@@ -326,10 +341,18 @@ struct Sampled {
     carried_loose: bool,
     under_strict: bool,
     under_loose: bool,
+    /// A reading of its own, sample by sample, of what no rule may pass: at some sample the centre is plainly over
+    /// the outline with the body's span plainly through the solid's, and, walking on from there either way while
+    /// the centre stays over the outline (or on its edge, [`EDGE`]) and then no further than the body's reach, the
+    /// feet never come within a step of the solid's top. It asks each such sample, where `carried_*` ask the line as a whole.
+    through: bool,
 }
 
 /// µm: more than the exact test's rounding of a point (half a micrometre each way) and of a length.
 const HAIR: f64 = 4.0;
+
+/// µm: how far outside a box the rule still takes the centre to be on its edge (facts are whole millimetres).
+const EDGE: f64 = 2_000.0;
 
 /// The least distance between a member of `a` and one of `b`, each in rising order; infinite when either is empty.
 fn least_gap(a: &[f64], b: &[f64]) -> f64 {
@@ -358,7 +381,11 @@ fn sampled(line: &[Vec3], s: &Solid, reach: i64, spacing: f64) -> Sampled {
         carried_loose: false,
         under_strict: false,
         under_loose: false,
+        through: false,
     };
+    // Every sample in the line's order: how far along, whether the centre may be over the outline, whether the body
+    // is plainly through the solid there, and whether the feet may be a step below the top or higher.
+    let mut each: Vec<(f64, bool, bool, bool)> = Vec::new();
     // How far along the line (on the plan) each sample is at which the centre is over the outline (strictly,
     // loosely), and each at which the feet are a step below the top or higher (strictly, loosely).
     let (mut over_at, mut high_at): ([Vec<f64>; 2], [Vec<f64>; 2]) = Default::default();
@@ -395,6 +422,12 @@ fn sampled(line: &[Vec3], s: &Solid, reach: i64, spacing: f64) -> Sampled {
             if feet >= y1 - lo - rise - HAIR {
                 high_at[1].push(at);
             }
+            each.push((
+                at,
+                dist <= EDGE + gap + HAIR,
+                dist < -HAIR && overlap > HAIR,
+                feet >= y1 - lo - rise - HAIR,
+            ));
         }
         walked += plan;
     }
@@ -405,14 +438,33 @@ fn sampled(line: &[Vec3], s: &Solid, reach: i64, spacing: f64) -> Sampled {
     // Loosely: a sample's travel and a hair further at each end, and nowhere plainly under it.
     out.carried_loose =
         !out.under_strict && least_gap(&over_at[1], &high_at[1]) < r + 2.0 * spacing + 2.0 * HAIR;
+    // Each unbroken run of samples that may be over the outline with one plainly through the solid: the feet come
+    // near the top somewhere from the reach before it to the reach after it, loosely, or the body is through it.
+    let slack = r + 2.0 * spacing + 2.0 * HAIR + 2.0 * line.len() as f64;
+    let mut i = 0;
+    while i < each.len() {
+        if !each[i].1 {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j + 1 < each.len() && each[j + 1].1 {
+            j += 1;
+        }
+        if each[i..=j].iter().any(|e| e.2) {
+            let (from, to) = (each[i].0 - slack, each[j].0 + slack);
+            out.through |= !each.iter().any(|e| e.3 && e.0 >= from && e.0 <= to);
+        }
+        i = j + 1;
+    }
     out
 }
 
 /// Runs `n` cases from `seed`; returns how many the exact test called met, how many of those it left out as
 /// carrying the line, and how many the sampled test found deep.
-fn differential(seed: u64, n: usize, spacing: f64) -> [usize; 3] {
+fn differential(seed: u64, n: usize, spacing: f64) -> [usize; 4] {
     let mut rng = Rng(seed);
-    let mut counts = [0; 3];
+    let mut counts = [0; 4];
     for k in 0..n {
         let (line, solid, reach) = case(&mut rng);
         let back: Vec<Vec3> = line.iter().rev().copied().collect();
@@ -450,9 +502,17 @@ fn differential(seed: u64, n: usize, spacing: f64) -> [usize; 3] {
             "case {k}: carried, against the rule: {line:?} {:?} {reach}",
             one[0]
         );
+        // The rule asks each pass and each run of meeting stretches; on a line of one stretch there is one of each,
+        // and what the line as a whole plainly satisfies is carried.
         assert!(
-            !found.carried_strict || lifted,
+            !(found.carried_strict && line.len() == 2) || lifted,
             "case {k}: not carried, against the rule: {line:?} {:?} {reach}",
+            one[0]
+        );
+        // The reading of its own: nothing carried is gone through at a sample with no way out over its top.
+        assert!(
+            !lifted || !found.through,
+            "case {k}: carried, and a sampled point is through it with its top out of reach: {line:?} {:?} {reach}",
             one[0]
         );
         let way = !in_the_way(&line, &one, reach).is_empty();
@@ -464,6 +524,7 @@ fn differential(seed: u64, n: usize, spacing: f64) -> [usize; 3] {
         counts[0] += usize::from(exact);
         counts[1] += usize::from(exact && lifted);
         counts[2] += usize::from(found.deep);
+        counts[3] += usize::from(found.through);
     }
     counts
 }
@@ -471,10 +532,24 @@ fn differential(seed: u64, n: usize, spacing: f64) -> [usize; 3] {
 #[test]
 fn the_exact_test_passes_nothing_a_sampled_test_refuses() {
     let n = 10_000;
-    let [met, carried, deep] = differential(0x8412_0001, n, 3_000.0);
+    let [met, carried, deep, through] = differential(0x8412_0001, n, 3_000.0);
     println!(
-        "{n} cases: {met} met by the exact test, {carried} of them carried; {deep} deep by samples"
+        "{n} cases: {met} met by the exact test, {carried} of them carried; {deep} deep by samples, {through} gone through with the top out of reach"
     );
+    assert!(through > n / 20, "{through} gone through");
+    // The reading of its own finds what the whole-line reading passes: a wall gone through at floor level and
+    // passed over later with the feet near its top. Carried as a whole line, gone through by samples; in the way.
+    let wall = [box_mm([1000, 1100], [-400, 1400], [0, 1000])];
+    let line = [
+        Vec3::new(0, 0, 0),
+        Vec3::new(2_000_000, 0, 0),
+        Vec3::new(2_000_000, 800_000, 1_000_000),
+        Vec3::new(0, 800_000, 1_000_000),
+    ];
+    let found = sampled(&line, &wall[0], 340_000, 3_000.0);
+    assert!(found.carried_strict && found.through);
+    assert!(!carries(&line, &wall[0], 340_000));
+    assert_eq!(in_the_way(&line, &wall, 340_000).len(), 1);
     // The cases are worth having: plenty of each answer.
     assert!(met > n / 10 && met < n - n / 10, "{met} met");
     assert!(carried > 10, "{carried} carried");
@@ -486,7 +561,7 @@ fn the_exact_test_passes_nothing_a_sampled_test_refuses() {
 #[test]
 #[ignore = "a measure: twenty million cases, minutes in a release build"]
 fn the_exact_test_passes_nothing_a_sampled_test_refuses_at_length() {
-    let parts: Vec<[usize; 3]> = std::thread::scope(|s| {
+    let parts: Vec<[usize; 4]> = std::thread::scope(|s| {
         let runs: Vec<_> = (0..10u64)
             .map(|part| {
                 s.spawn(move || differential(0x8412_1000 + part * 7_919, 2_000_000, 1_500.0))
@@ -496,15 +571,15 @@ fn the_exact_test_passes_nothing_a_sampled_test_refuses_at_length() {
             .map(|h| h.join().expect("a part"))
             .collect()
     });
-    let mut total = [0; 3];
+    let mut total = [0; 4];
     for c in parts {
         for (sum, part) in total.iter_mut().zip(c) {
             *sum += part;
         }
     }
     println!(
-        "20000000 cases: {} met by the exact test, {} of them carried; {} deep by samples",
-        total[0], total[1], total[2]
+        "20000000 cases: {} met by the exact test, {} of them carried; {} deep by samples, {} gone through with the top out of reach",
+        total[0], total[1], total[2], total[3]
     );
     assert!(total[1] > 1_000, "{} carried", total[1]);
 }
