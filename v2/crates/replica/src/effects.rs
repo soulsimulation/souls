@@ -45,12 +45,14 @@ fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
 }
 
 /// A field of rows with `rows` in place ([`Change::Rows`]), or `rows-not-in-field` when they do not replace rows it
-/// holds.
+/// holds; a cells row that does not apply by its own name ([`crate::edit::cells`]).
 pub(crate) fn rows_into(now: Option<&Value>, rows: &[Value]) -> R<Value> {
-    crate::edit::replaced_rows(now, rows).map_or_else(
-        || refuse("rows-not-in-field", "rows replace rows the field holds"),
-        Ok,
-    )
+    crate::edit::rows_replaced(now, rows).or_else(|name| {
+        refuse(
+            name,
+            "rows replace rows the field holds; a cells row is applied to the bytes it was made on",
+        )
+    })
 }
 
 fn not_record<T>(what: &str) -> R<T> {

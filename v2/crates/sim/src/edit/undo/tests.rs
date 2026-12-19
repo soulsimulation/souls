@@ -1120,6 +1120,24 @@ fn a_rows_edit_and_its_undo_and_redo_carry_only_the_rows_they_change() {
             })
             .collect()
     };
+    // The rows a part carries for rows that went from `was` to `now`: whole, or as their changed cells where this
+    // run writes cells rows (`replica::edit::cells::writing`, off unless a run turns it on by name).
+    let carried = |was: [Value; 2], now: [Value; 2]| -> Vec<Value> {
+        let arr = |v: &Value| match v {
+            Value::Array(a) => a.clone(),
+            _ => unreachable!(),
+        };
+        was.iter()
+            .zip(&now)
+            .map(|(a, b)| {
+                replica::edit::cells::writing()
+                    .then(|| replica::edit::cells::write(&arr(a), &arr(b)))
+                    .flatten()
+                    .unwrap_or_else(|| b.clone())
+            })
+            .collect()
+    };
+    let (old, new) = ([row(5, 1), row(40, 1)], [row(5, 2), row(40, 3)]);
     let before = vec![1u8; 64];
     w.edit(
         vec![Op::Set {
@@ -1143,7 +1161,7 @@ fn a_rows_edit_and_its_undo_and_redo_carry_only_the_rows_they_change() {
     );
     assert_eq!(
         rows_of(&c.part),
-        vec![(cr, ROWS, vec![row(5, 2), row(40, 3)])]
+        vec![(cr, ROWS, carried(old.clone(), new.clone()))]
     );
     assert!(
         c.part.stored().len() < 16 << 10,
@@ -1154,7 +1172,7 @@ fn a_rows_edit_and_its_undo_and_redo_carry_only_the_rows_they_change() {
     let r = w.undo(&mut ok()).expect("undone");
     assert_eq!(
         rows_of(&r.part),
-        vec![(cr, ROWS, vec![row(5, 1), row(40, 1)])]
+        vec![(cr, ROWS, carried(new.clone(), old.clone()))]
     );
     assert!(
         r.part.stored().len() < 16 << 10,
@@ -1165,7 +1183,7 @@ fn a_rows_edit_and_its_undo_and_redo_carry_only_the_rows_they_change() {
     let r = w.redo().expect("redone");
     assert_eq!(
         rows_of(&r.part),
-        vec![(cr, ROWS, vec![row(5, 2), row(40, 3)])]
+        vec![(cr, ROWS, carried(old.clone(), new.clone()))]
     );
     assert_eq!(held(&w), Some(whole(&after)));
     // A row the field does not hold is added: the field is set whole, as before.
