@@ -1141,13 +1141,16 @@ fn i8772_a_soul_climbs_a_tower_the_lighthouse_and_a_cottage_through_nothing() {
     )
     .expect("the town");
     let t = &town.tree;
-    // The nearest standing point on `node` to (x, z) mm, in its frame, as a walk's `to`.
-    let near = |node: Id, x: i64, z: i64| -> Value {
-        let p = (0..town.map.counts().0 as u32)
+    // The nearest standing point on `node` to (x, z), mm, in its frame; and that point as a walk's `to`.
+    let standing = |node: Id, x: i64, z: i64| -> [i64; 3] {
+        (0..town.map.counts().0 as u32)
             .filter(|&q| town.map.patch_of(q).node == node)
             .flat_map(|q| town.map.standing(q))
             .min_by_key(|p| (p[0] - x).pow(2) + (p[2] - z).pow(2))
-            .expect("a standing point");
+            .expect("a standing point")
+    };
+    let near = |node: Id, x: i64, z: i64| -> Value {
+        let p = standing(node, x, z);
         let um = |mm: i64| {
             let v = mm * 1000;
             u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
@@ -1187,9 +1190,11 @@ fn i8772_a_soul_climbs_a_tower_the_lighthouse_and_a_cottage_through_nothing() {
                 floors.insert(*l, n.id());
             }
         }
+        // Where a body stands on floor `f`, in the building's frame: the floor's frame may be the building's own.
         let height = |f: Id| {
             let x = xform_to(t, t.handle(f).unwrap(), h).unwrap();
-            x.point(Vec3::ZERO).unwrap().y
+            let [px, py, pz] = standing(f, 0, 0).map(|mm| mm * 1000);
+            x.point(Vec3::new(px, py, pz)).unwrap().y
         };
         let solids = solids_under(t, h, h).unwrap();
         let top = floors[&flights];
@@ -1245,7 +1250,14 @@ fn i8772_a_soul_climbs_a_tower_the_lighthouse_and_a_cottage_through_nothing() {
                 }
                 last = Some((l, k));
             }
-            assert_eq!(climbed, flights, "{what} {dir_name}: every flight");
+            assert_eq!(
+                climbed,
+                flights,
+                "{what} {dir_name}: every flight; floors at {levels:?}, feet from {:?} to {:?} over {} poses",
+                line.first(),
+                line.last(),
+                line.len()
+            );
         }
     }
     drop(served);
